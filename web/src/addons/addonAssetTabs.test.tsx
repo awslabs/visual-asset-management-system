@@ -88,12 +88,13 @@ describe("asset-page tab lane", () => {
     });
     afterEach(() => errorSpy.mockRestore());
 
-    it("renders the six core tabs and no other when both lanes are empty", async () => {
+    it("renders the seven core tabs (Jobs last) and no other when both lanes are empty", async () => {
         renderContainer();
         await act(async () => undefined);
-        expect(labels()).toHaveLength(6);
+        expect(labels()).toHaveLength(7);
         expect(labels()[0]).toBe("File Manager (v3)");
         expect(labels()[5]).toBe("Compliance");
+        expect(labels()[6]).toBe("Jobs");
         expect(errorSpy).not.toHaveBeenCalled();
     });
 
@@ -101,7 +102,7 @@ describe("asset-page tab lane", () => {
         addonLane().push(entry("addon-one", "Addon One", async () => true));
         customLane().push(entry("custom-one", "Custom One", async () => true));
         renderContainer();
-        await waitFor(() => expect(labels()).toHaveLength(8));
+        await waitFor(() => expect(labels()).toHaveLength(9));
         expect(labels().slice(-2)).toEqual(["Addon One", "Custom One"]);
     });
 
@@ -109,7 +110,7 @@ describe("asset-page tab lane", () => {
         (isZipDownloadsEnabled as jest.Mock).mockReturnValue(true);
         addonLane().push(entry("addon-one", "Addon One", async () => true));
         renderContainer();
-        await waitFor(() => expect(labels()).toHaveLength(8));
+        await waitFor(() => expect(labels()).toHaveLength(9));
         expect(labels().slice(-2)).toEqual(["Download Queue", "Addon One"]);
     });
 
@@ -123,7 +124,7 @@ describe("asset-page tab lane", () => {
         renderContainer();
         await act(async () => undefined);
         expect(hidden.isVisible).toHaveBeenCalledTimes(1);
-        expect(labels()).toHaveLength(6);
+        expect(labels()).toHaveLength(7);
     });
 
     it("hides a tab whose predicate throws synchronously and keeps the core tabs", async () => {
@@ -134,7 +135,7 @@ describe("asset-page tab lane", () => {
         renderContainer();
         await act(async () => undefined);
         expect(thrower.isVisible).toHaveBeenCalledTimes(1);
-        expect(labels()).toHaveLength(6);
+        expect(labels()).toHaveLength(7);
     });
 
     it("returns to File Manager when the active lane tab is hidden by an asset change", async () => {
@@ -146,7 +147,7 @@ describe("asset-page tab lane", () => {
         rerender(
             <TabbedContainer assetName="B" assetId="a2" databaseId="db1" assetVersionId="3" />
         );
-        await waitFor(() => expect(labels()).toHaveLength(6));
+        await waitFor(() => expect(labels()).toHaveLength(7));
         expect(screen.getByRole("tab", { name: /File Manager/ })).toHaveAttribute(
             "aria-selected",
             "true"
@@ -158,7 +159,7 @@ describe("asset-page tab lane", () => {
         addonLane().push(dup);
         renderContainer();
         await act(async () => undefined);
-        expect(labels()).toHaveLength(6);
+        expect(labels()).toHaveLength(7);
         expect(dup.isVisible).not.toHaveBeenCalled();
         expect(errorSpy.mock.calls.flat().join(" ")).toContain("compliance");
     });
@@ -168,7 +169,7 @@ describe("asset-page tab lane", () => {
         addonLane().push(entry("zipDownloads", "Dup", async () => true));
         renderContainer();
         await act(async () => undefined);
-        expect(labels()).toHaveLength(7);
+        expect(labels()).toHaveLength(8);
         expect(labels()).not.toContain("Dup");
     });
 
@@ -176,7 +177,7 @@ describe("asset-page tab lane", () => {
         addonLane().push(entry("shared", "Addon Wins", async () => true));
         customLane().push(entry("shared", "Custom Loses", async () => true));
         renderContainer();
-        await waitFor(() => expect(labels()).toHaveLength(7));
+        await waitFor(() => expect(labels()).toHaveLength(8));
         expect(labels()).toContain("Addon Wins");
         expect(labels()).not.toContain("Custom Loses");
     });

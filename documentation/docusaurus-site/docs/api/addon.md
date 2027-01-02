@@ -1401,47 +1401,33 @@ Path rules for a single file: a path with an empty folder name (such as `//x.csv
 
 Needs `GET` on the database and on at least one asset in it. Returns the `file_index` columns, each with a fixed description, and `catalogedAssetCount`: the catalogued assets that are live (not archived) and that the caller may read, counted up to the deployment's per-query asset cap and within five seconds, so on a very large database the count is a lower bound. When more readable assets exist than the cap (or the time budget ran out), the response also carries `catalogedAssetCountTruncated: true` and the count is the cap; exactly the cap is not flagged. The field is absent otherwise. It never counts an asset the caller may not read. A quarantined asset stays in the count.
 
-### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries
+After `file_index`, `tables` lists the logical tables: each table name that readable catalogued assets hold as an extract table (the tables a query across assets reads), sorted by name, at most 64. Each carries `assetCount`, the readable assets that hold a table of that name (the number a query start answers as `assetsReadable`; never an asset id), and `columns` merged by name the way the query merges them (`nullable: true`, no description). `asset_id` is not listed: every row of a query across assets carries it. `assetCountTruncated` (per table) and `logicalTablesTruncated` (top level) are present and `true` only when the time budget or the per-query asset cap cut the reading, so the counts or the list are a lower bound. A table read that fails answers 503.
 
-Needs `GET` on the asset and the capability. The body is a query in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference) for one table of the asset or `file_index`. The call returns at once and never waits for Athena.
+### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/queries and POST /addon/data-catalog/database/{databaseId}/queries
 
-```json
-{ "queryId": "<32 hex>", "status": "QUEUED", "catalogStatus": "ready", "warnings": [] }
-```
-
-The body is validated first, so a malformed body, an unknown table and a body that names a column the table lacks answer `400 DATA_CATALOG_QUERY_INVALID` before any permission check beyond the route (the answer depends on the body alone and reveals nothing about the asset). Then, in the order they are made: `403` (route or asset `GET`), `404 Asset not found`, `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` with the message "Asset not distributable" and no `code` (the asset's `isDistributable` flag is not true), `400` with the message "Asset is quarantined and cannot be queried" and no `code` (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (a table the asset has not registered), `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED`, `429 DATA_CATALOG_CONCURRENCY_LIMIT`. A `429` carries `Retry-After` and `retryAfterSeconds` (5 for the slot limit, the seconds to the next hour for the budget). `503` (`Service unavailable`) means a dependency could not answer in time and nothing is left held. `catalogStatus` is `building` with the warning `catalog:building` while the asset's catalog is being built.
-
-### POST /addon/data-catalog/database/{databaseId}/queries
-
-Needs `GET` on the database and on at least one asset in it. Accepts the `file_index` table only. The answer is the one above without `catalogStatus`. A caller who reads no catalogued asset gets `200` with `status: "SUCCEEDED"` and no rows; nothing runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers `400 DATA_CATALOG_SCOPE_TOO_LARGE`. Quarantined assets are left out with the warning `excluded:quarantined`; a bucket that is not connected does not change the answer.
-
-### GET /addon/data-catalog/queries/{queryId}
-
-Only the user who started the query can read it; every other caller, an unknown id and an expired record get `404 DATA_CATALOG_QUERY_NOT_FOUND`. The caller's permissions on the stored scope are checked again (`403` once they are gone).
+A catalog query is a job of the core Jobs framework, kind `addon.assetDataCatalog.query`, offered while the add-on is on. These two routes start one: the core jobs service serves them as the kind's create routes, with the same checks, the same job record and the same `jobCreate` audit record as `POST /jobs`. The body is the query, in the [query DSL](../developer/addon/asset-data-catalog/user-guide.md#querying-dsl-reference); the path is the scope. Read the job with `GET /jobs/{jobId}` and cancel it with `POST /jobs/{jobId}/cancel` ([Jobs API](jobs.md)); the query id is the job id. Its results and file resolution stay on the two routes below.
 
 ```json
-{
-    "queryId": "<32 hex>",
-    "status": "FAILED",
-    "scope": { "databaseId": "my-database", "assetId": "my-asset", "assetCount": 1 },
-    "mode": "rows",
-    "dataScannedInBytes": 10737418240,
-    "code": "DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED",
-    "message": "The query exceeded the bytes-scanned limit.",
-    "createdAt": "2026-12-12T09:00:00Z",
-    "completedAt": "2026-12-12T09:00:07Z"
-}
+{ "table": "file_index", "select": [{ "kind": "column", "ref": { "column": "file_name" } }] }
 ```
 
-`status` is `RUNNING` while any part runs (Athena's `QUEUED` is reported as `RUNNING`), then `SUCCEEDED`, `FAILED` or `CANCELLED`. `code` is set only for the bytes-scanned cutoff. A query past `query.maxQueryRuntimeSeconds` is `CANCELLED` with the message "The query exceeded the maximum runtime." and no code. Any other failure reads "The query failed." with no code; Athena's own reason is never returned. Poll with a back-off of 1, 2 and 4 seconds, then every 10.
+The asset route queries one asset: any table of the asset, or `file_index`. The database route is a database-level job that searches the assets of that database the caller may read: the `file_index` table, or a logical table name that runs one query across every readable asset holding an extract table of that name (see [Querying one table across assets](../developer/addon/asset-data-catalog/user-guide.md#querying-one-table-across-assets)); its rows carry `asset_id` and `asset_name`, and the job's `progress` carries `assetsIncluded`, `assetsReadable` (readable assets that hold the table) and `assetsExcluded` (counts by reason, never asset ids). Both answer `202` with the job (`QUEUED`) and never wait for Athena. A query starts here rather than on `POST /jobs` so that its literals arrive under `/addon/data-catalog/database`, the only path the add-on exempts from the SQL injection body rules of an operator-added AWS WAF group (`POST /jobs` with the kind works too, but keeps those rules, and it checks the same add-on query route for the scope, so a role denied that route is refused with 403 there too). A query job is its creator's only: it never appears in `GET /jobs/all-users`, and anyone else reading or cancelling it gets 404. A query body holds at most 64 KB, as before the move; the job record keeps the scope and the query's `table`, `mode` and `limit`, never its filters.
 
-### DELETE /addon/data-catalog/queries/{queryId}
+The query is started with the caller's own permissions at that moment (an MFA-less or API-key session keeps its narrowed roles), and nothing of them is stored. In the order they are made:
 
-Same ownership and permission checks as the status route. Stops every running part and returns `{"queryId": "...", "status": "CANCELLED"}`; a query that had already finished keeps its end state and the answer shows it. A cancelled query is still billed for the data it scanned. It counts toward the hourly budget at the figure Athena reports after the stop, or at the per-query bytes-scanned limit when that figure cannot be read in time (`dataScannedEstimated` on the record).
+-   `403` without the route or the asset (or database) `GET`; `404` for a missing asset or database.
+-   `400` for a query the DSL refuses (the job is not created).
+-   `400 DATA_CATALOG_NOT_ENABLED_FOR_ASSET` (no capability, or a deregistered catalog), `400` "Asset not distributable" (the asset's `isDistributable` flag is not true), `400` "Asset is quarantined and cannot be queried" (while the compliance quarantine block is on, unless an exception was granted), `409` for a disconnected bucket, `400 DATA_CATALOG_QUERY_INVALID` (a table the asset has not registered, or a table that reads a folder another asset is stored in). For a database query, `400 DATA_CATALOG_QUERY_INVALID` with `Unknown table` for a logical table that no readable asset holds (with `"details": {"reason": "tableNotJoinable"}` and the message "This table reads files in place and cannot be queried across assets. Query it from its asset." when every readable asset that holds it holds an `inPlace` or `catalog` table), and for a summary across assets above one statement `details` carries `maxAssetsPerSummary` and `assetsInScope`, and `400 DATA_CATALOG_SCOPE_TOO_LARGE` for an `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery`; quarantined assets are left out with the warning `excluded:quarantined`.
+-   `429 DATA_CATALOG_BYTES_BUDGET_EXCEEDED` once the caller's queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour (wait for the next hour), and `429 DATA_CATALOG_CONCURRENCY_LIMIT` while the caller's or the deployment's query slots are all held. A `429` carries `Retry-After` and `retryAfterSeconds` (5 for the slots, the seconds to the next hour for the budget). A caller already at the cap is refused before a database's scope is enumerated.
+-   `503` when a dependency could not answer in time; nothing is left held.
+
+A refused create leaves no job. A database query whose caller may read no catalogued asset is a job that ends `SUCCEEDED` with no rows; nothing runs.
+
+The job's state follows the query: `QUEUED`, `RUNNING`, then `SUCCEEDED`, `FAILED` (`stateReason` is the catalog code, for example `DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED`, or `DATA_CATALOG_QUERY_FAILED`; Athena's own reason is never returned) or `CANCELLED` (`stateReason: runtimeCap` past `query.maxQueryRuntimeSeconds`). `progress` carries `mode`, `assetCount`, `dataScannedInBytes` once ended and the start `warnings` (`catalog:building` while the asset's catalog is being built). Only the user who started a query reads or cancels it. A cancel stops every running part; a query that had already finished keeps its end state. A cancelled query is still billed for the data it scanned, and counts toward the hourly budget at the figure Athena reports after the stop, or at the per-query bytes-scanned limit when that figure cannot be read in time.
 
 ### GET /addon/data-catalog/queries/{queryId}/results
 
-Query parameters: `startingToken` (optional, the `NextToken` of the previous page) and `pageSize` (1 to 1,000, default 200). Same ownership and permission checks as the status route; the caller's permissions on the stored scope are checked again on every page, and a database query's rows are filtered to the assets the caller may read at that moment.
+`{queryId}` is the query's job id. Query parameters: `startingToken` (optional, the `NextToken` of the previous page) and `pageSize` (1 to 1,000, default 200). Only the user who started the query reads its results; every other caller, an unknown id and an expired record get `404 DATA_CATALOG_QUERY_NOT_FOUND`. The caller's permissions on the stored scope are checked again on every page (`403` once they are gone), and a database query's rows are filtered to the assets the caller may read at that moment.
 
 ```json
 {
@@ -1483,49 +1469,57 @@ For a `files`-mode query. The body is optional: `{"startingToken": "<token>", "p
 
 ### ROS 2 jobs
 
-The five routes below run the ROS 2 processing jobs of an asset's bags on the add-on's isolated batch compute. They are deployed only while at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`); the web app and the CLI see the `ASSET_DATA_CATALOG_ROS2_JOBS` feature switch then. Each route checks API-tier access, then `GET` (list, read) or `POST` (start, cancel, promote) on the asset, then the Data Catalog capability. A job id of another asset answers `404` like a missing one.
+ROS 2 processing jobs on an asset's bags run on the add-on's isolated batch compute as job kinds of the core Jobs framework. A kind is offered only while its ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`), and the web app and the CLI see the `ASSET_DATA_CATALOG_ROS2_JOBS` feature switch then.
 
-A job reads one version of a bag and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder; the bag is never changed. Its state is `submitted`, `running`, `succeeded`, `capped` (a cap ended it; what it wrote is kept), `failed` or `cancelled`. An active job is brought up to date from AWS Batch whenever it is read. A job record is kept for 30 days after it ends. Any role that may read the asset lists and reads its jobs. Only the user who started a job, or a caller who also holds update (`PUT`) permission on the asset, may cancel or promote it; anyone else gets the same `404` as for a job that does not exist.
+| Kind                                     | Sub-switch             |
+| ---------------------------------------- | ---------------------- |
+| `addon.assetDataCatalog.ros2.camera`     | `cameraExtraction`     |
+| `addon.assetDataCatalog.ros2.pointCloud` | `pointCloudExtraction` |
+| `addon.assetDataCatalog.ros2.conversion` | `conversion`           |
 
-#### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs
+Start, list, read and cancel a job with the core routes ([Jobs API](jobs.md)): `POST /jobs`, `GET /jobs` (filter `databaseId` and `assetId` for one asset), `GET /jobs/{jobId}` and `POST /jobs/{jobId}/cancel`. A start needs `GET` (checked by the framework) and `POST` on the asset; the asset must have the Data Catalog capability.
 
 ```json
 {
-    "kind": "conversion",
-    "relativeFileKey": "/recordings/run_0.db3",
-    "params": { "operation": "split", "topics": ["/imu"], "segmentSeconds": 60 },
-    "caps": { "maxSecondsPerRun": 1800 }
+    "kind": "addon.assetDataCatalog.ros2.conversion",
+    "params": {
+        "databaseId": "my-database",
+        "assetId": "my-asset",
+        "relativeFileKey": "/recordings/run_0.db3",
+        "params": { "operation": "split", "topics": ["/imu"], "segmentSeconds": 60 },
+        "caps": { "maxSecondsPerRun": 1800 }
+    }
 }
 ```
 
-`kind` is `camera`, `pointCloud` or `conversion`. `versionId` defaults to the bag's current version. `caps` can only lower the deployment's caps of the kind. `params`: camera takes `topics`; pointCloud takes `topics` and `intervalSeconds`; conversion needs `operation` (`convert`, `split` or `merge`), and split takes `topics`, `startNs`, `endNs` and `segmentSeconds`, merge takes `mergeWith`, 1 to 15 bags of the same asset as `{"relativeFileKey", "versionId"}`. Answers `202` with the job. Codes: `ROS2_KIND_NOT_ENABLED` (400, the kind's sub-switch is off), `ROS2_ACTIVE_JOB_LIMIT` (429, the asset has 4 active jobs). A bag that is missing, of another version, or held by a nested asset answers `404 File not found`; a submission that fails answers `503` and the job is recorded as `failed` with `submitFailed`.
+`versionId` defaults to the bag's current version. `caps` can only lower the deployment's caps of the kind. The inner `params`: camera takes `topics`; pointCloud takes `topics` and `intervalSeconds`; conversion needs `operation` (`convert`, `split` or `merge`), and split takes `topics`, `startNs`, `endNs` and `segmentSeconds`, merge takes `mergeWith`, 1 to 15 bags of the same asset as `{"relativeFileKey", "versionId"}`. `GET /jobs/kinds` returns each kind's JSON schema. A start answers `202` with the job. A kind whose sub-switch is off is `404 Job kind not found`; a cap above the deployment's, a file that is not a bag and an asset without the capability are `400`; a bag that is missing, of another version, or held by a nested asset is `404 File not found`; an asset that already runs 4 jobs is `429` with `code: ROS2_ACTIVE_JOB_LIMIT`, and a kind whose sub-switch is off in the job function is `400` with `code: ROS2_KIND_NOT_ENABLED`; a submission that fails is `503`. A refused start leaves no job in any list or read.
 
-#### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs
+A job reads one version of a bag and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder; the bag is never changed. Its state is the framework's: `QUEUED` until AWS Batch runs it, `RUNNING`, then `SUCCEEDED` (with `stateReason: "capped"` when a cap ended it; what it wrote is kept), `FAILED` (with the reason code) or `CANCELLED`. An open job is brought up to date from AWS Batch when it is read. `progress` carries `outputCount` and `outputBytes`. A job record is kept for 30 days after it ends. Only the user who started a job cancels it. Another user's jobs on an asset show in `GET /jobs/all-users?databaseId=&assetId=`, state only, to a role that holds the `job` permission and may read the asset.
 
-The asset's jobs, newest first, at most 200 (`truncated: true` when there are more).
+Two routes exist only for this add-on, deployed while a ROS 2 compute sub-switch is on. Each checks API-tier access, then `GET` (outputs) or `POST` (promote) on the asset, then the Data Catalog capability. Only the job's creator, or a caller who also holds update (`PUT`) permission on the asset, reaches a job through them; anyone else, and a job id of another asset, gets the same `404` as a job that does not exist.
 
-#### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}
+#### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs
 
-The job, with `reason` (a code), `stats`, `outputCount`, `outputBytes` and one page of `outputs` (`?outputsStart=` and `?outputsPageSize=` up to 1,000; `outputsNextStart` while more remain). Output keys are paths under the job's output folder.
+The job's report: `kind` (`camera`, `pointCloud` or `conversion`), `state` (`submitted`, `running`, `succeeded`, `capped`, `failed` or `cancelled`), `reason` (a code), the bag, `caps`, `params`, `stats`, `outputCount`, `outputBytes`, `promotions`, and one page of `outputs` (`?outputsStart=` and `?outputsPageSize=` up to 1,000; `outputsNextStart` while more remain). Output keys are paths under the job's output folder, and each output carries its `id` (`o<index>`, its place in the job's order).
 
-#### DELETE /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}
+#### Downloading an output
 
-Cancels an active job (`409` once it has ended). Its files stay in its output folder and cannot be promoted. Only the job's creator, or a caller with update permission on the asset, may cancel it (`404` otherwise).
+An ended job's core view lists its first 20 outputs by `id` and size (`outputs`, no names; every reader who may see the job sees them), and `POST /jobs/{jobId}/outputs/{outputId}/url` returns a 5-minute download link for any output id, the ids of the outputs page included. Only the job's creator, or a caller who holds update (`PUT`) permission on the asset, gets a link; anyone else gets `404`. The link follows the rules of a file download: the asset must be distributable (else `400`) and, while the compliance quarantine block is on, not quarantined (`400`, the quarantine message); an output with a blocked extension has no link (`404`).
 
-#### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote
+#### POST /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote
 
 ```json
 { "destinationFolder": "/recordings/run_0-split/" }
 ```
 
-Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<first 8 characters of the job id>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `.vams-catalog/` and cannot be the asset root. Only the job's creator, or a caller with update permission on the asset, may promote it (`404` otherwise).
+Copies a `succeeded` or `capped` job's outputs into a folder of the asset, keeping their paths. The default folder is beside the bag, `<bag stem>-<kind>-<last 8 characters of the job id, lower case>/`. Each file is copied as an ordinary file copy, so it becomes a new file version that file indexing, compliance and distribution see as they see any copy. A call copies up to 200 files and returns `nextStart` while more remain: send the same body with `?start=<nextStart>` to go on. The first call into a folder that already holds a file answers `409` and copies nothing; a later name clash, a blocked extension, a preview-file name, a key over the S3 limit, a key held by a nested asset and a file above 5 GiB are skipped and listed in `skipped` with their reason. `keys` limits the copy to some outputs. The folder cannot be under `.vams-catalog/` and cannot be the asset root.
 
 The answer lists the keys this call copied (relative to the job's output folder), the outputs it skipped with their reason, and `total`, the number of outputs the promotion covers across all calls. `copied` is a list, not a count:
 
 ```json
 {
-    "jobId": "dda03d65938f44bc8e4524bcb57183b2",
-    "destinationFolder": "/rec/sensors-conversion-dda03d65/",
+    "jobId": "01KDA1B2C3D4E5F6G7H8J9K0MN",
+    "destinationFolder": "/rec/sensors-conversion-h8j9k0mn/",
     "copied": ["converted/sensors.mcap", "index.json"],
     "skipped": [],
     "total": 2
@@ -1534,4 +1528,4 @@ The answer lists the keys this call copied (relative to the job's output folder)
 
 ### Read-only roles
 
-A read-only role reaches the status, schema and database schema routes, starts queries, reads their status, results and file identities. Reprocess and cancelling a query need write access and are denied to it.
+A read-only role reaches the status, schema and database schema routes, starts queries (the two query routes) and reads their job (`GET /jobs/{jobId}`), results and file identities. Reprocess needs write access and is denied to it. Cancelling a query is `POST /jobs/{jobId}/cancel`, which the core templates grant with the other job routes; the seeded read-only role does not hold it.

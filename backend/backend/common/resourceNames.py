@@ -173,6 +173,8 @@ class ResourceKeys:
     # Download as Zip jobs: one row per prepared download, owned by its requester (TTL expiresAt)
     ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE = ResourceParamKey("dynamoTables/zipDownloadRequestsStorage", ("ZIP_DOWNLOAD_REQUESTS_STORAGE_TABLE_NAME",))
     AUDIT_LOG_QUERIES_STORAGE_TABLE = ResourceParamKey("dynamoTables/auditLogQueriesStorage", ("AUDIT_LOG_QUERIES_STORAGE_TABLE_NAME",))
+    # Core Jobs framework: one row per job, owned by its requester (TTL expiresAt; built in Storage2)
+    JOBS_STORAGE_TABLE = ResourceParamKey("dynamoTables/jobsStorage", ("JOBS_STORAGE_TABLE_NAME",))
     # Compliance tables
     COMPLIANCE_SCHEMA_STORAGE_TABLE = ResourceParamKey("dynamoTables/complianceSchemaStorage", ("COMPLIANCE_SCHEMA_STORAGE_TABLE_NAME",))
     COMPLIANCE_ASSET_STATE_STORAGE_TABLE = ResourceParamKey("dynamoTables/complianceAssetStateStorage", ("COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME",))

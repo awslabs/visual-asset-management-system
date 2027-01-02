@@ -432,10 +432,10 @@ describe("SSM integration surface", () => {
         // No add-on ships on, so no add-on name is published.
         const addonNames = 0;
         expect(names.length).toBeGreaterThanOrEqual(
-            83 + deployTimeValues + addonNames - searchOffCount
+            84 + deployTimeValues + addonNames - searchOffCount
         );
         expect(names.length).toBeLessThanOrEqual(
-            85 + deployTimeValues + addonNames - searchOffCount
+            86 + deployTimeValues + addonNames - searchOffCount
         );
     });
 

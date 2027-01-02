@@ -186,18 +186,18 @@ write and destructive gates still apply inside a set. Each named set holds at mo
 30,000 characters of descriptions with every gate and add-on on, so it fits a client that lists at
 most 100 tools per connection.
 
-| Set            | Tools                                                                                                                                         |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`     | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`     | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`        | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
-| `compliance`   | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
-| `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
-| `edh`          | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
-| `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
-| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results, file resolution and ROS 2 jobs                                                  |
-| `custom`       | The tools a fork adds in `custom_tools.py`                                                                                                    |
-| `all`          | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
+| Set            | Tools                                                                                                                                                    |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`     | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs, core jobs |
+| `operator`     | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, core jobs, and running workflows                        |
+| `admin`        | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                                |
+| `compliance`   | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                                   |
+| `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                                   |
+| `edh`          | EDH Workstations add-on: workstations, catalog and container jobs                                                                                        |
+| `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                                 |
+| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results, file resolution and ROS 2 jobs                                                             |
+| `custom`       | The tools a fork adds in `custom_tools.py`                                                                                                               |
+| `all`          | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                                 |
 
 The `audit` set is opt-in on both transports: name it (`VAMS_MCP_TOOLSETS=consumer,audit`) and the four
 audit tools register. It is not part of `consumer`, `operator`, `admin` or `all`, because a search starts a
@@ -278,6 +278,9 @@ secrets** — just the command:
                 "check_subscription",
                 "list_zip_downloads",
                 "get_zip_download",
+                "list_job_kinds",
+                "list_jobs",
+                "get_job",
                 "list_compliance_schemas",
                 "get_compliance_schema",
                 "get_compliance_bindings",
@@ -324,6 +327,8 @@ call it, or why none does, or that it is not exposed yet.
 `search_assets`, `search_files`, `search_nlp`, `get_search_fields`, `list_workflows`,
 `list_workflow_executions`, `list_tags`, `list_tag_types`, `list_metadata_schemas`,
 `generate_download_url`, `generate_download_urls_bulk`, `find_and_summarize`.
+
+`search_assets` takes an optional `asset_capabilities` list (up to 32 capability ids, any-of): it keeps the assets that carry at least one of the ids, and the hit's `source.list_assetcapabilities` lists them. The list is indexed on assets only, so `search_files` has no such parameter. An empty list applies no filter, and a known id that is retired or switched off is accepted, so stale holders can be found. An id the deployment's registry does not know answers the API's generic 400 (`A requested capability is not available in this deployment.`). `list_asset_capabilities` names the ids the deployment offers.
 
 `list_features` returns the deployment's enabled feature switches (`enabled`, `total`) and
 `fetched_at`, the sign-in that recorded them: the same snapshot `vams_status` reports, read
@@ -396,6 +401,17 @@ CANCELLED), `progress` and, on failure, `errorMessage`. On a deployment without
 zip downloads (no `ZIPDOWNLOADS` feature switch in the vamscli profile, or the
 API's 404) every zip tool returns `error_type` `ZipDownloadDisabledError` with
 "Zip downloads are not available for this deployment".
+
+Jobs (the core Jobs API): `list_job_kinds`, `list_jobs`, `get_job`. A job is one unit of
+asynchronous work of a registered kind, with one state (QUEUED, RUNNING, SUCCEEDED, FAILED,
+CANCELLED, EXPIRED). `list_job_kinds` returns each kind the caller may use with its `paramsSchema`
+(empty until a kind is registered). `list_jobs` lists the caller's own jobs, newest first, and takes
+`kind`, `state`, `database_id` (alone, or with `asset_id`) as filters; it is paginated like every other
+list. With `all_users=True` (`database_id` required) it lists every user's jobs for that database or asset, each with
+`ownerUserId`; the API allows it only to a role granted that route that may also read the asset, and
+the tool never decides that itself. `get_job` reads one of the caller's own jobs; another user's job,
+an unknown id and a hidden kind all answer "Job not found". The zip download tools above keep their
+own routes.
 
 Audit log search (the opt-in `audit` set): `vams_audit_groups`, `vams_audit_search`,
 `vams_audit_results`, `vams_audit_stop`. `vams_audit_groups` lists the log groups the caller may search,
@@ -868,6 +884,17 @@ in both directions (the API Gateway authorizer cache for 30 seconds and the
 authorizer's API key record cache for 15 seconds): a disabled key can keep working
 for up to about 45 seconds, and a re-enabled key can stay refused for as long.
 
+Jobs: `create_job`, `get_job_output_url`. `create_job` takes a `kind` and the kind's `params` (the kind sets the size limit),
+creates a job owned by the caller and returns it (usually QUEUED or RUNNING); follow it with
+`get_job`. A refusal names up to five `field: reason` pairs. `JobLimitError` ("Too many open jobs")
+means the caller already holds the most open jobs of that kind, which retrying does not clear. A job
+can start billed compute, so keep `create_job` out of `autoApprove`.
+`get_job_output_url` takes a `job_id` and an `output_id` (an `id` in the job's `outputs`, read with
+`get_job`) and returns a presigned `url` with `expiresInSeconds`. The URL is a bearer credential and
+lands in the transcript, so the tool is write tier and stays out of `autoApprove`. The API decides
+who may ask (the job's owner, or a reader with the shared view), and the job's kind checks the output
+again; an unknown job, an unreadable job and an unknown output all answer "Job output not found".
+
 Zip downloads: `create_zip_download`, `get_zip_download_url`.
 
 `create_zip_download` selects with `files` (asset-relative paths; `PATH@VERSIONID`
@@ -1027,6 +1054,11 @@ listing tools never return deleted comments and the routes' `showDeleted` flag
 is ignored, so it is unrecoverable from an agent's position. `delete_metadata_schema` is not
 reversible and has no archived state; metadata already stored against the schema
 is left in place, unvalidated.
+
+Jobs: `cancel_job` stops one of the caller's own open jobs and is not reversible. A kind that
+cancels at once ends CANCELLED; for the others the job stays open with `cancelRequestedAt` set until
+the backend confirms, so poll `get_job`. "Job cannot be cancelled" means it already ended or its
+kind cannot be cancelled.
 
 Zip downloads: `cancel_zip_download`, `delete_zip_download`. Both use the one
 DELETE route, which cancels an active job and deletes a finished one, so each tool
@@ -1515,9 +1547,11 @@ until the server restarts. `get_data_catalog_query_results` and `resolve_data_ca
 and returns `NextToken`, which the agent passes back as `starting_token`. The results tool also returns
 `columns`, `warnings` and `resultTruncated` (the query's own row limit cut the result).
 
-`list_data_catalog_ros2_jobs` and `get_data_catalog_ros2_job` read an asset's ROS 2 jobs. They and the three
-ROS 2 write tools answer `ROS 2 jobs are not enabled for this deployment ...` before any request unless the
-deployment publishes `ASSET_DATA_CATALOG_ROS2_JOBS` (a ROS 2 compute sub-switch is on).
+ROS 2 jobs are job kinds of the core Jobs framework (`addon.assetDataCatalog.ros2.camera`, `.pointCloud`,
+`.conversion`): the core job tools start, list, read and cancel them. `get_data_catalog_job_outputs` reads a job's
+report and a page of its outputs. It and `promote_data_catalog_job` answer `ROS 2 jobs are not enabled for this
+deployment ...` before any request unless the deployment publishes `ASSET_DATA_CATALOG_ROS2_JOBS` (a ROS 2 compute
+sub-switch is on).
 
 The reads that are safe to add to the sample's `autoApprove`:
 
@@ -1529,8 +1563,7 @@ The reads that are safe to add to the sample's `autoApprove`:
     "get_data_catalog_query",
     "get_data_catalog_query_results",
     "resolve_data_catalog_query_files",
-    "list_data_catalog_ros2_jobs",
-    "get_data_catalog_ros2_job"
+    "get_data_catalog_job_outputs"
 ]
 ```
 
@@ -1543,9 +1576,8 @@ above and both carry `readOnlyHint: false`.
 `reprocess_asset_data_catalog` (starts a catalog pipeline run) and `cancel_data_catalog_query`. Both are compute
 tools and stay out of `autoApprove`.
 
-`start_data_catalog_ros2_job` (starts billed batch compute) and `cancel_data_catalog_ros2_job` are compute tools;
-`promote_data_catalog_ros2_job` is a write tool that copies a job's outputs into the asset as new file versions,
-one bounded batch a call (pass the answer's `nextStart` back as `start`). All three stay out of `autoApprove`.
+`promote_data_catalog_job` is a write tool that copies a ROS 2 job's outputs into the asset as new file versions,
+one bounded batch a call (pass the answer's `nextStart` back as `start`). It stays out of `autoApprove`.
 
 ## Adding tools in a fork
 

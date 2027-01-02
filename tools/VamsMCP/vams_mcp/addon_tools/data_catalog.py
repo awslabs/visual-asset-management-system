@@ -6,19 +6,22 @@ profile's feature-switch snapshot carries ``FEATURE``, so a deployment without t
 of them. Each tool still opens with ``client.require_feature``, which answers the CLI's "not enabled"
 message after the profile signs in to a deployment that dropped the add-on while the server ran.
 
+A catalog query is a core job (kind ``addon.assetDataCatalog.query``; the query id is the job id): the query tools
+start it on the add-on's query routes, read it and cancel it through the job routes, and the core job tools list and
+read it too.
 ``query_asset_data_catalog`` and ``query_database_data_catalog`` change no catalog or asset data, but each
-creates a short-lived query record and runs an Amazon Athena query billed for the data it scans, so they
+creates a short-lived query job and runs an Amazon Athena query billed for the data it scans, so they
 are not read-only (``BILLED_QUERY``) and stay out of ``autoApprove`` as ``search_nlp`` does. ``reprocess_asset_data_catalog`` and ``cancel_data_catalog_query`` are compute
 tools under ``config.enable_writes``. The two list-like reads (query results and resolved files) page
 through ``VamsClient.paginate`` by the real list field of each response (``rows`` and ``files``).
 
-The ROS 2 job tools (``*_data_catalog_ros2_job*``) are registered with the add-on but pre-flight their own
-switch, ``FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS``, which the deployment publishes while a ROS 2 compute
-sub-switch is on, so a deployment without the job routes answers the CLI's "not enabled" message before
-any request. The two reads list and read jobs; ``start_data_catalog_ros2_job`` and
-``cancel_data_catalog_ros2_job`` are compute tools and ``promote_data_catalog_ros2_job`` a write tool
-(it copies outputs into the asset as new file versions), all under ``config.enable_writes``. Promotion is
-one bounded batch per call: the tool returns the API's ``nextStart`` for the agent to pass back.
+ROS 2 jobs are job kinds of the core Jobs framework (``addon.assetDataCatalog.ros2.camera``, ``.pointCloud``,
+``.conversion``): the core job tools start, list, read and cancel them. The add-on's own job tools,
+``get_data_catalog_job_outputs`` (read) and ``promote_data_catalog_job`` (a write under ``config.enable_writes``: it
+copies outputs into the asset as new file versions), pre-flight their own switch,
+``FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS``, which the deployment publishes while a ROS 2 compute sub-switch is on, so
+a deployment without the job routes answers the CLI's "not enabled" message before any request. Promotion is one
+bounded batch per call: the tool returns the API's ``nextStart`` for the agent to pass back.
 
 The tool descriptions are written for the agent and held to a budget (Mandatory Rules 11 and 12 of
 ``tools/VamsMCP/CLAUDE.md``); the add-on's guide is
@@ -47,8 +50,8 @@ OUTCOME_CHECKS = (
     ("query_database_data_catalog", "get_data_catalog_query"),
     ("data_catalog_query", "get_data_catalog_query"),
     ("asset_data_catalog", "get_asset_data_catalog_status"),
-    # A ROS 2 job start, cancel or promote: the job read shows its state, outputs and promotions.
-    ("data_catalog_ros2_job", "get_data_catalog_ros2_job"),
+    # A ROS 2 job promotion: the outputs read shows the job's report, outputs and promotions.
+    ("data_catalog_job", "get_data_catalog_job_outputs"),
 )
 
 
@@ -90,9 +93,10 @@ def register(
     @tool_result
     def get_database_data_catalog_schema(database_id: str) -> Dict[str, Any]:
         """Use before query_database_data_catalog to read the combined schema of the cataloged assets of one
-        database: the tables and columns a database-wide query may name, and `catalogedAssetCount`, the number of
-        cataloged assets the caller may read. When `catalogedAssetCountTruncated` is true the count stopped at a
-        limit, so it is a lower bound ("at least")."""
+        database: the tables and columns a database-wide query may name (`file_index`, then each table read across
+        assets with `assetCount`, the readable assets that hold it), and `catalogedAssetCount`, the number of
+        cataloged assets the caller may read. A true `catalogedAssetCountTruncated` or `assetCountTruncated` makes
+        that count a lower bound ("at least"); a true `logicalTablesTruncated` means more tables may exist."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_database_data_catalog_schema(database_id)
 
@@ -101,40 +105,43 @@ def register(
     def get_data_catalog_query(query_id: str) -> Dict[str, Any]:
         """Use to read the state of a data catalog query started by query_asset_data_catalog or
         query_database_data_catalog: its `status` (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED), `scope`,
-        `mode` and, on a failure, `code` and `message`. Poll it until it succeeds, then read the rows with
-        get_data_catalog_query_results. Only the user who started a query can read it; any other id is not
-        found."""
+        `mode`, the start `warnings` and, on a failure, `code`. Poll it until it succeeds, then read the rows with
+        get_data_catalog_query_results. The query id is a job id (get_job shows the same job). Only the user who
+        started a query can read it; any other id is not found."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.get_data_catalog_query(query_id)
 
     @mcp.tool(title="Query an asset's data catalog tables", annotations=BILLED_QUERY)
     @tool_result
     def query_asset_data_catalog(database_id: str, asset_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to start a query on one asset's data catalog tables. It creates a short-lived query record and is
-        billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is
-        ignored): `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as}], where,
-        groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`; `where` nests `and`/`or`/`not`/`cmp`/`in`/
-        `between`/`null`/`text`/`timeRange` nodes. Name tables and columns from get_asset_data_catalog_schema.
-        Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read get_data_catalog_query_results
-        (or resolve_data_catalog_query_files for `files` mode). A warning on the answer describes what the scope
-        left out and withholds no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry
-        after `retryAfterSeconds`; DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour."""
+        """Use to start a query job on one asset's data catalog tables. It is billed for the data it scans,
+        so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql` key is ignored):
+        `{table, select: [{kind: "column", ref: {column}} | {kind: "aggregate", fn, ref, as} |
+        {kind: "bucket", ref, width | unit, as}], where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`;
+        `where` nests `and`/`or`/`not`/`cmp`/`in`/`between`/`null`/`text`/`timeRange` nodes. A bucket (aggregate
+        mode, at most one) gives one row per time bucket: `width` in an integer column's own unit, or `unit`
+        second|minute|hour|day for a timestamp; it is grouped by itself, never in groupBy. Names come from
+        get_asset_data_catalog_schema. Returns `queryId` (the job id) and `status`: poll get_data_catalog_query
+        (a warning in its `warnings` withholds no row the tool returns), then read
+        get_data_catalog_query_results (or resolve_data_catalog_query_files in `files` mode). Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
+        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_asset_data_catalog(database_id, asset_id, query)
 
     @mcp.tool(title="Query a database's data catalog tables", annotations=BILLED_QUERY)
     @tool_result
     def query_database_data_catalog(database_id: str, query: Dict[str, Any]) -> Dict[str, Any]:
-        """Use to start a query across the cataloged assets of one database. It creates a short-lived query record
-        and is billed for the data it scans, so it is not read-only and not auto-approved. `query` is the JSON DSL, never SQL (a `sql`
-        key is ignored): `{table, select, where, groupBy, orderBy, limit, mode: "rows"|"aggregate"|"files"}`
-        with the nodes of query_asset_data_catalog. Name tables and columns from
-        get_database_data_catalog_schema. Returns `queryId`, `status` and `warnings`: poll get_data_catalog_query, then read
-        get_data_catalog_query_results (or resolve_data_catalog_query_files for `files` mode). A warning on the
-        answer describes what the scope left out and withholds no row the tool returns. Errors:
-        DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
-        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means
-        narrow the query."""
+        """Use to start a query job across the cataloged assets of one database. It is billed for the data it
+        scans, so it is not read-only and not auto-approved. `query` is the JSON DSL of query_asset_data_catalog,
+        never SQL. `table` is `file_index` or one table name read across every readable asset that holds it (names
+        from get_database_data_catalog_schema): rows add `asset_id` and `asset_name`, and get_data_catalog_query adds
+        `assetsIncluded` of `assetsReadable` and `assetsExcluded` by reason. Only extracted tables join:
+        `unsupportedSource` counts assets whose table reads files in place, and DATA_CATALOG_QUERY_INVALID with
+        `reason` `tableNotJoinable` means every readable holder's does, so query that table per asset with
+        query_asset_data_catalog. Returns `queryId` (the job id) and `status`: poll get_data_catalog_query, then read
+        get_data_catalog_query_results (or resolve_data_catalog_query_files in `files` mode). A warning withholds
+        no row the tool returns. Errors: DATA_CATALOG_CONCURRENCY_LIMIT means retry after `retryAfterSeconds`;
+        DATA_CATALOG_BYTES_BUDGET_EXCEEDED means wait for the next hour; DATA_CATALOG_SCOPE_TOO_LARGE means narrow the query."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
         return client.api.query_database_data_catalog(database_id, query)
 
@@ -194,27 +201,18 @@ def register(
 
         return client.paginate(fetch, max_items=max_items, items_key="files", starting_token=starting_token)
 
-    @mcp.tool(title="List an asset's ROS 2 jobs", annotations=READ)
+    @mcp.tool(title="Get a ROS 2 job's outputs", annotations=READ)
     @tool_result
-    def list_data_catalog_ros2_jobs(database_id: str, asset_id: str) -> Dict[str, Any]:
-        """Use to list an asset's ROS 2 jobs, newest first. Each job has `jobId`, `kind` (camera, pointCloud,
-        conversion), `state` (submitted, running, succeeded, capped, failed, cancelled), `relativeFileKey` of
-        the bag, `reason` on a failure, `outputCount` and `outputBytes`. `truncated: true` means older jobs were
-        left out. Read one job with get_data_catalog_ros2_job."""
-        client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
-        return client.api.list_data_catalog_ros2_jobs(database_id, asset_id)
-
-    @mcp.tool(title="Get a ROS 2 job", annotations=READ)
-    @tool_result
-    def get_data_catalog_ros2_job(
+    def get_data_catalog_job_outputs(
         database_id: str, asset_id: str, job_id: str, outputs_start: Optional[int] = None
     ) -> Dict[str, Any]:
-        """Use to read one ROS 2 job: its `state`, `reason`, `stats` (the job's report), `promotions` and one
-        page of `outputs` (`key` under the job's output folder, `bytes`). When `outputsNextStart` is present,
-        pass it back as `outputs_start` for the next page. Poll it after start_data_catalog_ros2_job until the
-        state is succeeded, capped, failed or cancelled; only a succeeded or capped job can be promoted."""
+        """Use to read a ROS 2 job's report: `kind`, `state` (submitted, running, succeeded, capped, failed,
+        cancelled), `reason`, `stats`, `promotions` and one page of `outputs` (`key` under the job's output folder,
+        `bytes`). When `outputsNextStart` is present, pass it back as `outputs_start`. Start, follow and cancel
+        ROS 2 jobs with the core job tools (kinds addon.assetDataCatalog.ros2.*); only a succeeded or capped job
+        can be promoted. Only the job's creator, or a caller who may also update the asset, reads it."""
         client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
-        return client.api.get_data_catalog_ros2_job(database_id, asset_id, job_id, outputs_start=outputs_start)
+        return client.api.get_data_catalog_job_outputs(database_id, asset_id, job_id, outputs_start=outputs_start)
 
     # --- Compute tools (require VAMS_ENABLE_WRITES) -----------------------
 
@@ -240,48 +238,9 @@ def register(
             client.require_feature(FEATURE_ASSET_DATA_CATALOG_ADDON, DATA_CATALOG_ADDON_DISABLED_MESSAGE)
             return client.api.cancel_data_catalog_query(query_id)
 
-        @mcp.tool(title="Start a ROS 2 job", annotations=COMPUTE)
-        @tool_result
-        def start_data_catalog_ros2_job(
-            database_id: str,
-            asset_id: str,
-            kind: str,
-            relative_file_key: str,
-            version_id: Optional[str] = None,
-            params: Optional[Dict[str, Any]] = None,
-            caps: Optional[Dict[str, int]] = None,
-        ) -> Dict[str, Any]:
-            """Use to start a ROS 2 job on one bag (.mcap, .db3, .db3.zstd) of an asset: `kind` camera (images
-            from camera topics), pointCloud (LAS from PointCloud2 topics) or conversion (`params.operation`
-            convert, split or merge, to MCAP). It runs billed batch compute, so it is not auto-approved, and
-            writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. `params` holds the kind's options
-            (`topics`; for a split `startNs`, `endNs`, `segmentSeconds`; for a merge `mergeWith`); `caps` may
-            only lower the deployment's caps. Returns the job (`jobId`, `state` submitted): poll
-            get_data_catalog_ros2_job. Errors: ROS2_KIND_NOT_ENABLED means the deployment does not run that
-            kind; ROS2_ACTIVE_JOB_LIMIT means wait for one of the asset's jobs to end."""
-            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
-            body: Dict[str, Any] = {"kind": kind, "relativeFileKey": relative_file_key}
-            if version_id is not None:
-                body["versionId"] = version_id
-            if params is not None:
-                body["params"] = params
-            if caps is not None:
-                body["caps"] = caps
-            return client.api.start_data_catalog_ros2_job(database_id, asset_id, body)
-
-        @mcp.tool(title="Cancel a ROS 2 job", annotations=COMPUTE)
-        @tool_result
-        def cancel_data_catalog_ros2_job(database_id: str, asset_id: str, job_id: str) -> Dict[str, Any]:
-            """Use to cancel a submitted or running ROS 2 job and stop its compute. A job that has ended
-            answers a refusal. Only the user who started the job, or a caller who may also update the asset,
-            can cancel it; for anyone else the job is not found. Outputs the job already wrote stay in its
-            folder until the job record expires. Read the outcome with get_data_catalog_ros2_job."""
-            client.require_feature(FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS, DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE)
-            return client.api.cancel_data_catalog_ros2_job(database_id, asset_id, job_id)
-
         @mcp.tool(title="Promote a ROS 2 job's outputs", annotations=WRITE)
         @tool_result
-        def promote_data_catalog_ros2_job(
+        def promote_data_catalog_job(
             database_id: str,
             asset_id: str,
             job_id: str,
@@ -303,4 +262,4 @@ def register(
                 body["destinationFolder"] = destination_folder
             if keys is not None:
                 body["keys"] = keys
-            return client.api.promote_data_catalog_ros2_job(database_id, asset_id, job_id, body, start=start)
+            return client.api.promote_data_catalog_job(database_id, asset_id, job_id, body, start=start)

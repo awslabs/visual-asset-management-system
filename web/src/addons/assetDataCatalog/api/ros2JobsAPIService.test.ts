@@ -5,6 +5,7 @@
 
 import {
     cancelRos2Job,
+    fromCoreJob,
     getRos2Job,
     listAssetBagFiles,
     listRos2Jobs,
@@ -46,33 +47,91 @@ const template = (path: string) =>
     `/${path}`
         .replace(/\/database\/[^/]+/, "/database/{databaseId}")
         .replace(/\/assets\/[^/]+/, "/assets/{assetId}")
-        .replace(/\/ros2-jobs\/(?!promote)[^/]+/, "/ros2-jobs/{jobId}");
+        .replace(/\/jobs\/(?!kinds|all-users)[^/]+/, "/jobs/{jobId}");
+
+const CORE_JOB = {
+    jobId: "01KDA1B2C3D4E5F6G7H8J9K0MN",
+    kind: "addon.assetDataCatalog.ros2.camera",
+    state: "SUCCEEDED",
+    stateReason: "capped",
+    createdAt: "t0",
+    updatedAt: "t1",
+    databaseId: "d",
+    assetId: "a",
+    params: {
+        databaseId: "d",
+        assetId: "a",
+        relativeFileKey: "/b.mcap",
+        caps: { maxFramesPerRun: 5 },
+    },
+    progress: { outputCount: 3, outputBytes: 12 },
+    capabilities: { canCancel: false },
+};
 
 beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(console, "log").mockImplementation(() => undefined);
-    mockGet.mockResolvedValue({ jobs: [] });
-    mockPost.mockResolvedValue({ jobId: "j" });
-    mockDel.mockResolvedValue({ jobId: "j" });
+    mockGet.mockResolvedValue({ Items: [] });
+    mockPost.mockResolvedValue(CORE_JOB);
+    mockDel.mockResolvedValue({});
 });
 
 test("each call fills the route the allowed-routes gate names", async () => {
     await listRos2Jobs("d", "a");
-    expect(template(mockGet.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Jobs);
+    expect(template(mockGet.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.jobs);
     await getRos2Job("d", "a", "j");
-    expect(template(mockGet.mock.calls[1][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Job);
+    expect(template(mockGet.mock.calls[1][0])).toBe(DATA_CATALOG_API_ROUTES.jobOutputs);
     await cancelRos2Job("d", "a", "j");
-    expect(template(mockDel.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Job);
+    expect(template(mockPost.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.jobCancel);
     await startRos2Job("d", "a", { kind: "camera", relativeFileKey: "b.mcap" });
-    expect(template(mockPost.mock.calls[0][0])).toBe(DATA_CATALOG_API_ROUTES.ros2Jobs);
+    expect(template(mockPost.mock.calls[1][0])).toBe(DATA_CATALOG_API_ROUTES.jobs);
     await promoteRos2Job("d", "a", "j", {});
-    expect(template(mockPost.mock.calls[1][0])).toBe(DATA_CATALOG_API_ROUTES.ros2JobPromote);
+    expect(template(mockPost.mock.calls[2][0])).toBe(DATA_CATALOG_API_ROUTES.jobPromote);
+    expect(mockDel).not.toHaveBeenCalled();
+});
+
+test("the list asks the core jobs of the asset and keeps only ROS 2 kinds", async () => {
+    mockGet.mockResolvedValueOnce({
+        Items: [CORE_JOB, { ...CORE_JOB, jobId: "other", kind: "core.zipDownload" }],
+        NextToken: "more",
+    });
+    const [ok, body] = await listRos2Jobs("d", "a");
+    expect(ok).toBe(true);
+    expect(mockGet.mock.calls[0][1].queryStringParameters).toEqual({
+        databaseId: "d",
+        assetId: "a",
+        pageSize: "100",
+    });
+    expect((body as any).jobs.map((j: any) => j.jobId)).toEqual([CORE_JOB.jobId]);
+    expect((body as any).truncated).toBe(true);
+});
+
+test("a core job reads in the add-on's words, with the API's cancel decision", () => {
+    expect(fromCoreJob(CORE_JOB)).toMatchObject({
+        kind: "camera",
+        state: "capped",
+        relativeFileKey: "/b.mcap",
+        outputCount: 3,
+        outputBytes: 12,
+        caps: { maxFramesPerRun: 5 },
+        canCancel: false,
+    });
+    expect(fromCoreJob({ ...CORE_JOB, state: "QUEUED", stateReason: null }).state).toBe(
+        "submitted"
+    );
+    expect(fromCoreJob({ ...CORE_JOB, state: "FAILED", stateReason: "jobFailed" })).toMatchObject({
+        state: "failed",
+        reason: "jobFailed",
+    });
+    expect(
+        fromCoreJob({ ...CORE_JOB, state: "RUNNING", capabilities: { canCancel: true } }).canCancel
+    ).toBe(true);
 });
 
 test("ids are passed raw for apiClient to encode", async () => {
     await getRos2Job("db/1", "a 1", "../j");
     expect(mockGet.mock.calls[0][0]).toBe(
-        "addon/data-catalog/database/db/1/assets/a 1/ros2-jobs/../j"
+        "addon/data-catalog/database/db/1/assets/a 1/jobs/../j/outputs"
     );
 });
 
@@ -84,10 +143,21 @@ test("the job read sends the outputs page as strings", async () => {
     });
 });
 
-test("a start and a promote do not retry on a 429", async () => {
+test("a start sends the core create with the kind id, and neither it nor a promote retries a 429", async () => {
     const body = { kind: "conversion", relativeFileKey: "b.db3", params: { operation: "convert" } };
     await startRos2Job("d", "a", body);
-    expect(mockPost.mock.calls[0][1]).toEqual({ body, retryOnThrottle: false });
+    expect(mockPost.mock.calls[0][1]).toEqual({
+        body: {
+            kind: "addon.assetDataCatalog.ros2.conversion",
+            params: {
+                databaseId: "d",
+                assetId: "a",
+                relativeFileKey: "b.db3",
+                params: { operation: "convert" },
+            },
+        },
+        retryOnThrottle: false,
+    });
     await promoteRos2Job("d", "a", "j", { destinationFolder: "out" }, 200);
     expect(mockPost.mock.calls[1][1]).toEqual({
         body: { destinationFolder: "out" },

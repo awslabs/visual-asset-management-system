@@ -54,7 +54,9 @@ web/
                             #   TagSchemaBuilder, TemplateOverridesEditor, pipelineValidation
       workflows/            # WorkflowsPage, WorkflowBuilder, PipelineOrderList, TriggersEditor (live),
                             #   TriggerDraftsEditor (create), TriggerList, TriggerForm, triggerDraft,
-                            #   WorkflowSystemConfigFields, DagPreview, workflowValidation
+                            #   WorkflowSystemConfigFields (the 'Launch limits for triggers' inputs are
+                            #   `systemConfig.launchRate`, built by launchRate.ts: empty means unlimited and omits the key),
+                            #   DagPreview, workflowValidation
                             #   (TriggerForm's 'Skip assets with these capabilities' list is
                             #   `excludeAssetCapabilities`, ids typed in and checked only for shape by
                             #   `excludeCapabilitiesProblem`: the API decides. On a locked (system) trigger every
@@ -688,6 +690,15 @@ if (config?.featuresEnabled?.includes("LOCATIONSERVICES")) {
 }
 ```
 
+**Jobs** (`/jobs`, core, no feature switch): the page `#/jobs`, the detail page `#/jobs/:jobId` and the asset tab `jobs` share
+`components/jobs/JobsTable.tsx` and `jobs.ts`. Every control follows a server decision: the list needs `can("GET", "/jobs")`,
+**Show all users** needs `can("GET", "/jobs/all-users")`, and cancel needs the row's `capabilities.canCancel === true`, an open
+job and `can("POST", "/jobs/{jobId}/cancel")`; never derive a permission from a role, owner or kind. Kind names come from the kind id
+(`jobKindLabel`), the kind filter from `GET /jobs/kinds`, polling is 5 s only while a job is open and the tab is visible, and a state
+change is announced in a polite live region. A job is asset-, database- or deployment-level (`jobScopeOf`); the database view is
+`JobsTable databaseId=...` (`#/databases/:databaseId/jobs`). The detail page's per-output **Download** uses
+`POST /jobs/{jobId}/outputs/{outputId}/url` and is greyed from the route listing. A role needs the `/jobs` web route (in the four shipped templates). See `web/CLAUDE.md` "Jobs".
+
 **Download as Zip** is gated twice: the `ZIPDOWNLOADS` feature switch decides whether the controls exist at all,
 and `useAllowedRoutes().can()` on the zip routes (a server decision) decides whether the user sees them. The
 file manager's **Export** menu offers **Download as Zip** for file, folder, root and mixed selections (hidden for
@@ -1069,7 +1080,11 @@ deployment took by matching the served main-bundle hash to the local one
     none, never a fixed database and asset id.
 -   `viewers.preview-toggle.spec.ts` follows the same rule for the file page's Preview toggle: it scans for a
     distributable asset whose file has a generated preview and skips when there is none;
-    `E2E_PREVIEW_ASSET="<databaseId>/<assetId>"` (optional) confines the scan to one asset. A second case
+    `E2E_PREVIEW_ASSET="<databaseId>/<assetId>"` (optional) confines the scan to one asset.
+    `assetDataCatalog.timeSeriesAsset.spec.ts` (and the saved-view and link spec, through
+    `support/dataCatalogFixtures.ts`) scans for an asset whose Data Catalog is ready and holds a table with a
+    time column and a numeric column (a timestamp or an epoch-named integer), and skips when there is none, and a second case expects the no-time-column message and no query on a table whose dates are text;
+    `E2E_DATA_CATALOG_ASSET="<databaseId>/<assetId>"` (optional) confines the scan to one asset. A second case
     opens a file at an older file version and expects the notice that its preview belongs to the latest
     version; it skips when the scan finds no file with a preview and an older version. A third case holds the
     asset details request back for six seconds (`page.route`) so the file read answers first, and expects the

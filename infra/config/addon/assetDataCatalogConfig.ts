@@ -25,12 +25,35 @@ import {
 // ============================================================================================
 
 /**
+ * The launch limits of the catalog workflow when `launcher.launchRate` is absent: the most runs the launcher starts
+ * per minute for one asset and for the whole workflow (0 is unlimited, as for the other shipped workflows).
+ *
+ * With the shipped `launcher.maxConcurrency` of 5 the slot rows hold at most 5 runs at once, so these limits do not
+ * bind there. They bind a deployment that raises `maxConcurrency` (up to 1000): 60 runs a minute is one run per
+ * second, about 600 concurrent extraction functions at one minute per run (the distributed map runs 10 at a time),
+ * which stays inside Lambda's default account concurrency of 1,000. 6 per asset per minute is above the one run
+ * a minute the 60 s upload batching window produces and below a reprocess loop. See
+ * planning/feature-3000-workflow-execution-queue/specs/2026-12-31-catalog-launch-limits.md.
+ */
+export const ASSET_DATA_CATALOG_DEFAULT_LAUNCH_RATE = {
+    perAssetPerMinute: 6,
+    perWorkflowPerMinute: 60,
+};
+
+/** The largest launch limit; equals `MAX_LAUNCH_RATE` in config.ts and the backend's `launchThrottle.MAX_LAUNCH_RATE`. */
+const MAX_CATALOG_LAUNCH_RATE = 6000;
+
+/**
  * Defaults for `app.addons.useAssetDataCatalog`, each applied when its own field is absent. `enabled`
  * is not listed: it is false when absent, so a configuration with no block deploys none of the add-on.
  * The shipped `config.json` and every template set it to false; an operator turns the add-on on.
  */
 const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled" | "ros2"> = {
-    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
+    launcher: {
+        maxConcurrency: 5,
+        batchingWindowSeconds: 60,
+        launchRate: { ...ASSET_DATA_CATALOG_DEFAULT_LAUNCH_RATE },
+    },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
@@ -47,6 +70,7 @@ const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled" | "ros
         resultsRetentionDays: 7,
         maxAssetsPerDatabaseQuery: 5000,
         maxBytesScannedPerUserPerHour: 107374182400,
+        scopedCredentials: "enforce",
     },
 };
 
@@ -62,6 +86,9 @@ const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled" | "ros
  * partitions) is refused until support there is confirmed.
  */
 export const ASSET_DATA_CATALOG_PARTITIONS = ["aws", "aws-us-gov", "aws-eusc"];
+
+/** The values of `query.scopedCredentials`. */
+export const SCOPED_CREDENTIALS_MODES = ["enforce", "off"];
 
 /** The smallest `query.bytesScannedCutoffPerQuery`: Athena bills a minimum of 10 MB per query. */
 const MIN_BYTES_SCANNED_CUTOFF = 10_000_000;
@@ -87,6 +114,13 @@ export interface ConfigAssetDataCatalog {
          * one run (per-asset micro-batching). 0 to 900 (the SQS message delay bound).
          */
         batchingWindowSeconds: number;
+        /**
+         * Launch limits of the catalog workflow, in runs per minute: one asset, and the whole workflow. 0 is
+         * unlimited. The launcher takes each launch against them just before it calls executeWorkflow; a launch over
+         * a limit waits and is tried again (like a launch that finds no free slot), it is never dropped. Sent to the
+         * workflow's registration on every deploy, so the stored `systemConfig.launchRate` is this value.
+         */
+        launchRate: { perAssetPerMinute: number; perWorkflowPerMinute: number };
     };
     catalog: {
         distributedMapMaxConcurrency: number;
@@ -105,6 +139,13 @@ export interface ConfigAssetDataCatalog {
         resultsRetentionDays: number;
         maxAssetsPerDatabaseQuery: number;
         maxBytesScannedPerUserPerHour: number;
+        /**
+         * `enforce` (default): the query function starts each Athena query with a session of its own role
+         * narrowed to the S3 prefixes, Glue tables and results location of that statement. `off`: it starts with
+         * the role's own credentials. Defaults to `off` with pre-created VAMS stack roles, whose trust policy CDK
+         * cannot change (the role must trust itself; see the configuration reference).
+         */
+        scopedCredentials: "enforce" | "off";
     };
     /** ROS 2 sub-switches and their caps (`assetDataCatalogRos2Config.ts`). */
     ros2: ConfigAssetDataCatalogRos2;
@@ -120,13 +161,30 @@ export function applyAssetDataCatalogDefaults(config: Config): void {
     if (block.enabled == undefined) {
         block.enabled = false;
     }
+    // With pre-created VAMS stack roles CDK cannot add the self-trust statement, so an unset mode is `off`.
+    const preCreatedRoles = config.app.iamRoleConfig?.useCustomVamsStackRoles === true;
+    const givenQuery = block.query as Record<string, unknown> | undefined;
+    if (preCreatedRoles && (givenQuery == undefined || givenQuery.scopedCredentials == undefined)) {
+        block.query = { ...(givenQuery ?? {}), scopedCredentials: "off" } as typeof block.query;
+    }
     for (const group of ["launcher", "catalog", "query"] as const) {
         const given = block[group] as Record<string, unknown> | undefined;
         const filled: Record<string, unknown> = given == undefined ? {} : given;
         const defaults = ASSET_DATA_CATALOG_DEFAULTS[group] as Record<string, unknown>;
         for (const key of Object.keys(defaults)) {
             if (filled[key] == undefined) {
-                filled[key] = defaults[key];
+                filled[key] =
+                    typeof defaults[key] === "object"
+                        ? { ...(defaults[key] as object) }
+                        : defaults[key];
+            } else if (
+                typeof defaults[key] === "object" &&
+                typeof filled[key] === "object" &&
+                filled[key] !== null &&
+                !Array.isArray(filled[key])
+            ) {
+                // A nested block with one field set keeps the default of the other.
+                filled[key] = { ...(defaults[key] as object), ...(filled[key] as object) };
             }
         }
         (block as unknown as Record<string, unknown>)[group] = filled;
@@ -203,8 +261,8 @@ export function validateAssetDataCatalogConfig(config: Config): void {
         throw new Error(
             "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be set " +
                 "to true by hand. The isolated batch compute is turned on by a ROS 2 compute sub-switch " +
-                "(app.addons.useAssetDataCatalog.ros2.cameraExtraction, pointCloudExtraction or " +
-                "conversion). Set it to false, or enable one of them."
+                "(app.addons.useAssetDataCatalog.ros2.cameraExtraction, pointCloudExtraction, " +
+                "conversion or rangeReads). Set it to false, or enable one of them."
         );
     }
 
@@ -218,6 +276,35 @@ export function validateAssetDataCatalogConfig(config: Config): void {
     // Each range first, so an out-of-range value's message names its own key.
     integerInRange("launcher.maxConcurrency", launcher.maxConcurrency, 2, 1000);
     integerInRange("launcher.batchingWindowSeconds", launcher.batchingWindowSeconds, 0, 900);
+    const launchRate = launcher.launchRate as unknown as Record<string, unknown> | null;
+    if (typeof launchRate !== "object" || launchRate === null || Array.isArray(launchRate)) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.launcher.launchRate must be an object with " +
+                `perAssetPerMinute and perWorkflowPerMinute. Received: ${JSON.stringify(
+                    launchRate
+                )}`
+        );
+    }
+    for (const key of Object.keys(launchRate)) {
+        if (key !== "perAssetPerMinute" && key !== "perWorkflowPerMinute") {
+            throw new Error(
+                `Configuration Error: app.addons.useAssetDataCatalog.launcher.launchRate.${key} is not a launch ` +
+                    "limit. Use perAssetPerMinute and perWorkflowPerMinute."
+            );
+        }
+    }
+    integerInRange(
+        "launcher.launchRate.perAssetPerMinute",
+        launchRate.perAssetPerMinute,
+        0,
+        MAX_CATALOG_LAUNCH_RATE
+    );
+    integerInRange(
+        "launcher.launchRate.perWorkflowPerMinute",
+        launchRate.perWorkflowPerMinute,
+        0,
+        MAX_CATALOG_LAUNCH_RATE
+    );
     integerInRange(
         "catalog.distributedMapMaxConcurrency",
         catalog.distributedMapMaxConcurrency,
@@ -237,7 +324,28 @@ export function validateAssetDataCatalogConfig(config: Config): void {
         168
     );
     integerInRange("query.maxConcurrentQueries", query.maxConcurrentQueries, 1, 200);
+    // At most 1,800 s, so a scoped session (runtime + 300 s, at most the one-hour limit of a role assuming itself)
+    // always outlives the query.
     integerInRange("query.maxQueryRuntimeSeconds", query.maxQueryRuntimeSeconds, 30, 1800);
+    if (!SCOPED_CREDENTIALS_MODES.includes(query.scopedCredentials as string)) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.query.scopedCredentials must be enforce or off. " +
+                `Received: ${JSON.stringify(query.scopedCredentials)}`
+        );
+    }
+    if (query.scopedCredentials === "off") {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog.query.scopedCredentials is off, so Athena " +
+                "reads with the query function role's own grant (every asset bucket's base prefix) rather than " +
+                "the prefixes of each query. The page filter still decides what a caller sees."
+        );
+    } else if (config.app.iamRoleConfig?.useCustomVamsStackRoles === true) {
+        console.warn(
+            "Configuration Warning: app.addons.useAssetDataCatalog.query.scopedCredentials is enforce with " +
+                "pre-created VAMS stack roles. Add the query function role's own ARN to its trust policy and allow " +
+                "it sts:AssumeRole on itself before deploying, or every query start answers 503."
+        );
+    }
     integerInRange("query.resultReuseMaxAgeMinutes", query.resultReuseMaxAgeMinutes, 0, 60);
     integerInRange("query.maxAssetsPerDatabaseQuery", query.maxAssetsPerDatabaseQuery, 1, 5000);
 

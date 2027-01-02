@@ -162,14 +162,12 @@ def test_a_database_start_frees_finished_queries_before_it_decides_to_refuse(wor
 
 def test_a_start_that_ran_out_of_time_before_its_slots_is_a_retryable_429_not_a_503(world, monkeypatch):
     armed = []
+    real_read = svc.slots.read_user_bytes
 
-    class _Marker:
-        def __getattr__(self, name):
-            return getattr(__import__("uuid"), name)
-
-        def uuid4(self):
-            armed.append(1)           # the launch has begun: the plan is built, no slot is taken yet
-            return __import__("uuid").uuid4()
+    def read_user_bytes(*args, **kwargs):
+        used = real_read(*args, **kwargs)
+        armed.append(1)               # the launch has begun: the plan is built, no slot is taken yet
+        return used
 
     real_check = svc._Deadline.check
 
@@ -178,7 +176,7 @@ def test_a_start_that_ran_out_of_time_before_its_slots_is_a_retryable_429_not_a_
             raise svc.UpstreamUnavailable("deadline")
         real_check(self)
 
-    monkeypatch.setattr(svc, "uuid", _Marker())
+    monkeypatch.setattr(svc.slots, "read_user_bytes", read_user_bytes)
     monkeypatch.setattr(svc._Deadline, "check", check)
     response = world.run(a4())
     assert response["statusCode"] == 429 and response["headers"]["Retry-After"] == "5"

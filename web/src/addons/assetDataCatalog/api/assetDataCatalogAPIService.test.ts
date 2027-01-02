@@ -57,6 +57,42 @@ beforeEach(() => {
     mockDel.mockResolvedValue({});
 });
 
+describe("scope too large refusal", () => {
+    test("a query job's refusal carries the limit and the reason in its details", async () => {
+        const { ApiError } = jest.requireMock("../../../services/apiClient");
+        const failure = toDataCatalogFailure(
+            new ApiError("A summary across assets reads at most 2 assets", 400, {
+                message: "A summary across assets reads at most 2 assets",
+                code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+                details: { maxAssetsPerSummary: 2, assetsInScope: 3 },
+            })
+        );
+        expect(failure.maxAssetsPerSummary).toBe(2);
+        expect(failure.assetsInScope).toBe(3);
+        const joinable = toDataCatalogFailure(
+            new ApiError("This table reads files in place", 400, {
+                message: "This table reads files in place",
+                code: "DATA_CATALOG_QUERY_INVALID",
+                details: { reason: "tableNotJoinable" },
+            })
+        );
+        expect(joinable.reason).toBe("tableNotJoinable");
+    });
+
+    test("the limit and the assets in scope are kept", () => {
+        const error = new ApiError("refused", 400, {
+            code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+            maxAssetsPerSummary: 250,
+            assetsInScope: 900,
+        });
+        expect(toDataCatalogFailure(error)).toMatchObject({
+            code: "DATA_CATALOG_SCOPE_TOO_LARGE",
+            maxAssetsPerSummary: 250,
+            assetsInScope: 900,
+        });
+    });
+});
+
 describe("paths", () => {
     test("each function calls the route path with the ids raw", async () => {
         await getAssetDataCatalogStatus("db1", "a1");
@@ -65,14 +101,78 @@ describe("paths", () => {
         expect(mockGet.mock.calls[1][0]).toBe("addon/data-catalog/database/db1/assets/a1/schema");
         await getDatabaseDataCatalogSchema("db1");
         expect(mockGet.mock.calls[2][0]).toBe("addon/data-catalog/database/db1/schema");
-        await getDataCatalogQuery("q1");
-        expect(mockGet.mock.calls[3][0]).toBe("addon/data-catalog/queries/q1");
         await reprocessAssetDataCatalog("db1", "a1");
         expect(mockPost.mock.calls[0][0]).toBe(
             "addon/data-catalog/database/db1/assets/a1/reprocess"
         );
-        await cancelDataCatalogQuery("q1");
-        expect(mockDel.mock.calls[0][0]).toBe("addon/data-catalog/queries/q1");
+    });
+
+    test("a query starts, is read and is cancelled as a core job", async () => {
+        const jobView = {
+            jobId: "01KDA1B2C3D4E5F6G7H8J9K0MN",
+            kind: "addon.assetDataCatalog.query",
+            state: "SUCCEEDED",
+            stateReason: null,
+            databaseId: "db1",
+            assetId: "a1",
+            createdAt: "2027-01-01T00:00:00Z",
+            endedAt: "2027-01-01T00:00:05Z",
+            params: { databaseId: "db1", assetId: "a1", query: { table: "file_index" } },
+            progress: { mode: "rows", assetCount: 1, dataScannedInBytes: 42, warnings: ["w"] },
+        };
+        mockPost.mockResolvedValue({ ...jobView, state: "QUEUED" });
+        mockGet.mockResolvedValue(jobView);
+        const body = { table: "file_index" };
+        const [started, start] = await startAssetDataCatalogQuery("db1", "a1", body);
+        expect(started).toBe(true);
+        expect(start).toEqual({ queryId: jobView.jobId, status: "QUEUED", warnings: [] });
+        expect(mockPost.mock.calls[0][0]).toBe("addon/data-catalog/database/db1/assets/a1/queries");
+        expect(mockPost.mock.calls[0][1].body).toEqual(body);
+        await startDatabaseDataCatalogQuery("db1", body);
+        expect(mockPost.mock.calls[1][0]).toBe("addon/data-catalog/database/db1/queries");
+        expect(mockPost.mock.calls[1][1].body).toEqual(body);
+        const [, status] = await getDataCatalogQuery(jobView.jobId);
+        expect(mockGet.mock.calls[0][0]).toBe(`jobs/${jobView.jobId}`);
+        expect(status).toEqual({
+            queryId: jobView.jobId,
+            status: "SUCCEEDED",
+            scope: { databaseId: "db1", assetId: "a1", assetCount: 1 },
+            mode: "rows",
+            dataScannedInBytes: 42,
+            code: null,
+            message: null,
+            createdAt: "2027-01-01T00:00:00Z",
+            completedAt: "2027-01-01T00:00:05Z",
+            warnings: ["w"],
+        });
+        mockPost.mockResolvedValue({ ...jobView, state: "CANCELLED" });
+        const [, cancelled] = await cancelDataCatalogQuery(jobView.jobId);
+        expect(mockPost.mock.calls[2][0]).toBe(`jobs/${jobView.jobId}/cancel`);
+        expect(cancelled).toEqual({ queryId: jobView.jobId, status: "CANCELLED" });
+    });
+
+    test("a logical-table query's asset counts come with the job's reads", async () => {
+        mockGet.mockResolvedValue({
+            jobId: "01KDA1B2C3D4E5F6G7H8J9K0MP",
+            kind: "addon.assetDataCatalog.query",
+            state: "RUNNING",
+            databaseId: "db1",
+            assetId: null,
+            params: { databaseId: "db1", query: { table: "imu" } },
+            progress: {
+                mode: "rows",
+                assetCount: 2,
+                assetsIncluded: 2,
+                assetsReadable: 3,
+                assetsExcluded: { outOfTimeRange: 1, bad: "x" },
+            },
+        });
+        const [, status] = await getDataCatalogQuery("01KDA1B2C3D4E5F6G7H8J9K0MP");
+        expect(status).toMatchObject({
+            assetsIncluded: 2,
+            assetsReadable: 3,
+            assetsExcluded: { outOfTimeRange: 1 },
+        });
     });
 
     test("an id with # or ? is passed unchanged", async () => {
@@ -116,8 +216,7 @@ describe("options", () => {
         await cancelDataCatalogQuery("q", { signal });
         await resolveDataCatalogQueryFiles("q", undefined, { signal });
         expect(mockGet.mock.calls.map((c) => c[1].signal)).toEqual([signal, signal, signal]);
-        expect(mockDel.mock.calls[0][1].signal).toBe(signal);
-        expect(mockPost.mock.calls[0][1].signal).toBe(signal);
+        expect(mockPost.mock.calls.map((c) => c[1].signal)).toEqual([signal, signal]);
     });
 });
 

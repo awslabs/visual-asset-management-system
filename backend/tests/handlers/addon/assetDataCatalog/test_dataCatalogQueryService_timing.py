@@ -212,7 +212,7 @@ def test_a8_of_a_finished_query_returns_inside_the_bound(harness, failure, facto
 def test_a8_that_must_read_missing_row_counts_returns_inside_the_bound(harness, failure, factor):
     harness.finished_query(rows=[["1"]], output_rows=None)
     harness.athena.fail_stats = True
-    response, elapsed = _run(harness, a8("1" * 32), factor=factor, timeouts=_timeouts(failure))
+    response, elapsed = _run(harness, a8("1" * 26), factor=factor, timeouts=_timeouts(failure))
     _assert_within_model(elapsed, "results row counts")
     assert response["statusCode"] in (200, 503)
 
@@ -223,17 +223,17 @@ def test_a8_database_scope_and_a9_return_inside_the_bound(harness, failure, fact
         harness.asset(f"a{index}")
     harness.enforcer.classes[D] = "PARTIAL"
     rows = [[str(i), D, f"a{1 + i % 5}", D, f"a{1 + i % 5}"] for i in range(40)]
-    harness.finished_query("2" * 32, rows=[[f"/{i}.csv"] + row[1:3] for i, row in enumerate(rows)],
+    harness.finished_query("2" * 26, rows=[[f"/{i}.csv"] + row[1:3] for i, row in enumerate(rows)],
                            asset_id=None, mode="rows", aliases=("c0", "h0", "h1"), types=("varchar",) * 3,
                            columns=[{"name": "n", "type": "string"}], hidden={"databaseId": "h0", "assetId": "h1"})
-    harness.finished_query("3" * 32, rows=[[D, f"a{1 + i % 5}", f"/{i}.csv", "v", D, f"a{1 + i % 5}"]
+    harness.finished_query("3" * 26, rows=[[D, f"a{1 + i % 5}", f"/{i}.csv", "v", D, f"a{1 + i % 5}"]
                                            for i in range(40)],
                            asset_id=None, mode="files", aliases=("c0", "c1", "c2", "c3", "h0", "h1"),
                            types=("varchar",) * 6, columns=[{"name": "x", "type": "string"}] * 4,
                            hidden={"databaseId": "h0", "assetId": "h1"})
-    harness.finished_query("4" * 32, rows=[[f"s3://vams-assets/a1/{i}.csv"] for i in range(40)], mode="files",
+    harness.finished_query("4" * 26, rows=[[f"s3://vams-assets/a1/{i}.csv"] for i in range(40)], mode="files",
                            aliases=("h2",), types=("varchar",), columns=[], hidden={"path": "h2"})
-    for request in (a8("2" * 32), a9("3" * 32), a9("4" * 32)):
+    for request in (a8("2" * 26), a9("3" * 26), a9("4" * 26)):
         response, elapsed = _run(harness, request, factor=factor, timeouts=_timeouts(failure))
         _assert_within_model(elapsed, "results/resolve page")
         assert response["statusCode"] in (200, 503)
@@ -244,7 +244,7 @@ def test_a8_with_a_repeated_results_read_returns_inside_the_bound(harness, failu
     """The first results read times out and is repeated once; every other call takes its worst time as well."""
     harness.finished_query(rows=[["1"], ["2"]])
     harness.athena.inject["results"] = [ReadTimeoutError(endpoint_url="https://athena.example")]
-    response, elapsed = _run(harness, a8("1" * 32), factor=factor, timeouts=_timeouts(failure))
+    response, elapsed = _run(harness, a8("1" * 26), factor=factor, timeouts=_timeouts(failure))
     _assert_within_model(elapsed, "results repeated read")
     assert response["statusCode"] in (200, 503)
 
@@ -260,7 +260,7 @@ def test_a9_in_place_with_the_nested_lookup_returns_inside_the_bound(harness, fa
         return NestedLocations("a1/")
 
     monkeypatch.setattr(svc, "nested_locations_of_asset", nested)
-    response, elapsed = _run(harness, a9("1" * 32), factor=factor, timeouts=_timeouts(failure))
+    response, elapsed = _run(harness, a9("1" * 26), factor=factor, timeouts=_timeouts(failure))
     _assert_within_model(elapsed, "resolve in place")
     assert response["statusCode"] in (200, 503)
 

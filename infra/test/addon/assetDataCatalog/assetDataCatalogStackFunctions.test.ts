@@ -90,7 +90,8 @@ describe("the functions", () => {
     test("functions carry the synth-time configuration", () => {
         const s = assetDataCatalogSynth("commercial");
         const expected = dataCatalogConfigEnvironment(configOf("commercial"));
-        expect(Object.keys(expected)).toHaveLength(16);
+        expect(Object.keys(expected)).toHaveLength(17);
+        expect(expected.DATA_CATALOG_QUERY_SCOPED_CREDENTIALS).toBe("enforce");
         expect(expected.DATA_CATALOG_LAUNCHER_BATCHING_WINDOW_SECONDS).toBe("60");
         expect(expected.DATA_CATALOG_QUERY_MAX_QUERY_RUNTIME_SECONDS).toBe("600");
         expect(expected.DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR).toBe("false");
@@ -100,7 +101,12 @@ describe("the functions", () => {
             const dataCatalogKeys = Object.keys(variables)
                 .filter((k) => k.startsWith("DATA_CATALOG_"))
                 .sort();
-            expect(dataCatalogKeys).toEqual(Object.keys(expected).sort());
+            // The query function alone also carries its scoped-session settings (#3188).
+            const sessionKeys =
+                f === "dataCatalogQueryService"
+                    ? ["DATA_CATALOG_QUERY_RESULTS_LOCATION", "DATA_CATALOG_QUERY_ROLE_ARN"]
+                    : [];
+            expect(dataCatalogKeys).toEqual([...Object.keys(expected), ...sessionKeys].sort());
             for (const [k, v] of Object.entries(expected)) expect(variables[k]).toBe(v);
             expect(variables.ASSET_DATA_CATALOG_GLUE_DATABASE).toBe(glueName);
             for (const k of [
@@ -364,6 +370,8 @@ describe("the launcher instance", () => {
         expect(v.LAUNCHER_CONFLICT_POLICY_WHOLE_ASSET).toBe("defer");
         expect(v.LAUNCHER_REQUIRED_ASSET_CAPABILITIES).toBe("dataCatalogued");
         expect(v.LAUNCHER_SLOT_COUNT).toBe("5");
+        expect(v.LAUNCHER_LAUNCH_RATE_PER_ASSET).toBe("6");
+        expect(v.LAUNCHER_LAUNCH_RATE_PER_WORKFLOW).toBe("60");
         expect(v.LAUNCHER_QUEUE_URL.Ref).toBeDefined();
         expect(v.LAUNCHER_DLQ_URL.Ref).toBeDefined();
         expect("LAUNCHER_GROUP_ID_FORMAT" in v).toBe(false);

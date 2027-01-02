@@ -10,7 +10,7 @@
  * the allowed-route check (`GET /auth/routes/api/allowed`) and the constraint and template validation
  * leave out the object types and routes of an add-on that is not deployed. They read the add-on
  * switches AddonBuilderNestedStack enabled from `ADDON_FEATURES_ENABLED`, which the core stack sets on
- * exactly those three Lambdas: empty with every add-on off, and the switches of each add-on that is on.
+ * exactly those four Lambdas: empty with every add-on off, and the switches of each add-on that is on.
  * The backend reads the same name (`backend/backend/common/addonFeatures.py`), and its switch names
  * are the ADDON_APP_FEATURES values.
  */
@@ -34,6 +34,9 @@ const LISTING_HANDLERS = [
     "handlers.auth.routes.lambda_handler",
     "handlers.auth.authConstraintsService.lambda_handler",
     "handlers.auth.authConstraintsTemplateService.lambda_handler",
+    // The jobs function registers an add-on job kind only while the add-on's switch is listed, and with
+    // no variable none is registered (fail closed), so it carries the same list.
+    "handlers.jobs.jobsService.lambda_handler",
 ];
 
 const ADDON_FEATURES_PY = path.resolve(
@@ -99,7 +102,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
     // templates and off in the EU Sovereign one, where Logs Insights is not available. Natural-language
     // search, the other one, is on in the commercial template only.
     test.each(ALL_TEMPLATES)(
-        "%s as shipped: each of the three carries the variable, with no add-on but the shipped one",
+        "%s as shipped: each listing Lambda carries the variable, with no add-on but the shipped one",
         (name: TemplateName) => {
             expectEveryListingLambda(synthTemplate(name), SHIPPED[name]);
         }

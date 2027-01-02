@@ -21,7 +21,7 @@ from .test_dataCatalogQueryService_results import (
 
 pytestmark = pytest.mark.unit
 
-Q2 = "2" * 32
+Q2 = "2" * 26
 NESTED = {"message": NESTED_ASSET_LOCATION_MESSAGE, "code": "DATA_CATALOG_QUERY_INVALID"}
 
 

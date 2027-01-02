@@ -9,6 +9,8 @@ import { BucketDisconnectedContext } from "../../context/BucketDisconnectedConte
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { PERMISSIONS_FAILED_REASON } from "../../features/orchestration/permissions/routeDisabledReason";
 import { appCache } from "../../services/appCache";
+import { getJobOutputUrl } from "../../services/APIService";
+import { triggerBrowserDownload } from "../../components/zipDownloads/zipDownloads";
 import {
     cancelRos2Job,
     getRos2Job,
@@ -38,6 +40,12 @@ import Ros2JobsPanel, {
     startBodyOf,
 } from "./Ros2JobsPanel";
 
+jest.mock("../../services/APIService", () => ({ getJobOutputUrl: jest.fn() }));
+jest.mock("../../components/zipDownloads/zipDownloads", () => ({
+    triggerBrowserDownload: jest.fn(),
+}));
+const mockOutputUrl = getJobOutputUrl as jest.Mock;
+const mockTrigger = triggerBrowserDownload as jest.Mock;
 jest.mock("./api/assetDataCatalogAPIService", () => ({
     listRos2Jobs: jest.fn(),
     listAssetBagFiles: jest.fn(),
@@ -88,10 +96,11 @@ const allow = (pairs: [string, string][], state: { loading?: boolean; failed?: b
 
 const R = DATA_CATALOG_API_ROUTES;
 const ALL: [string, string][] = [
-    ["GET", R.ros2Jobs],
-    ["POST", R.ros2Jobs],
-    ["DELETE", R.ros2Job],
-    ["POST", R.ros2JobPromote],
+    ["GET", R.jobs],
+    ["POST", R.jobs],
+    ["POST", R.jobCancel],
+    ["POST", R.jobPromote],
+    ["POST", R.jobOutputUrl],
 ];
 
 const withKinds = (kinds: string[]) =>
@@ -300,7 +309,7 @@ describe("the list", () => {
 
 describe("the gates", () => {
     test("Start is disabled with the reason when the API refuses the start route", async () => {
-        allow([["GET", R.ros2Jobs]]);
+        allow([["GET", R.jobs]]);
         await renderPanel();
         const start = screen.getByText("Start job").closest("button")!;
         expect(isOff(start)).toBe(true);
@@ -327,9 +336,9 @@ describe("the gates", () => {
         expect(document.body.textContent).toContain(PERMISSIONS_FAILED_REASON);
     });
 
-    test("Cancel shows only on an active job and follows the DELETE route", async () => {
+    test("Cancel shows only on an active job and follows the cancel route", async () => {
         mockList.mockResolvedValue([true, { jobs: [job({ state: "running" })] }]);
-        allow([["GET", R.ros2Jobs]]);
+        allow([["GET", R.jobs]]);
         await renderPanel();
         expect(isOff(screen.getByLabelText(/Cancel job/))).toBe(true);
         expect(screen.queryByLabelText(/Copy the outputs/)).toBeNull();
@@ -451,6 +460,69 @@ describe("actions", () => {
         });
         expect(screen.getByText(CATALOG_BAG_HINT)).toBeInTheDocument();
         expect(mockStart).not.toHaveBeenCalled();
+    });
+
+    test("an output downloads through the core job output link", async () => {
+        mockGet.mockResolvedValueOnce([
+            true,
+            { ...job(), outputs: [{ id: "o0", key: "images/0001.png", bytes: 10 }] },
+        ]);
+        mockOutputUrl.mockResolvedValueOnce([
+            true,
+            {
+                jobId: job().jobId,
+                outputId: "o0",
+                url: "https://example.test/x",
+                expiresInSeconds: 300,
+            },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Open job/));
+        await flush();
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText("Download images/0001.png"));
+        });
+        expect(mockOutputUrl).toHaveBeenCalledWith({ jobId: job().jobId, outputId: "o0" });
+        expect(mockTrigger).toHaveBeenCalledWith("https://example.test/x", "0001.png");
+    });
+
+    test("a refused download link is reported and starts nothing", async () => {
+        mockGet.mockResolvedValueOnce([
+            true,
+            { ...job(), outputs: [{ id: "o0", key: "images/0001.png", bytes: 10 }] },
+        ]);
+        mockOutputUrl.mockResolvedValueOnce([false, "Output not found", 404]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Open job/));
+        await flush();
+        await act(async () => {
+            fireEvent.click(screen.getByLabelText("Download images/0001.png"));
+        });
+        expect(mockTrigger).not.toHaveBeenCalled();
+        expect(mockNotify).toHaveBeenCalledWith(
+            "error",
+            "Download of 0001.png failed: the output is not available to you.",
+            { duration: 0 }
+        );
+    });
+
+    test("Download is greyed without the output link route or an output id", async () => {
+        allow(ALL.filter(([, r]) => r !== R.jobOutputUrl));
+        mockGet.mockResolvedValueOnce([
+            true,
+            {
+                ...job(),
+                outputs: [
+                    { id: "o0", key: "images/0001.png", bytes: 10 },
+                    { key: "images/0002.png", bytes: 10 },
+                ],
+            },
+        ]);
+        await renderPanel();
+        fireEvent.click(screen.getByLabelText(/Open job/));
+        await flush();
+        expect(isOff(screen.getByLabelText("Download images/0001.png"))).toBe(true);
+        expect(isOff(screen.getByLabelText("Download images/0002.png"))).toBe(true);
     });
 
     test("opening a job reads it and pages its outputs", async () => {
@@ -731,5 +803,16 @@ describe("the promote answer as the API sends it (round 6, deploy smoke D2 and D
             fireEvent.click(within(dialog).getByTestId("ros2-promote-submit"));
         });
         expect(mockPromote.mock.calls[0][3]).toEqual({ destinationFolder: "/out/" });
+    });
+});
+
+describe("the API's cancel decision", () => {
+    test("an active job the API says cannot be cancelled shows no Cancel", async () => {
+        mockList.mockResolvedValue([
+            true,
+            { jobs: [{ ...job({ state: "running" }), canCancel: false }] },
+        ]);
+        await renderPanel();
+        expect(screen.queryByLabelText(/Cancel job/)).toBeNull();
     });
 });

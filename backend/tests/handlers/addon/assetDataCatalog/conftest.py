@@ -52,6 +52,7 @@ os.environ.setdefault("AWS_REGION", "us-east-1")
 # Table names the dataset catalog handlers read through ResourceKeys.
 os.environ.setdefault("ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME", "test-dataset-catalog-state-table")
 os.environ.setdefault("ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME", "test-dataset-query-table")
+os.environ.setdefault("JOBS_STORAGE_TABLE_NAME", "test-jobs-table")
 os.environ.setdefault("WORKFLOW_EXECUTION_INPUTS_STORAGE_TABLE_NAME", "test-workflow-execution-inputs-table")
 
 # Environment the five add-on functions carry (infra: assetDataCatalogFunctions.ts).
@@ -81,6 +82,9 @@ os.environ.setdefault("DATA_CATALOG_QUERY_RESULT_REUSE_MAX_AGE_MINUTES", "0")
 os.environ.setdefault("DATA_CATALOG_QUERY_RESULTS_RETENTION_DAYS", "7")
 os.environ.setdefault("DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY", "5000")
 os.environ.setdefault("DATA_CATALOG_QUERY_MAX_BYTES_SCANNED_PER_USER_PER_HOUR", "107374182400")
+# The session-scoped start is tested on its own (test_dataCatalogQueryCredentials*.py); the other suites start with the
+# function's client, as a deployment with ``query.scopedCredentials: off`` does.
+os.environ.setdefault("DATA_CATALOG_QUERY_SCOPED_CREDENTIALS", "off")
 
 
 # The query service holds the current request's deadline in a context variable. A test that leaves one set would

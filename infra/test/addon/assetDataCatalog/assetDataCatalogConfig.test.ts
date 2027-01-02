@@ -34,7 +34,10 @@ import { newTestApp } from "../../support/testApp";
 import { applyAddonRestrictedPartitionDefaults } from "../../../../documentation/docusaurus-site/src/components/ConfigBuilder/addon";
 import {
     ROS2_CAP_RANGES,
+    assetDataCatalogRangeReadsEnvironment,
+    assetDataCatalogRos2AttemptSeconds,
     assetDataCatalogRos2FeatureSwitches,
+    assetDataCatalogRos2JobEnvironment,
     assetDataCatalogRos2VpcRequiringFeatures,
     validateAssetDataCatalogRos2Config,
 } from "../../../config/addon/assetDataCatalogRos2Config";
@@ -102,7 +105,11 @@ afterEach(() => {
 
 const DEFAULTS = {
     enabled: false,
-    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
+    launcher: {
+        maxConcurrency: 5,
+        batchingWindowSeconds: 60,
+        launchRate: { perAssetPerMinute: 6, perWorkflowPerMinute: 60 },
+    },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
@@ -119,6 +126,7 @@ const DEFAULTS = {
         resultsRetentionDays: 7,
         maxAssetsPerDatabaseQuery: 5000,
         maxBytesScannedPerUserPerHour: 107374182400,
+        scopedCredentials: "enforce",
     },
     ros2: {
         healthStats: { enabled: true },
@@ -137,7 +145,7 @@ const DEFAULTS = {
             maxSecondsPerRun: 3600,
         },
         conversion: { enabled: false, maxBytesPerRun: 68719476736, maxSecondsPerRun: 7200 },
-        rangeReads: { enabled: false, maxBagBytes: 1099511627776, maxSecondsPerRun: 7200 },
+        rangeReads: { enabled: false, maxBagBytes: 256 * 1024 ** 3, maxSecondsPerRun: 6000 },
     },
 };
 
@@ -155,6 +163,8 @@ const noPrep = (_a: any) => undefined;
 const RANGES: [string, number, number, (a: any) => void][] = [
     ["launcher.maxConcurrency", 2, 1000, noPrep],
     ["launcher.batchingWindowSeconds", 0, 900, noPrep],
+    ["launcher.launchRate.perAssetPerMinute", 0, 6000, noPrep],
+    ["launcher.launchRate.perWorkflowPerMinute", 0, 6000, noPrep],
     ["catalog.distributedMapMaxConcurrency", 1, 100, noPrep],
     ["catalog.maxLambdaExtractFileSizeMb", 1, 8192, noPrep],
     ["catalog.reconcileSweepIntervalHours", 1, 168, noPrep],
@@ -294,7 +304,7 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
             A(c).catalog.useFargateExtractor = true;
         },
     ],
-    ...["cameraExtraction", "pointCloudExtraction", "conversion"].map(
+    ...["cameraExtraction", "pointCloudExtraction", "conversion", "rangeReads"].map(
         (name): [string, (c: any) => void] => [
             `data-catalog-ros2-${name}-needs-addon`,
             (c) => {
@@ -303,12 +313,6 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
             },
         ]
     ),
-    [
-        "data-catalog-ros2-rangeReads-unavailable",
-        (c) => {
-            A(c).ros2.rangeReads.enabled = true;
-        },
-    ],
     [
         "data-catalog-ros2-compute-eusovereign",
         (c) => {
@@ -389,7 +393,46 @@ describe("defaults", () => {
         });
     });
 
-    test("each shipped template carries the default block; every one ships it off", () => {
+    test("a launchRate with one field set keeps the default of the other", () => {
+        const cfg = resolve((c) => {
+            c.app.addons.useAssetDataCatalog = {
+                enabled: true,
+                launcher: { launchRate: { perWorkflowPerMinute: 0 } },
+            };
+        })();
+        expect(block(cfg).launcher.launchRate).toEqual({
+            perAssetPerMinute: 6,
+            perWorkflowPerMinute: 0,
+        });
+    });
+
+    test("an absent launcher block gets the launch limits the schema ships", () => {
+        const cfg = resolve((c) => {
+            c.app.addons.useAssetDataCatalog = { enabled: true };
+        })();
+        expect(block(cfg).launcher.launchRate).toEqual({
+            perAssetPerMinute: 6,
+            perWorkflowPerMinute: 60,
+        });
+    });
+
+    test.each([
+        [
+            { perAssetPerMinute: 1, perWorkflowPerMinute: 2, perUserPerMinute: 3 },
+            /perUserPerMinute/,
+        ],
+        [[], /launchRate must be an object/],
+        [{ perAssetPerMinute: 2.5 }, /launchRate\.perAssetPerMinute/],
+    ])("a malformed launchRate %j is refused", (value, message) => {
+        expect(
+            resolve((c) => {
+                A(c).enabled = true;
+                A(c).launcher.launchRate = value;
+            })
+        ).toThrow(message);
+    });
+
+    test("each shipped template carries the default block; the commercial one ships it on, the restricted ones off", () => {
         const of = (t: any) => t.app.addons.useAssetDataCatalog;
         expect(of(commercialTemplate)).toEqual(DEFAULTS);
         expect(of(govcloudTemplate)).toEqual(RESTRICTED);
@@ -824,7 +867,7 @@ describe("core configuration files name no data catalog key", () => {
 });
 
 describe("ROS 2 sub-switches", () => {
-    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion"];
+    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion", "rangeReads"];
 
     test("health statistics are on and every compute sub-switch is off by default", () => {
         const ros2 = block(resolve(() => undefined)()).ros2 as any;
@@ -872,29 +915,54 @@ describe("ROS 2 sub-switches", () => {
         expect(() => validateAssetDataCatalogRos2Config(stub)).not.toThrow();
     });
 
-    test("range reads cannot be switched on: it has no feature yet, and its caps still validate", () => {
-        for (const enabled of [true]) {
-            for (const addon of [true, false]) {
-                expect(
-                    resolve((c) => {
-                        c.app.useGlobalVpc.enabled = true;
-                        A(c).enabled = addon;
-                        A(c).ros2.rangeReads.enabled = enabled;
-                    })
-                ).toThrow(
-                    /rangeReads\.enabled is true, but rangeReads has no feature in this release/
-                );
-            }
-        }
-        const off = resolve((c) => {
-            A(c).ros2.rangeReads.maxBagBytes = 128 * 1024 ** 3;
+    test("range reads is a compute sub-switch: it turns the batch compute on, needs the VPC and publishes its switch", () => {
+        const cfg = resolve((c) => {
+            c.app.useGlobalVpc.enabled = true;
+            A(c).ros2.rangeReads.enabled = true;
         })();
-        expect(block(off).catalog.useFargateExtractor).toBe(false);
+        expect(block(cfg).catalog.useFargateExtractor).toBe(true);
+        expect(assetDataCatalogRos2VpcRequiringFeatures(cfg)).toEqual([
+            "addons.useAssetDataCatalog.ros2.rangeReads",
+        ]);
+        expect(assetDataCatalogRos2FeatureSwitches(cfg)).toContain(
+            ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_RANGE_READS
+        );
+        expect(
+            resolve((c) => {
+                c.app.useGlobalVpc.enabled = false;
+                A(c).ros2.rangeReads.enabled = true;
+            })
+        ).toThrow(/VPC/i);
         expect(
             resolve((c) => {
                 A(c).ros2.rangeReads.maxBagBytes = 1;
             })
         ).toThrow(/rangeReads\.maxBagBytes must be a whole number from/);
+        expect(
+            resolve((c) => {
+                A(c).ros2.rangeReads.maxSecondsPerRun = 7200;
+            })
+        ).toThrow(/rangeReads\.maxSecondsPerRun must be a whole number from 60 to 6000/);
+    });
+
+    test("range reads set two function variables and no ROS 2 job, only while it is on", () => {
+        const off = dataCatalogConfigEnvironment(resolve(() => undefined)());
+        expect(Object.keys(off).filter((k) => k.includes("RANGE_READS"))).toEqual([]);
+        const cfg = resolve((c) => {
+            c.app.useGlobalVpc.enabled = true;
+            A(c).ros2.rangeReads.enabled = true;
+            A(c).ros2.rangeReads.maxBagBytes = 128 * 1024 ** 3;
+        })();
+        const on = dataCatalogConfigEnvironment(cfg);
+        expect(on.DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES).toBe(String(128 * 1024 ** 3));
+        expect(on.DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS).toBe("6000");
+        expect(assetDataCatalogRangeReadsEnvironment(cfg)).toEqual({
+            DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES: String(128 * 1024 ** 3),
+            DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS: "6000",
+        });
+        // No camera, point-cloud or conversion kind: the ROS 2 job definition is not built for it.
+        expect(assetDataCatalogRos2JobEnvironment(cfg)).toEqual({});
+        expect(assetDataCatalogRos2AttemptSeconds(cfg)).toBe(0);
     });
 
     test("the shipped templates keep every compute sub-switch off, so the batch compute is off", () => {
@@ -904,7 +972,7 @@ describe("ROS 2 sub-switches", () => {
             eusovereignTemplate,
         ] as any[]) {
             const ros2 = template.app.addons.useAssetDataCatalog.ros2;
-            for (const name of [...COMPUTE, "rangeReads"]) expect(ros2[name].enabled).toBe(false);
+            for (const name of COMPUTE) expect(ros2[name].enabled).toBe(false);
             expect(template.app.addons.useAssetDataCatalog.catalog.useFargateExtractor).toBe(false);
         }
     });

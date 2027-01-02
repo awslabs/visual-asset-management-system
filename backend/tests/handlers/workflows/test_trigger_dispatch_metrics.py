@@ -82,6 +82,8 @@ class TestDispatcherCounts:
             "LaunchesFailed": 1,
             "FilesDispatchFailed": 0,
             "MessagesRetried": 0,
+            "LaunchesRateDeferred": 0,
+            "LaunchesRateDeadLettered": 0,
         }
 
     def test_the_counts_restart_for_each_invocation(self, capsys):

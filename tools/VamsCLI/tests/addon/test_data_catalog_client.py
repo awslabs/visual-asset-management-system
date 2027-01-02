@@ -41,18 +41,26 @@ from vamscli.utils.exceptions import (
 MODELS = Path(__file__).resolve().parents[4] / "backend/backend/models/addon/assetDataCatalog.py"
 QUERY = {"table": "imu", "select": [{"kind": "column", "ref": {"column": "t"}}]}
 A = "/addon/data-catalog/database/db1/assets/a1"
+JOB = {"jobId": "01KDA1B2C3D4E5F6G7H8J9K0MN", "kind": "addon.assetDataCatalog.query", "state": "SUCCEEDED",
+       "databaseId": "db1", "assetId": "a1", "createdAt": "2027-01-01T00:00:00Z", "endedAt": "2027-01-01T00:00:05Z",
+       "params": {"databaseId": "db1", "assetId": "a1", "query": {"table": "imu", "mode": "rows"}},
+       "progress": {"mode": "rows", "assetCount": 1, "dataScannedInBytes": 42, "warnings": ["w"]}}
+KIND = "addon.assetDataCatalog.query"
+QUERY_JOB_CALLS = [  # A catalog query is a core job: start, status and cancel are the job routes.
+    # A query starts on the add-on's own create routes (the body is the query), not on POST /jobs.
+    ("query_asset_data_catalog", ("db1", "a1", QUERY), "post", f"{A}/queries", {"json": QUERY}),
+    ("query_database_data_catalog", ("db1", QUERY), "post", "/addon/data-catalog/database/db1/queries",
+     {"json": QUERY}),
+    ("get_data_catalog_query", (JOB["jobId"],), "get", f"/jobs/{JOB['jobId']}", {}),
+    ("cancel_data_catalog_query", (JOB["jobId"],), "post", f"/jobs/{JOB['jobId']}/cancel", {}),
+]
 CALLS = [  # (method, args, verb, path, extra kwargs)
     ("get_asset_data_catalog_status", ("db1", "a1"), "get", f"{A}/status", {}),
     ("get_asset_data_catalog_schema", ("db1", "a1"), "get", f"{A}/schema", {}),
     ("reprocess_asset_data_catalog", ("db1", "a1"), "post", f"{A}/reprocess", {"json": {}}),
     ("reprocess_asset_data_catalog", ("db1", "a1", "/runs/a.csv"), "post", f"{A}/reprocess",
      {"json": {"relativeFileKey": "/runs/a.csv"}}),
-    ("query_asset_data_catalog", ("db1", "a1", QUERY), "post", f"{A}/queries", {"json": QUERY}),
     ("get_database_data_catalog_schema", ("db1",), "get", "/addon/data-catalog/database/db1/schema", {}),
-    ("query_database_data_catalog", ("db1", QUERY), "post", "/addon/data-catalog/database/db1/queries",
-     {"json": QUERY}),
-    ("get_data_catalog_query", ("q1",), "get", "/addon/data-catalog/queries/q1", {}),
-    ("cancel_data_catalog_query", ("q1",), "delete", "/addon/data-catalog/queries/q1", {}),
     ("get_data_catalog_query_results", ("q1",), "get", "/addon/data-catalog/queries/q1/results", {"params": {}}),
     ("get_data_catalog_query_results", ("q1", "tok", 50), "get", "/addon/data-catalog/queries/q1/results",
      {"params": {"startingToken": "tok", "pageSize": 50}}),
@@ -93,6 +101,25 @@ class TestDataCatalogClientCalls:
             assert getattr(offline_client, method)(*args) == {"ok": True}
         sent.assert_called_once_with(path, include_auth=True, raise_http_errors=True, **extra)
 
+    @pytest.mark.parametrize("method,args,verb,path,extra", QUERY_JOB_CALLS)
+    def test_the_query_start_status_and_cancel_are_core_job_calls(self, offline_client, method, args, verb, path,
+                                                                  extra):
+        with patch.object(APIClient, verb) as sent:
+            sent.return_value.json.return_value = JOB
+            answer = getattr(offline_client, method)(*args)
+        sent.assert_called_once_with(path, include_auth=True, raise_http_errors=True, **extra)
+        assert answer["queryId"] == answer["jobId"] == JOB["jobId"] and answer["status"] == "SUCCEEDED"
+        assert answer["scope"] == {"databaseId": "db1", "assetId": "a1", "assetCount": 1}
+        assert answer["mode"] == "rows" and answer["dataScannedInBytes"] == 42 and answer["warnings"] == ["w"]
+
+    def test_a_failed_query_job_carries_its_code_and_a_missing_one_is_query_not_found(self, offline_client):
+        failed = {**JOB, "state": "FAILED", "stateReason": "DATA_CATALOG_QUERY_FAILED"}
+        with patch("requests.Session.request", return_value=_response(200, failed)):
+            assert offline_client.get_data_catalog_query(JOB["jobId"])["code"] == "DATA_CATALOG_QUERY_FAILED"
+        with patch("requests.Session.request", return_value=_response(404, {"message": "Job not found"})):
+            with pytest.raises(DataCatalogQueryNotFoundError):
+                offline_client.get_data_catalog_query(JOB["jobId"])
+
     def test_a_path_value_stays_one_segment(self, offline_client):
         with patch.object(APIClient, "get") as sent:
             sent.return_value.json.return_value = {}
@@ -119,7 +146,7 @@ class TestDataCatalogClientCalls:
         config.max_retry_attempts = 5
         with patch("vamscli.utils.api_client.get_retry_config", return_value=config), \
              patch("requests.Session.request",
-                   side_effect=[_response(429, {}), _response(200, {"queryId": "q1", "status": "QUEUED"})]) as sent:
+                   side_effect=[_response(429, {}), _response(200, {"jobId": "q1", "state": "QUEUED"})]) as sent:
             assert offline_client.query_database_data_catalog("db1", QUERY)["status"] == "QUEUED"
         assert sent.call_count == 2
 
@@ -160,6 +187,23 @@ class TestDataCatalogErrorMapping:
             "DATA_CATALOG_QUERY_INVALID", "DATA_CATALOG_SCOPE_TOO_LARGE", "DATA_CATALOG_QUERY_NOT_FOUND",
             "DATA_CATALOG_CONCURRENCY_LIMIT", "DATA_CATALOG_BYTES_BUDGET_EXCEEDED",
             "ROS2_KIND_NOT_ENABLED", "ROS2_ACTIVE_JOB_LIMIT"}
+
+    def test_a_table_read_in_place_keeps_its_reason_and_message(self, offline_client):
+        # Deploy smoke L1: the API says why instead of "Unknown table"; --json-output and MCP keep the reason.
+        message = "This table reads files in place and cannot be queried across assets. Query it from its asset."
+        body = {"message": message, "code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+        with patch("requests.Session.request", return_value=_response(400, body)):
+            with pytest.raises(DataCatalogQueryError) as excinfo:
+                offline_client.query_database_data_catalog("db1", QUERY)
+        assert str(excinfo.value) == message
+        assert excinfo.value.json_fields == {"code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+
+    def test_an_answer_without_a_reason_adds_none(self, offline_client):
+        body = {"message": "Unknown table", "code": "DATA_CATALOG_QUERY_INVALID", "reason": ["not", "text"]}
+        with patch("requests.Session.request", return_value=_response(400, body)):
+            with pytest.raises(DataCatalogQueryError) as excinfo:
+                offline_client.query_database_data_catalog("db1", QUERY)
+        assert excinfo.value.json_fields == {"code": "DATA_CATALOG_QUERY_INVALID"}
 
     def test_a_message_under_another_key_is_read(self, offline_client):
         body = {"Message": "m2", "code": "DATA_CATALOG_QUERY_INVALID"}
@@ -230,3 +274,31 @@ class TestDataCatalogRefusalMessages:
                      EDH_QUOTA_REACHED_API_MESSAGE):
             assert text in addon_constants.ADDON_BUSINESS_REFUSAL_429_MESSAGES
             assert text in api_client_module._BUSINESS_REFUSAL_429_MESSAGES
+
+
+
+def test_a_query_jobs_union_counts_reach_the_query_shape():
+    """#3181 through the job: the job's progress counts become the status body the command prints."""
+    from vamscli.utils.addon.data_catalog_api_client import query_from_job
+    body = query_from_job({"jobId": "J", "state": "RUNNING", "databaseId": "db1", "assetId": None,
+                           "progress": {"mode": "rows", "assetCount": 2, "assetsIncluded": 2, "assetsReadable": 3,
+                                        "assetsExcluded": {"outOfTimeRange": 1}}})
+    assert body["assetsIncluded"] == 2 and body["assetsReadable"] == 3
+    assert body["assetsExcluded"] == {"outOfTimeRange": 1}
+    plain = query_from_job({"jobId": "J", "state": "RUNNING", "progress": {"assetsIncluded": True}})
+    assert "assetsIncluded" not in plain and "assetsExcluded" not in plain
+
+
+
+def test_a_query_jobs_refusal_reason_is_read_from_its_details():
+    """Core Jobs contract item 37: a job refusal carries the reason under `details`."""
+    from unittest.mock import Mock
+    from vamscli.utils.addon.data_catalog_api_client import _error_reason
+    response = Mock(content=b"x")
+    response.json.return_value = {"message": "m", "code": "DATA_CATALOG_QUERY_INVALID",
+                                  "details": {"reason": "tableNotJoinable"}}
+    assert _error_reason(response) == "tableNotJoinable"
+    response.json.return_value = {"message": "m", "code": "DATA_CATALOG_QUERY_INVALID", "reason": "tableNotJoinable"}
+    assert _error_reason(response) == "tableNotJoinable"
+    response.json.return_value = {"message": "m", "details": {"reason": 3}}
+    assert _error_reason(response) is None

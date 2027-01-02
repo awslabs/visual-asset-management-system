@@ -51,7 +51,11 @@ export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
 export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
     useAssetDataCatalog: {
         enabled: false,
-        launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
+        launcher: {
+            maxConcurrency: 5,
+            batchingWindowSeconds: 60,
+            launchRate: { perAssetPerMinute: 6, perWorkflowPerMinute: 60 },
+        },
         catalog: {
             distributedMapMaxConcurrency: 10,
             maxLambdaExtractFileSizeMb: 2048,
@@ -68,6 +72,7 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
             resultsRetentionDays: 7,
             maxAssetsPerDatabaseQuery: 5000,
             maxBytesScannedPerUserPerHour: 107374182400,
+            scopedCredentials: "enforce",
         },
         ros2: {
             healthStats: { enabled: true },
@@ -86,7 +91,7 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
                 maxSecondsPerRun: 3600,
             },
             conversion: { enabled: false, maxBytesPerRun: 68719476736, maxSecondsPerRun: 7200 },
-            rangeReads: { enabled: false, maxBagBytes: 1099511627776, maxSecondsPerRun: 7200 },
+            rangeReads: { enabled: false, maxBagBytes: 256 * 1024 ** 3, maxSecondsPerRun: 6000 },
         },
     },
 };
@@ -107,11 +112,17 @@ export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShap
 const enabled = (c: ConfigShape): boolean => !!g(c, `${BLOCK}.enabled`);
 
 /** The ROS 2 sub-switches that run compute (assetDataCatalogRos2Config.ts: `ROS2_COMPUTE_SWITCHES`). */
-const ROS2_COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion"] as const;
+const ROS2_COMPUTE = [
+    "cameraExtraction",
+    "pointCloudExtraction",
+    "conversion",
+    "rangeReads",
+] as const;
 const ROS2_COMPUTE_LABELS: Record<(typeof ROS2_COMPUTE)[number], string> = {
     cameraExtraction: "camera extraction",
     pointCloudExtraction: "point-cloud extraction",
     conversion: "bag conversion",
+    rangeReads: "range reads of bags above 64 GiB",
 };
 
 /** Range checks: key, label, minimum, maximum (null: no fixed maximum), help. */
@@ -138,6 +149,22 @@ const RANGES: ReadonlyArray<{
         min: 0,
         max: 900,
         help: "Whole number from 0 to 900. How long the first upload of an asset's waiting catalog run is delayed, so the uploads that follow join that one run. Each asset has at most one catalog run in flight and one waiting.",
+    },
+    {
+        ruleId: "data-catalog-launcher-launch-rate-per-asset",
+        key: "launcher.launchRate.perAssetPerMinute",
+        label: "Data Catalog: launch limit per asset (per minute)",
+        min: 0,
+        max: 6000,
+        help: "Whole number from 0 (unlimited) to 6000. Most catalog runs the launcher starts per minute for one asset. A launch over the limit waits and is tried again; nothing is dropped. Default 6.",
+    },
+    {
+        ruleId: "data-catalog-launcher-launch-rate-per-workflow",
+        key: "launcher.launchRate.perWorkflowPerMinute",
+        label: "Data Catalog: launch limit for the workflow (per minute)",
+        min: 0,
+        max: 6000,
+        help: "Whole number from 0 (unlimited) to 6000. Most catalog runs the launcher starts per minute for the whole workflow. A launch over the limit waits and is tried again; nothing is dropped. Default 60. It binds only when launcher concurrency is raised well above 5.",
     },
     {
         ruleId: "data-catalog-distributed-map-max-concurrency",
@@ -261,6 +288,19 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         visibleWhen: enabled,
     },
     {
+        path: `${BLOCK}.query.scopedCredentials`,
+        label: "Data Catalog: query-scoped read access",
+        input: "select",
+        section: "addons",
+        advanced: true,
+        options: [
+            { value: "enforce", label: "enforce: each query reads only its own tables' folders" },
+            { value: "off", label: "off: queries read with the query function's whole grant" },
+        ],
+        help: "enforce (default) starts each Athena query with a session of the query function's own role narrowed to the folders, tables and results location of that query. With pre-created VAMS stack roles the default is off, because the role must trust itself and CDK cannot change a pre-created role's trust.",
+        visibleWhen: enabled,
+    },
+    {
         path: `${BLOCK}.ros2.healthStats.enabled`,
         label: "Data Catalog: ROS 2 bag health statistics",
         input: "boolean",
@@ -280,15 +320,6 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
             visibleWhen: enabled,
         })
     ),
-    {
-        path: `${BLOCK}.ros2.rangeReads.enabled`,
-        label: "Data Catalog: ROS 2 range reads",
-        input: "boolean",
-        section: "addons",
-        advanced: true,
-        help: "Not available: ranged reads of bags above the whole-file download bound are not built yet. Leave this off. Its caps are edited in the downloaded config.json.",
-        visibleWhen: enabled,
-    },
     {
         path: `${BLOCK}.catalog.useCodeBuild`,
         label: "Data Catalog: build the image in CodeBuild",
@@ -343,15 +374,6 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
             message: `addons.useAssetDataCatalog.ros2.${name}.enabled is true while addons.useAssetDataCatalog.enabled is false. A compute sub-switch needs the add-on. Set the sub-switch to false, or enable the add-on.`,
         })
     ),
-    // ----- Held sub-switch (assetDataCatalogRos2Config.ts: "has no feature in this release") -----
-    {
-        id: "data-catalog-ros2-rangeReads-unavailable",
-        severity: "error",
-        fieldPaths: [`${BLOCK}.ros2.rangeReads.enabled`],
-        appliesWhen: (c) => g(c, `${BLOCK}.ros2.rangeReads.enabled`) === true,
-        message:
-            "addons.useAssetDataCatalog.ros2.rangeReads.enabled is true, but rangeReads has no feature in this release (ranged reads of bags above the whole-file download bound are not built yet). Set it to false.",
-    },
     // ----- ROS 2 compute sub-switches (assetDataCatalogRos2Config.ts: "availability in the aws-eusc partition is unverified") -----
     {
         id: "data-catalog-ros2-compute-eusovereign",

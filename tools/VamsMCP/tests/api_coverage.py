@@ -72,6 +72,12 @@ TOOLS = {
     "get_zip_download_url": ("get_zip_download_url",),
     "cancel_zip_download": ("cancel_zip_download",),
     "delete_zip_download": ("delete_zip_download",),
+    "list_job_kinds": ("list_job_kinds",),
+    "list_jobs": ("list_jobs",),
+    "get_job": ("get_job",),
+    "create_job": ("create_job",),
+    "cancel_job": ("cancel_job",),
+    "get_job_output_url": ("get_job_output_url",),
     "download_asset_files_bulk": ("generate_download_urls_bulk",),
     # --- Asset versions ---
     "get_asset_versions": ("find_and_summarize", "list_asset_versions"),
@@ -246,11 +252,8 @@ TOOLS = {
     "cancel_data_catalog_query": ("cancel_data_catalog_query",),
     "get_data_catalog_query_results": ("get_data_catalog_query_results",),
     "resolve_data_catalog_query_files": ("resolve_data_catalog_query_files",),
-    "list_data_catalog_ros2_jobs": ("list_data_catalog_ros2_jobs",),
-    "get_data_catalog_ros2_job": ("get_data_catalog_ros2_job",),
-    "start_data_catalog_ros2_job": ("start_data_catalog_ros2_job",),
-    "cancel_data_catalog_ros2_job": ("cancel_data_catalog_ros2_job",),
-    "promote_data_catalog_ros2_job": ("promote_data_catalog_ros2_job",),
+    "get_data_catalog_job_outputs": ("get_data_catalog_job_outputs",),
+    "promote_data_catalog_job": ("promote_data_catalog_job",),
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"

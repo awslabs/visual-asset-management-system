@@ -104,6 +104,16 @@ export interface WafPolicyConfig {
  * the policy blocks is relaxed and re-blocked like any other. Synth fails for an exclusion whose
  * shape `validateScopedRuleExclusions` rejects.
  */
+export interface WafRouteShape {
+    // HTTP method the route is called with, matched exactly and case-sensitively.
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+    // The whole URI path as the stage receives it, one entry per segment, starting with the stage
+    // name (`Config.API_GATEWAY_STAGE_NAME`). A segment is a literal of A-Z, a-z, 0-9, - and _, or
+    // `*` for exactly one non-empty path parameter (it never matches a slash). Example:
+    // [stage, "addon", "x", "database", "*", "queries"].
+    segments: string[];
+}
+
 export interface WafScopedRuleExclusion {
     managedRuleGroupName: string; // e.g. AWSManagedRulesCommonRuleSet
     // At least one rule: its name within the group and the label it adds when it matches (the
@@ -125,6 +135,16 @@ export interface WafScopedRuleExclusion {
     // Synth fails for a prefix that is empty, covers the whole API or does not start with
     // `/${Config.API_GATEWAY_STAGE_NAME}/`. An exclusion with no prefix relaxes nothing.
     uriPathPrefixes: string[];
+    // Route shapes, an alternative to `uriPathPrefixes` for an exclusion that must cover specific
+    // routes only (an exclusion carries prefixes or routes, not both). Each shape is compiled to an
+    // anchored regular expression on the URI path and an exact method match, and must hold both on
+    // the path as received and on the URL-decoded, path-normalized path, so a request carrying an
+    // encoded slash, a dot segment, a doubled or trailing slash, a different letter case or another
+    // method is re-blocked. The matcher fails closed: anything it does not match is blocked.
+    // Synth fails for a shape that does not start with the stage name, is shorter than three
+    // segments, has a wildcard right after the stage name or last, names a segment with other
+    // characters, has an invalid method, repeats another shape, or is mixed with prefixes.
+    routes?: WafRouteShape[];
     // Name and metric name of the rule that blocks the exclusion's labels elsewhere: 1 to 128 of
     // A-Z, a-z, 0-9, - and _, not a reserved metric name, and unique among the exclusions and the
     // policy's rules.
@@ -374,7 +394,83 @@ function canonicalPrefix(prefix: string): string {
 /** Labels re-blocked together because the same prefixes exempt them. */
 interface ScopedExclusionClause {
     labels: string[];
-    prefixes: string[];
+    // The paths exempting the labels: canonical prefixes and compiled route shapes.
+    exempt: ExemptPath[];
+}
+
+/** One path exemption: a stable key for grouping and the statement that holds for the exempt path. */
+interface ExemptPath {
+    key: string;
+    statement: () => wafv2.CfnWebACL.StatementProperty;
+}
+
+const WAF_ROUTE_SEGMENT = /^[A-Za-z0-9_-]+$/;
+const WAF_ROUTE_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+
+/** The anchored regular expression of a route shape: literals as written, `*` as one path segment. */
+export function routeShapeRegex(segments: string[]): string {
+    return `^/${segments.map((s) => (s === "*" ? "[^/]+" : s)).join("/")}$`;
+}
+
+/** The exemption for a prefix: at or below it, as received and after decoding and normalizing. */
+function prefixExemption(prefix: string): ExemptPath {
+    return {
+        key: `prefix:${prefix}`,
+        statement: () => ({
+            andStatement: {
+                statements: [
+                    uriPathAtOrBelow(prefix, rawPath),
+                    uriPathAtOrBelow(prefix, decodedNormalizedPath),
+                ],
+            },
+        }),
+    };
+}
+
+/**
+ * The exemption for a route shape: the method matches and the anchored expression matches the path
+ * both as received and after URL_DECODE then NORMALIZE_PATH. Both path halves are required, so an
+ * encoded slash inside a parameter (which the decoded half sees as an extra segment) and a dot
+ * segment (which normalization removes) never match.
+ */
+function routeExemption(route: WafRouteShape): ExemptPath {
+    const regex = routeShapeRegex(route.segments);
+    const pathMatch = (
+        transformations: () => Array<wafv2.CfnWebACL.TextTransformationProperty>
+    ): wafv2.CfnWebACL.StatementProperty => ({
+        regexMatchStatement: {
+            regexString: regex,
+            fieldToMatch: { uriPath: {} },
+            textTransformations: transformations(),
+        },
+    });
+    return {
+        key: `route:${route.method} ${regex}`,
+        statement: () => ({
+            andStatement: {
+                statements: [
+                    {
+                        byteMatchStatement: {
+                            searchString: route.method,
+                            fieldToMatch: { method: {} },
+                            positionalConstraint: "EXACTLY",
+                            textTransformations: [{ priority: 0, type: "NONE" }],
+                        },
+                    },
+                    pathMatch(rawPath),
+                    pathMatch(decodedNormalizedPath),
+                ],
+            },
+        }),
+    };
+}
+
+/** The exemptions of an exclusion, prefixes first, in the order given. */
+function exemptionsOf(exclusion: WafScopedRuleExclusion): ExemptPath[] {
+    return [
+        ...exclusion.uriPathPrefixes.map((p) => prefixExemption(canonicalPrefix(p))),
+        ...(exclusion.routes || []).map(routeExemption),
+    ];
 }
 
 /**
@@ -397,16 +493,7 @@ function buildScopedExclusionRule(
                 ),
                 {
                     notStatement: {
-                        statement: anyOf(
-                            clause.prefixes.map((prefix) => ({
-                                andStatement: {
-                                    statements: [
-                                        uriPathAtOrBelow(prefix, rawPath),
-                                        uriPathAtOrBelow(prefix, decodedNormalizedPath),
-                                    ],
-                                },
-                            }))
-                        ),
+                        statement: anyOf(clause.exempt.map((e) => e.statement())),
                     },
                 },
             ],
@@ -428,6 +515,68 @@ function buildScopedExclusionRule(
 /** `key` is an own property of `record`, not one it inherits from Object.prototype (`toString`). */
 function hasOwn(record: object, key: string): boolean {
     return Object.prototype.hasOwnProperty.call(record, key);
+}
+
+/** Fails synth for a route shape list the matcher would compile into something over-broad. */
+function validateRouteShapes(
+    subject: string,
+    exclusion: WafScopedRuleExclusion,
+    stagePath: string
+): void {
+    const routes = exclusion.routes || [];
+    if (routes.length === 0) return;
+    if (exclusion.uriPathPrefixes.length > 0) {
+        throw new Error(
+            `${subject} has both uriPathPrefixes and routes; an exclusion carries one or the other.`
+        );
+    }
+    const stage = stagePath.slice(1);
+    const seen = new Set<string>();
+    for (const route of routes) {
+        const shape = JSON.stringify(route);
+        const segments = route?.segments;
+        if (!route || !WAF_ROUTE_METHODS.includes(route.method)) {
+            throw new Error(
+                `${subject}: route ${shape} has an invalid method; use one of ` +
+                    `${WAF_ROUTE_METHODS.join(", ")}.`
+            );
+        }
+        if (!Array.isArray(segments) || segments.length < 3) {
+            throw new Error(
+                `${subject}: route ${shape} is too short; list the stage name and at least two ` +
+                    `more segments.`
+            );
+        }
+        if (segments[0] !== stage) {
+            throw new Error(
+                `${subject}: route ${shape} does not start with the stage name "${stage}", which ` +
+                    `begins the path of every request the REST API stage receives, so it would ` +
+                    `never match. Build it from Config.API_GATEWAY_STAGE_NAME.`
+            );
+        }
+        for (const segment of segments) {
+            if (
+                typeof segment !== "string" ||
+                (segment !== "*" && !WAF_ROUTE_SEGMENT.test(segment))
+            ) {
+                throw new Error(
+                    `${subject}: route ${shape} has a segment that is neither "*" nor a literal ` +
+                        `of A-Z, a-z, 0-9, - and _ (no slash, dot, percent or regex character).`
+                );
+            }
+        }
+        if (segments[1] === "*" || segments[segments.length - 1] === "*") {
+            throw new Error(
+                `${subject}: route ${shape} has a wildcard directly after the stage name or as ` +
+                    `its last segment, which would match too much; end it with a literal segment.`
+            );
+        }
+        const key = `${route.method} ${segments.join("/")}`;
+        if (seen.has(key)) {
+            throw new Error(`${subject} lists route ${shape} more than once.`);
+        }
+        seen.add(key);
+    }
 }
 
 /**
@@ -513,6 +662,7 @@ function validateScopedRuleExclusions(
             }
         }
 
+        validateRouteShapes(subject, exclusion, stagePath);
         for (const prefix of exclusion.uriPathPrefixes) {
             if (!prefix) {
                 throw new Error(`${subject} has an empty URI path prefix.`);
@@ -583,8 +733,10 @@ function buildRulesFromPolicy(
     validateScopedRuleExclusions(policy, exclusions);
 
     // The labels each scoped exclusion relaxed, re-blocked after the other rules. An exclusion
-    // with no path prefix relaxes nothing.
-    const scopedExclusions = exclusions.filter((e) => e.uriPathPrefixes.length > 0);
+    // with no path prefix and no route relaxes nothing.
+    const scopedExclusions = exclusions.filter(
+        (e) => e.uriPathPrefixes.length > 0 || (e.routes || []).length > 0
+    );
     const relaxedLabels: string[][] = scopedExclusions.map(() => []);
     warnUnrelaxedRules(policy, scope, wafScopeString, scopedExclusions);
 
@@ -709,27 +861,28 @@ function buildRulesFromPolicy(
     // A label two exclusions relax is exempt on the prefixes of both: each exclusion's rule
     // re-blocks its labels in clauses, one per set of prefixes that exempts them, so neither
     // exclusion's rule blocks the other's paths. Each exclusion keeps its own rule name.
-    const labelPrefixes = new Map<string, string[]>();
+    const labelPrefixes = new Map<string, ExemptPath[]>();
     scopedExclusions.forEach((exclusion, index) => {
         for (const label of relaxedLabels[index]) {
-            const prefixes = labelPrefixes.get(label) || [];
-            for (const prefix of exclusion.uriPathPrefixes.map(canonicalPrefix)) {
-                if (!prefixes.includes(prefix)) prefixes.push(prefix);
+            const exempt = labelPrefixes.get(label) || [];
+            for (const path of exemptionsOf(exclusion)) {
+                if (!exempt.some((e) => e.key === path.key)) exempt.push(path);
             }
-            labelPrefixes.set(label, prefixes);
+            labelPrefixes.set(label, exempt);
         }
     });
-    const prefixSetKey = (prefixes: string[]): string => JSON.stringify([...prefixes].sort());
+    const prefixSetKey = (exempt: ExemptPath[]): string =>
+        JSON.stringify(exempt.map((e) => e.key).sort());
     let reapplyPriority = Math.max(0, ...rules.map((r) => r.priority)) + 1;
     scopedExclusions.forEach((exclusion, index) => {
         const clauses: ScopedExclusionClause[] = [];
         for (const label of relaxedLabels[index]) {
-            const prefixes = labelPrefixes.get(label) || [];
-            const clause = clauses.find((c) => prefixSetKey(c.prefixes) === prefixSetKey(prefixes));
+            const exempt = labelPrefixes.get(label) || [];
+            const clause = clauses.find((c) => prefixSetKey(c.exempt) === prefixSetKey(exempt));
             if (clause) {
                 clause.labels.push(label);
             } else {
-                clauses.push({ labels: [label], prefixes });
+                clauses.push({ labels: [label], exempt });
             }
         }
         if (clauses.length) {
@@ -775,7 +928,12 @@ function warnUnrelaxedRules(
                     (entry.name ? `:${entry.name}` : ""),
                 `WAF policy enforces ${subject} in the ${wafScopeString} web ACL, which the scoped ` +
                     `rule exclusion "${exclusion.reapplyRuleName}" does not relax: a request under ` +
-                    `${exclusion.uriPathPrefixes.join(", ")} that matches it is still blocked. ` +
+                    `${[
+                        ...exclusion.uriPathPrefixes,
+                        ...(exclusion.routes || []).map(
+                            (r) => `${r.method} /${r.segments.join("/")}`
+                        ),
+                    ].join(", ")} that matches it is still blocked. ` +
                     `Override the rule to count, or run the group in count mode, in ` +
                     `config/policy/wafPolicyConfig.json if those requests must pass.`
             );

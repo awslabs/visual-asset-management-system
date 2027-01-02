@@ -8,7 +8,9 @@ import * as path from "path";
 import { appCache } from "../../services/appCache";
 import { addonFeaturesEnabled } from "../addonFeatures";
 import {
+    DATA_CATALOG_ASSETS_PER_STATEMENT,
     DATA_CATALOG_API_ROUTES,
+    databaseQueryScopeText,
     FAILURE_REASON_TEXT,
     isAssetDataCatalogFeatureEnabled,
     nextPollDelayMs,
@@ -37,8 +39,14 @@ describe("constants", () => {
     test("the route templates", () => {
         expect(Object.values(DATA_CATALOG_API_ROUTES).length).toBeGreaterThan(0);
         for (const route of Object.values(DATA_CATALOG_API_ROUTES)) {
-            expect(route.startsWith("/addon/data-catalog/")).toBe(true);
+            // The add-on's own routes, and the core job routes ROS 2 jobs start, list and cancel through.
+            expect(route.startsWith("/addon/data-catalog/") || route.startsWith("/jobs")).toBe(
+                true
+            );
         }
+        expect(Object.values(DATA_CATALOG_API_ROUTES).some((r) => r.includes("ros2-jobs"))).toBe(
+            false
+        );
     });
 
     test("poll delays", () => {
@@ -92,5 +100,26 @@ describe("constants", () => {
         expect(catalogCodeDiff(PYTHON, [...keys, "DataCatalogMissingProbe"]).onlyInWeb).toEqual([
             "DataCatalogMissingProbe",
         ]);
+    });
+});
+
+describe("query across assets", () => {
+    test("the assets-per-statement limit is the compiler's", () => {
+        const compiler = fs.readFileSync(
+            path.resolve(
+                __dirname,
+                "../../../../backend/backend/handlers/addon/assetDataCatalog/dataCatalogQueryCompiler.py"
+            ),
+            "utf8"
+        );
+        const match = /^MAX_UNION_BRANCHES_PER_STATEMENT\s*=\s*(\d+)/m.exec(compiler);
+        expect(match).not.toBeNull();
+        expect(Number(match![1])).toBe(DATA_CATALOG_ASSETS_PER_STATEMENT);
+    });
+
+    test("the database scope line follows the table list the API returned", () => {
+        expect(databaseQueryScopeText(false)).toMatch(/not the data tables inside their files/);
+        expect(databaseQueryScopeText(true)).not.toMatch(/not the data tables/);
+        expect(databaseQueryScopeText(true)).toMatch(/one data table across every/);
     });
 });

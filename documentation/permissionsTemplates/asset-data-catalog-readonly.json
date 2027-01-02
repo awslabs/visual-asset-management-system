@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Asset Data Catalog Read Only",
-        "description": "Read the Asset Data Catalog add-on: GET on every /addon/data-catalog/ route (asset status and schema, database schema, query status and results) and POST on the three query-read routes (run an asset query, run a database query, resolve query results to files), plus the login-profile calls the web app and CLI use at sign-in. A read-only role cannot reprocess an asset or cancel a query. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
+        "description": "Read the Asset Data Catalog add-on: GET on every /addon/data-catalog/ route (asset status and schema, database schema, query results), POST on the three query-read routes (start an asset query, start a database query, resolve query results to files) and GET on /jobs and /jobs/{jobId} (a catalog query is a core job: this reads it), plus the login-profile calls the web app and CLI use at sign-in. A read-only role cannot reprocess an asset or cancel a query. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
         "version": "1.0"
     },
     "variables": [
@@ -66,6 +66,30 @@
             "groupPermissions": [
                 {
                     "action": "POST",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-query-jobs",
+            "description": "Allow GET on the caller's own jobs (a catalog query's job, GET /jobs/{jobId}) for {{ROLE_NAME}}, as the seeded read-only role holds it",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/jobs"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/jobs/[0-9A-HJKMNP-TV-Z]{26}"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "GET",
                     "type": "allow"
                 }
             ]

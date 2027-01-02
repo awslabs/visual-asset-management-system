@@ -161,35 +161,37 @@ API_ADDON_DATA_CATALOG_ASSET_SCHEMA = ApiRoute(
 API_ADDON_DATA_CATALOG_ASSET_REPROCESS = ApiRoute(
     "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess", (POST,), "addons",
     addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/schema", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
+# A catalog query is a core job (kind addon.assetDataCatalog.query, common/addonJobKinds.py): the query id is the job id,
+# it is read and cancelled with GET /jobs/{jobId} and POST /jobs/{jobId}/cancel, and its results and file resolution stay
+# here. It starts on the two routes below, which the core jobs service serves as the kind's create routes
+# (common/jobs/createRoutes.py): the body is the query, the path the scope. They exist so that the query literals
+# arrive under /addon/data-catalog/database, the only path the add-on exempts from the web ACL's SQL injection body
+# rules (infra assetDataCatalogWafExclusions.ts), instead of every job create on POST /jobs.
 API_ADDON_DATA_CATALOG_ASSET_QUERIES = ApiRoute(
     "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries", (POST,), "addons",
     addon_feature=_ASSET_DATA_CATALOG)
-API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = ApiRoute(
-    "/addon/data-catalog/database/{databaseId}/schema", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
 API_ADDON_DATA_CATALOG_DATABASE_QUERIES = ApiRoute(
     "/addon/data-catalog/database/{databaseId}/queries", (POST,), "addons", addon_feature=_ASSET_DATA_CATALOG)
-API_ADDON_DATA_CATALOG_QUERY = ApiRoute(
-    "/addon/data-catalog/queries/{queryId}", (GET, DELETE), "addons", addon_feature=_ASSET_DATA_CATALOG)
 API_ADDON_DATA_CATALOG_QUERY_RESULTS = ApiRoute(
     "/addon/data-catalog/queries/{queryId}/results", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = ApiRoute(
     "/addon/data-catalog/queries/{queryId}/resolve", (POST,), "addons", addon_feature=_ASSET_DATA_CATALOG)
 
-# The ROS 2 job routes: deployed (and listed) only while a ROS 2 compute sub-switch is on.
-API_ADDON_DATA_CATALOG_ROS2_JOBS = ApiRoute(
-    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs", (GET, POST), "addons",
+# The ROS 2 job actions that exist only for this add-on: a job's outputs page and its promotion into the asset.
+# Start, list, read and cancel are the core Jobs routes (/jobs, kinds addon.assetDataCatalog.ros2.*, registered in
+# common/addonJobKinds.py). Deployed (and listed) only while a ROS 2 compute sub-switch is on.
+API_ADDON_DATA_CATALOG_JOB_OUTPUTS = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs", (GET,), "addons",
     addon_feature=_ASSET_DATA_CATALOG_ROS2_JOBS)
-API_ADDON_DATA_CATALOG_ROS2_JOB = ApiRoute(
-    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}", (GET, DELETE), "addons",
-    addon_feature=_ASSET_DATA_CATALOG_ROS2_JOBS)
-API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE = ApiRoute(
-    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote", (POST,), "addons",
+API_ADDON_DATA_CATALOG_JOB_PROMOTE = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote", (POST,), "addons",
     addon_feature=_ASSET_DATA_CATALOG_ROS2_JOBS)
 
 ADDON_ASSET_DATA_CATALOG_ROS2_ROUTES: Tuple[ApiRoute, ...] = (
-    API_ADDON_DATA_CATALOG_ROS2_JOBS,
-    API_ADDON_DATA_CATALOG_ROS2_JOB,
-    API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE,
+    API_ADDON_DATA_CATALOG_JOB_OUTPUTS,
+    API_ADDON_DATA_CATALOG_JOB_PROMOTE,
 )
 
 ADDON_ASSET_DATA_CATALOG_ROUTES: Tuple[ApiRoute, ...] = (
@@ -199,7 +201,6 @@ ADDON_ASSET_DATA_CATALOG_ROUTES: Tuple[ApiRoute, ...] = (
     API_ADDON_DATA_CATALOG_ASSET_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
     API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
-    API_ADDON_DATA_CATALOG_QUERY,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS,
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
 )

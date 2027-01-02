@@ -12359,8 +12359,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
               schema:
                   $ref: "#/components/schemas/asset_id_regex"
         post:
-            summary: "Start a query on one asset's catalog."
-            description: "Compiles the JSON query (never SQL) for one table of the asset or for `file_index`, takes a user slot and a deployment slot, and starts the query in the background; the call returns at once with the `queryId` and does not wait for Athena. Poll `GET /addon/data-catalog/queries/{queryId}`. Needs `GET` on the asset and the Data Catalog capability on the live asset record. An asset whose catalog is still being built is queried with the warning `catalog:building`. A table the asset has not registered answers 400 `DATA_CATALOG_QUERY_INVALID` with the message `Unknown table`. A table that reads a folder in place answers 400 `DATA_CATALOG_QUERY_INVALID` (message: This table reads a folder that another asset also holds, so it cannot be queried.) while another asset is stored inside that folder. An asset whose `isDistributable` flag is not true answers 400 `{message: Asset not distributable}` with no `code`, as the download routes do, and a database query leaves such assets out of every page. While the compliance quarantine block is on, a quarantined asset without a granted exception answers 400 `{message: Asset is quarantined and cannot be queried}` with no `code`. An asset whose bucket registration is disconnected answers the 409 of the other asset routes before any slot is taken. A start with no free slot answers 429 `DATA_CATALOG_CONCURRENCY_LIMIT` (`Retry-After: 5`), and a user whose queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour answers 429 `DATA_CATALOG_BYTES_BUDGET_EXCEEDED` (`Retry-After` is the seconds to the next hour). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            summary: "Start a catalog query job on one asset."
+            description: "A catalog query is a job of the core Jobs framework (kind `addon.assetDataCatalog.query`): the core jobs service serves this route as the kind's create route, with the same checks, job record and `jobCreate` audit as `POST /jobs`, and the query id is the job id; read and cancel it with `GET /jobs/{jobId}` and `POST /jobs/{jobId}/cancel`. The job is its creator's only. Compiles the JSON query (never SQL) for one table of the asset or for `file_index`, takes a user slot and a deployment slot, and starts the query in the background; the call returns at once with the `queryId` and does not wait for Athena. Poll `GET /addon/data-catalog/queries/{queryId}`. Needs `GET` on the asset and the Data Catalog capability on the live asset record. An asset whose catalog is still being built is queried with the warning `catalog:building`. A table the asset has not registered answers 400 `DATA_CATALOG_QUERY_INVALID` with the message `Unknown table`. A table that reads a folder in place answers 400 `DATA_CATALOG_QUERY_INVALID` (message: This table reads a folder that another asset also holds, so it cannot be queried.) while another asset is stored inside that folder. An asset whose `isDistributable` flag is not true answers 400 `{message: Asset not distributable}` with no `code`, as the download routes do, and a database query leaves such assets out of every page. While the compliance quarantine block is on, a quarantined asset without a granted exception answers 400 `{message: Asset is quarantined and cannot be queried}` with no `code`. An asset whose bucket registration is disconnected answers the 409 of the other asset routes before any slot is taken. A start with no free slot answers 429 `DATA_CATALOG_CONCURRENCY_LIMIT` (`Retry-After: 5`), and a user whose queries scanned `query.maxBytesScannedPerUserPerHour` bytes in the current clock hour answers 429 `DATA_CATALOG_BYTES_BUDGET_EXCEEDED` (`Retry-After` is the seconds to the next hour). This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
             requestBody:
                 required: true
                 content:
@@ -12368,12 +12368,12 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         schema:
                             $ref: "#/components/schemas/DataCatalogQueryRequest"
             responses:
-                "200":
-                    description: "The query was started."
+                "202":
+                    description: "The query's job was created (`QUEUED`; a database query over no readable asset ends `SUCCEEDED` with no rows). Read it with `GET /jobs/{jobId}`, whose `progress` carries the start warnings and, for a logical table, `assetsIncluded`, `assetsReadable` and `assetsExcluded`."
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/DataCatalogQueryStartResponse"
+                                $ref: "#/components/schemas/job"
                 "400":
                     description: "A path identifier is malformed, the asset is not set for Data Catalog (`DATA_CATALOG_NOT_ENABLED_FOR_ASSET`, also for a deregistered catalog), the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), the asset keeps a record of the table but its tables are not registered in AWS Glue (`DATA_CATALOG_TABLES_NOT_REGISTERED`, after an unarchive without files), the compiled statement is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`), or the asset is quarantined."
                     content:
@@ -12428,8 +12428,8 @@ Several triggers of one type are supported: address each with its own key ('<typ
               schema:
                   $ref: "#/components/schemas/id_regex"
         post:
-            summary: "Start a query over the readable assets of a database."
-            description: "Compiles the JSON query for the unified `file_index` table (any other table answers 400 `DATA_CATALOG_QUERY_INVALID`, `Unknown table`) over the catalogued assets the caller may read, and starts it in the background. Needs `GET` on the database; the caller's asset `GET` permissions are then classified (`FULL`, `PARTIAL` or `NONE`, which is a 403) and each candidate asset is checked. A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows: no slot is taken and no Athena query runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`; a `rows` or `files` query is truncated with the warning `truncated:assets` for a partial caller. While the compliance quarantine block is on, quarantined assets are left out with the warning `excluded:quarantined`. The slot and budget answers (429) and the 503 are those of the asset query route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
+            summary: "Start a catalog query job over the readable assets of a database."
+            description: "A catalog query is a job of the core Jobs framework (kind `addon.assetDataCatalog.query`): the core jobs service serves this route as the kind's create route, with the same checks, job record and `jobCreate` audit as `POST /jobs`, and the query id is the job id; read and cancel it with `GET /jobs/{jobId}` and `POST /jobs/{jobId}/cancel`. The job is its creator's only. Compiles the JSON query over the catalogued assets the caller may read, and starts it in the background. The table is either the unified `file_index` table or a logical table name (for example `imu`): a logical table runs as one query across every readable asset that holds an `extract` table of that name, and each row carries `asset_id` (and, in the results, `asset_name`). For a logical table, columns are merged by name (a column an asset lacks is null), integer types widen to `bigint` and `float` to `double`; an asset whose type of a named column cannot widen to the most common one is left out (`excluded:schemaMismatch`), `inPlace` and `catalog` tables are left out (`excluded:unsupportedSource`), and with a `timeRange` on `log_time_ns` or `publish_time_ns` an asset whose recorded time span does not overlap is left out before the statement is built (`excluded:outOfTimeRange`). `assetsIncluded`, `assetsReadable` and `assetsExcluded` give counts only. A logical table that no readable asset holds answers 400 `DATA_CATALOG_QUERY_INVALID`, `Unknown table`. When every readable asset that holds the table holds it as an `inPlace` or `catalog` table, the answer is 400 `DATA_CATALOG_QUERY_INVALID` with `details: {reason: tableNotJoinable}` and the message `This table reads files in place and cannot be queried across assets. Query it from its asset.` (query such a table from its asset); the output names `asset_id` and `asset_name` are reserved for it. Needs `GET` on the database; the caller's asset `GET` permissions are then classified (`FULL`, `PARTIAL` or `NONE`, which is a 403) and each candidate asset is checked. A database query over no readable asset answers 200 with the status `SUCCEEDED` and no rows: no slot is taken and no Athena query runs. An `aggregate` query over more assets than `query.maxAssetsPerDatabaseQuery` answers 400 `DATA_CATALOG_SCOPE_TOO_LARGE`; a `rows` or `files` query is truncated with the warning `truncated:assets` for a partial caller. While the compliance quarantine block is on, quarantined assets are left out with the warning `excluded:quarantined`. The slot and budget answers (429) and the 503 are those of the asset query route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
             requestBody:
                 required: true
                 content:
@@ -12437,14 +12437,14 @@ Several triggers of one type are supported: address each with its own key ('<typ
                         schema:
                             $ref: "#/components/schemas/DataCatalogQueryRequest"
             responses:
-                "200":
-                    description: "The query was started (or, with no readable asset, is already finished)."
+                "202":
+                    description: "The query's job was created (`QUEUED`; a database query over no readable asset ends `SUCCEEDED` with no rows). Read it with `GET /jobs/{jobId}`, whose `progress` carries the start warnings and, for a logical table, `assetsIncluded`, `assetsReadable` and `assetsExcluded`."
                     content:
                         application/json:
                             schema:
-                                $ref: "#/components/schemas/DataCatalogQueryStartResponse"
+                                $ref: "#/components/schemas/job"
                 "400":
-                    description: "A path identifier is malformed, the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), or the scope is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`)."
+                    description: "A path identifier is malformed, the table is unknown or the body is invalid (`DATA_CATALOG_QUERY_INVALID`), or the scope is too large (`DATA_CATALOG_SCOPE_TOO_LARGE`; for a summary across assets above one statement the body's `details` carries `maxAssetsPerSummary` and `assetsInScope`, and the message says how to narrow the query)."
                     content:
                         application/json:
                             schema:
@@ -12480,84 +12480,15 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/queries/{queryId}:
-        parameters:
-            - name: queryId
-              in: path
-              required: true
-              description: "The query id (32 lower-case hexadecimal characters)."
-              schema:
-                  type: string
-                  pattern: "^[0-9a-f]{32}$"
-        get:
-            summary: "Read the status of a query."
-            description: "Returns the status of a query the caller started, observing Athena: `RUNNING` (also while Athena still queues it), `SUCCEEDED`, `FAILED` or `CANCELLED`. The first call that sees the query finished records the end state and the bytes it scanned (counted once toward the hourly budget) and frees its slots. A query running longer than `query.maxQueryRuntimeSeconds` is stopped and reported `CANCELLED` with the message `The query exceeded the maximum runtime.`; a query the workgroup cut off at the bytes-scanned limit is `FAILED` with the code `DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED`. Any other failure has `code: null` and the message `The query failed.`; Athena's own reason is never returned. Only the user who started the query can read it: another user, an unknown id and an expired record all answer 404. The caller's permissions on the stored scope are checked again on every call. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
-            responses:
-                "200":
-                    description: "The query's status."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogQueryStatusResponse"
-                "403":
-                    description: "Caller lacks API-tier access, or no longer has access to the query's asset or database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "No such query for this caller (`DATA_CATALOG_QUERY_NOT_FOUND`): unknown, expired, or started by another user."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "503":
-                    description: "The query table or Athena could not be used, or the request ran out of time; nothing was recorded. Repeat the call."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-        delete:
-            summary: "Cancel a query."
-            description: "Stops every running part of a query the caller started and records it `CANCELLED`, freeing its slots. A query that already finished keeps its result and its status is returned as recorded. A cancelled query is still billed by Athena for the data it scanned, and counts toward the caller's hourly scan budget. The ownership and permission checks are those of the status route. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
-            responses:
-                "200":
-                    description: "The query's status after the cancel."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogQueryCancelResponse"
-                "403":
-                    description: "Caller lacks API-tier access, or no longer has access to the query's asset or database, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "No such query for this caller (`DATA_CATALOG_QUERY_NOT_FOUND`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "503":
-                    description: "The query table or Athena could not be used, or the request ran out of time; nothing was recorded. Repeat the call."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
     /addon/data-catalog/queries/{queryId}/results:
         parameters:
             - name: queryId
               in: path
               required: true
-              description: "The query id (32 lower-case hexadecimal characters)."
+              description: "The query id: the job id of the query's job (kind `addon.assetDataCatalog.query`, 26 characters, Crockford base32). A query is started, read and cancelled through the core `/jobs` routes."
               schema:
                   type: string
-                  pattern: "^[0-9a-f]{32}$"
+                  pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
         get:
             summary: "Read one page of a finished query's results."
             description: "Returns one page of the results of a query the caller started and that has `SUCCEEDED`. The caller's permissions on the stored scope are checked on every page, and a database query's rows are filtered to the assets the caller may read now (`truncated:rows`, `excluded:quarantined`); an asset that is not distributable is left out without a warning. Integers above 2^53 - 1, non-finite doubles and decimals are strings; timestamps are ISO 8601 UTC; a NULL is `null`; a cell over 2,048 characters is cut (`truncated:cells`). A page ends at the end of an Athena page or query part, or early at the response ceiling, so it can be shorter than `pageSize`; read until `NextToken` is `null`. `truncated` reports only the query's `limit`. A database aggregate is returned as computed when the query started and is not filtered per page, so until the record expires (`query.resultsRetentionDays` days after the start) it can include assets quarantined, archived or denied after it ran. While the compliance quarantine block is on, an asset query whose asset is quarantined answers 400 `{message: Asset is quarantined and cannot be queried}` with no `code`. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
@@ -12616,10 +12547,10 @@ Several triggers of one type are supported: address each with its own key ('<typ
             - name: queryId
               in: path
               required: true
-              description: "The query id (32 lower-case hexadecimal characters)."
+              description: "The query id: the job id of the query's job (kind `addon.assetDataCatalog.query`, 26 characters, Crockford base32). A query is started, read and cancelled through the core `/jobs` routes."
               schema:
                   type: string
-                  pattern: "^[0-9a-f]{32}$"
+                  pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
         post:
             summary: "Resolve a files-mode query's results to file identities."
             description: "For a `files`-mode query that has `SUCCEEDED`. Returns the distinct `{databaseId, assetId, relativeFileKey, versionId}` of one page, after the same per-page scope, archive and quarantine checks as the results route. A file read in place has `versionId: null` (latest). A path outside the asset's folder, a key held by an asset nested in it, a path or key over 2,048 characters, a path with an empty or dot segment, or a duplicate is left out. The API never returns a download link: send the keys to `POST /database/{databaseId}/assets/{assetId}/download` with `downloadType: assetFile` (at most 1,500 keys per request, and 400 `Download request too large; split the keys across several requests` when the answer would be too large). An asset query whose asset is in a disconnected or retired bucket answers the 409 of the other asset routes. This route is only deployed when the Asset Data Catalog add-on is enabled via `app.addons.useAssetDataCatalog.enabled`."
@@ -12668,101 +12599,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs:
-        parameters:
-            - name: databaseId
-              in: path
-              required: true
-              description: "The database id."
-              schema:
-                  $ref: "#/components/schemas/id_regex"
-            - name: assetId
-              in: path
-              required: true
-              description: "The asset id."
-              schema:
-                  $ref: "#/components/schemas/asset_id_regex"
-        get:
-            summary: "List the asset's ROS 2 jobs."
-            description: "The asset's ROS 2 jobs, newest first (at most 200; `truncated` is true when there are more). Needs `GET` on the asset and the Data Catalog capability. An active job is brought up to date from AWS Batch when it is listed (at most 10 per call). A job record is kept 30 days after it ends. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
-            responses:
-                "200":
-                    description: "The jobs."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogRos2JobList"
-                "400":
-                    description: "The asset is not set for Data Catalog."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "403":
-                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "The asset does not exist (`Asset not found`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-        post:
-            summary: "Start a ROS 2 job on a bag of the asset."
-            description: "Starts a camera extraction, point-cloud extraction or conversion (convert, split, merge) of one MCAP or ROS 2 bag (`.mcap`, `.db3`, `.db3.zstd`) on the isolated batch compute and answers 202 with the job. Needs `POST` on the asset and the Data Catalog capability. `versionId` defaults to the file's current version. `caps` may only lower the deployment's caps of the kind. A kind whose sub-switch is off answers 400 `ROS2_KIND_NOT_ENABLED`. An asset may have 4 active jobs (429 `ROS2_ACTIVE_JOB_LIMIT`). The job writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder and never changes the bag; promote copies its outputs into the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
-            requestBody:
-                required: true
-                content:
-                    application/json:
-                        schema:
-                            $ref: "#/components/schemas/DataCatalogRos2JobStartRequest"
-            responses:
-                "202":
-                    description: "The job was submitted."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogRos2Job"
-                "400":
-                    description: "The body is invalid, the file is not a bag, a cap is above the deployment's, the kind is not enabled (`ROS2_KIND_NOT_ENABLED`), or the asset is not set for Data Catalog."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "403":
-                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "The asset does not exist, or the file or version does not exist or belongs to a nested asset (`File not found`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "409":
-                    $ref: "#/components/responses/BucketNotConnected"
-                "429":
-                    description: "The asset has 4 active ROS 2 jobs (`ROS2_ACTIVE_JOB_LIMIT`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogErrorResponse"
-                "503":
-                    description: "The job could not be submitted; it is recorded as failed with the reason `submitFailed`."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}:
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs:
         parameters:
             - name: databaseId
               in: path
@@ -12779,13 +12616,13 @@ Several triggers of one type are supported: address each with its own key ('<typ
             - name: jobId
               in: path
               required: true
-              description: "The job id (32 lower-case hexadecimal characters)."
+              description: "The job id of the core Jobs framework (26 characters, Crockford base32)."
               schema:
                   type: string
-                  pattern: "^[0-9a-f]{32}$"
+                  pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
         get:
-            summary: "Read a ROS 2 job, its report and a page of its outputs."
-            description: "Reads the job, bringing an active one up to date from AWS Batch and the job's result. `outputs` holds one page of the job's output files, as paths relative to the job's output folder; `outputsNextStart` is present while more remain. Needs `GET` on the asset. A job of another asset answers 404. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
+            summary: "Read a ROS 2 job's report and a page of its outputs."
+            description: "The Asset Data Catalog report of a ROS 2 job (a job of kind `addon.assetDataCatalog.ros2.*`; start, list, read and cancel it with the core `/jobs` routes): its kind, bag, caps, parameters, statistics and promotions, an active job brought up to date from AWS Batch and the job's result, and one page of its output files, as paths relative to the job's output folder; `outputsNextStart` is present while more remain. Needs `GET` on the asset, and the caller must be the job's creator or hold `PUT` on the asset (404 otherwise). A job of another asset answers 404. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
             parameters:
                 - name: outputsStart
                   in: query
@@ -12829,37 +12666,7 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
               - DefaultCognitoAuthorizer: []
-        delete:
-            summary: "Cancel an active ROS 2 job."
-            description: "Terminates the job's AWS Batch job and marks it `cancelled` (reason `cancelledByUser`). Files the job wrote stay in its output folder and cannot be promoted. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
-            responses:
-                "200":
-                    description: "The cancelled job."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/DataCatalogRos2Job"
-                "403":
-                    description: "Caller lacks API-tier or object-tier access on the asset, or the request was blocked by the web ACL (`#/components/responses/RequestBlocked`)."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "404":
-                    description: "The asset or the job does not exist."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-                "409":
-                    description: "The job has already ended."
-                    content:
-                        application/json:
-                            schema:
-                                $ref: "#/components/schemas/error"
-            security:
-              - DefaultCognitoAuthorizer: []
-    /addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote:
+    /addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote:
         parameters:
             - name: databaseId
               in: path
@@ -12876,10 +12683,10 @@ Several triggers of one type are supported: address each with its own key ('<typ
             - name: jobId
               in: path
               required: true
-              description: "The job id (32 lower-case hexadecimal characters)."
+              description: "The job id of the core Jobs framework (26 characters, Crockford base32)."
               schema:
                   type: string
-                  pattern: "^[0-9a-f]{32}$"
+                  pattern: "^[0-9A-HJKMNP-TV-Z]{26}$"
         post:
             summary: "Copy a ROS 2 job's outputs into a folder of the asset."
             description: "Copies a `succeeded` or `capped` job's outputs into `destinationFolder` (default a folder beside the bag named `<bag stem>-<kind>-<first 8 characters of the job id>`), keeping their paths under the job's output folder. Each copy is an ordinary file copy (change source `fileCopy`), so versions, file indexing, compliance and distribution apply as for any copy. A call copies up to 200 files and answers `nextStart` while more remain; send the same `destinationFolder` with `?start=<nextStart>` to continue. A first call into a folder that already holds a file answers 409 and copies nothing. A file whose name is blocked, reserved for previews, too long, held by a nested asset, already present, or larger than 5 GiB is skipped and listed with its reason. The destination cannot be under `.vams-catalog/`. Needs `POST` on the asset. This route is only deployed when the Asset Data Catalog add-on is enabled and at least one ROS 2 compute sub-switch is on (`app.addons.useAssetDataCatalog.ros2.cameraExtraction`, `pointCloudExtraction` or `conversion`)."
@@ -14494,6 +14301,372 @@ Several triggers of one type are supported: address each with its own key ('<typ
                                 $ref: "#/components/schemas/error"
             security:
                 - DefaultCognitoAuthorizer: []
+    /jobs:
+        get:
+            summary: "List the caller's own jobs."
+            description: "Core Jobs framework. Newest first, paged. Inert until a job kind registers: with none, the list is empty. Another user's jobs are never listed here; the shared view is `GET /jobs/all-users`."
+            parameters:
+                - name: kind
+                  in: query
+                  required: false
+                  description: "Only jobs of this kind."
+                  schema:
+                      type: string
+                - name: state
+                  in: query
+                  required: false
+                  description: "Only jobs in this state."
+                  schema:
+                      type: string
+                      enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                - name: databaseId
+                  in: query
+                  required: false
+                  description: "With assetId: the caller's jobs of that asset. Alone: the caller's database-level jobs of that database."
+                  schema:
+                      type: string
+                - name: assetId
+                  in: query
+                  required: false
+                  description: "With databaseId: the caller's jobs of that asset. Needs databaseId."
+                  schema:
+                      type: string
+                - name: pageSize
+                  in: query
+                  required: false
+                  description: "Items per page, 1 to 100. Default 25. A page can hold fewer items and still carry a NextToken."
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                - name: startingToken
+                  in: query
+                  required: false
+                  description: "The `NextToken` of the previous page."
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: A page of jobs.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobList"
+                "400":
+                    description: Invalid parameters or pagination token.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+        post:
+            summary: "Create a job of a registered kind."
+            description: "Validates `params` with the kind's model, runs the kind's authorization checks, starts the backend and stores the job for the authenticated user (never a client-sent owner). An unknown, hidden or not offered kind is the same 404."
+            requestBody:
+                required: true
+                content:
+                    application/json:
+                        schema:
+                            $ref: "#/components/schemas/jobCreateRequest"
+            responses:
+                "202":
+                    description: The job was created.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "400":
+                    description: Invalid body or params.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: "Job kind not found, or the kind refused the launch with 404 (the body can carry a `code`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: "The kind refused the launch in the job's current state (the body can carry a `code`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "429":
+                    description: "Too many open jobs of this kind (jobs that already finished in their backend do not count), or the backend refused the launch (a hidden failed record expires in a day). A kind's refusal can carry `retryAfterSeconds` and a `Retry-After` header."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait (1-900), when the kind named a wait."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "503":
+                    description: "The kind's backend cannot take the launch now (the body can carry a `code` and `retryAfterSeconds`)."
+                    headers:
+                        Retry-After:
+                            description: "Seconds to wait (1-900), when the kind named a wait."
+                            schema:
+                                type: integer
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/kinds:
+        get:
+            summary: "List the job kinds the caller may use."
+            description: "Each kind with the JSON schema of its params. Empty until a kind registers."
+            responses:
+                "200":
+                    description: The offered kinds.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobKindList"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/all-users:
+        get:
+            summary: "List one asset's jobs of every user."
+            description: "The shared view of one asset (databaseId and assetId) or one database (databaseId alone). Needs GET on the asset, or on the database (checked first, once), the `job` permission object type (GET) per job and the kind's own read checks; a job the caller may not read is left out and never counted. Another user's job shows its state: never its params or progress, and its outputs only when its kind shares them. Jobs of a kind that keeps them to their creator are never listed. databaseId is required; there is no deployment-wide list."
+            parameters:
+                - name: databaseId
+                  in: query
+                  required: false
+                  description: "Required."
+                  schema:
+                      type: string
+                - name: assetId
+                  in: query
+                  required: false
+                  description: "Optional. Without it, the database's database-level jobs are listed."
+                  schema:
+                      type: string
+                - name: kind
+                  in: query
+                  required: false
+                  description: "Only jobs of this kind."
+                  schema:
+                      type: string
+                - name: state
+                  in: query
+                  required: false
+                  description: "Only jobs in this state."
+                  schema:
+                      type: string
+                      enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                - name: pageSize
+                  in: query
+                  required: false
+                  description: "Items per page, 1 to 100. Default 25."
+                  schema:
+                      type: integer
+                      minimum: 1
+                      maximum: 100
+                - name: startingToken
+                  in: query
+                  required: false
+                  description: "The `NextToken` of the previous page."
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: A page of jobs, each with its owner.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobList"
+                "400":
+                    description: databaseId or assetId missing, or invalid parameters.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/{jobId}:
+        get:
+            summary: "Get one of the caller's own jobs."
+            description: "An unknown id, a malformed id and another user's job are the same 404. An open job idle for 30 seconds is reconciled with its backend before it is returned."
+            parameters:
+                - name: jobId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The job.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/{jobId}/outputs/{outputId}/url:
+        post:
+            summary: "Get a short-lived link to one output of a job."
+            description: "The owner, or a reader who passes the shared view's checks, may ask. GET on the job's asset, the kind's read checks and the kind's own check of that output run again now. An unknown job, a job the caller may not read, a kind without downloadable outputs and an unknown output are the same 404. A kind may refuse with 409 and a `code`. The link is https and valid for at most 3600 seconds."
+            parameters:
+                - name: jobId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                - name: outputId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+                      pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+            responses:
+                "200":
+                    description: The link.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/jobOutputUrl"
+                "403":
+                    description: Not authorized (route).
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job or output not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: "The kind refused the link for now (the body can carry a `code`)."
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
+    /jobs/{jobId}/cancel:
+        post:
+            summary: "Stop one of the caller's own jobs."
+            description: "Owner only. A kind that stops at once ends the job as CANCELLED; otherwise the job stays open with `cancelRequestedAt` set and ends when its backend confirms."
+            parameters:
+                - name: jobId
+                  in: path
+                  required: true
+                  schema:
+                      type: string
+            responses:
+                "200":
+                    description: The job after the cancel request.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/job"
+                "403":
+                    description: Not authorized.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "404":
+                    description: Job not found.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "409":
+                    description: The job already ended or its kind cannot be cancelled.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+                "500":
+                    description: Internal server error.
+                    content:
+                        application/json:
+                            schema:
+                                $ref: "#/components/schemas/error"
+            security:
+                - DefaultCognitoAuthorizer: []
 components:
     securitySchemes:
         DefaultCognitoAuthorizer:
@@ -14956,7 +15129,7 @@ components:
                         Type of object this constraint applies to. The core types are database,
                         asset, api, web, tag, tagType, role, userRole, pipeline, workflow,
                         metadataSchema, complianceSchema, complianceEvaluation, complianceCascade,
-                        complianceBinding, auditLog and bucket; a deployment can register more (permission object types in
+                        complianceBinding, auditLog, bucket and job; a deployment can register more (permission object types in
                         the fork or add-on constants files), so the set is not fixed. GET
                         /auth/constraints/permissionObjects lists the types the deployment accepts,
                         with the fields valid on each. Any other value is rejected with 400.
@@ -15032,7 +15205,7 @@ components:
                         Type of object this constraint applies to. The core types are database,
                         asset, api, web, tag, tagType, role, userRole, pipeline, workflow,
                         metadataSchema, complianceSchema, complianceEvaluation, complianceCascade,
-                        complianceBinding, auditLog and bucket; a deployment can register more (permission object types in
+                        complianceBinding, auditLog, bucket and job; a deployment can register more (permission object types in
                         the fork or add-on constants files), so the set is not fixed. GET
                         /auth/constraints/permissionObjects lists the types the deployment accepts,
                         with the fields valid on each. Any other value is rejected with 400.
@@ -17478,8 +17651,26 @@ components:
                         - DATA_CATALOG_CONCURRENCY_LIMIT
                         - DATA_CATALOG_BYTES_BUDGET_EXCEEDED
                         - DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED
+                reason:
+                    type: string
+                    description: "Set on some `DATA_CATALOG_QUERY_INVALID` answers to tell them apart: `tableNotJoinable` (a database query over one table across assets where every readable holder reads the table's files in place; query it from its asset)."
+                    enum:
+                        - tableNotJoinable
                 retryAfterSeconds:
                     type: integer
+                details:
+                    type: object
+                    description: "A query start refused by the query job kind (the two query create routes): `reason` (`tableNotJoinable`) on a `DATA_CATALOG_QUERY_INVALID` answer, or `maxAssetsPerSummary` and `assetsInScope` on a `DATA_CATALOG_SCOPE_TOO_LARGE` answer for a summary across assets. The core Jobs refusal details: flat, at most 8 keys and 2 KB."
+                    maxProperties: 8
+                    properties:
+                        reason:
+                            type: string
+                            enum:
+                                - tableNotJoinable
+                        maxAssetsPerSummary:
+                            type: integer
+                        assetsInScope:
+                            type: integer
             required:
                 - message
         DataCatalogTableSummary:
@@ -17641,6 +17832,7 @@ components:
                     items:
                         type: object
                         properties:
+                            id: {type: string, pattern: "^o(0|[1-9][0-9]{0,8})$", description: "The output id a download link takes (POST /jobs/{jobId}/outputs/{outputId}/url): o and the output's index in the job's order."}
                             key: {type: string, description: "The path under the job's output folder."}
                             bytes: {type: integer}
                 outputsNextStart: {type: integer}
@@ -17714,6 +17906,12 @@ components:
                     maxItems: 517
                     items:
                         $ref: "#/components/schemas/DataCatalogColumn"
+                assetCount:
+                    type: integer
+                    description: "Logical tables only (every entry after `file_index`): how many readable catalogued assets hold a table of this name. Never an asset id."
+                assetCountTruncated:
+                    type: boolean
+                    description: "Present and `true` when the time budget or the per-query asset cap made `assetCount` a lower bound. Absent otherwise."
         DataCatalogDatabaseSchemaResponse:
             type: object
             properties:
@@ -17729,19 +17927,22 @@ components:
                 catalogedAssetCountTruncated:
                     type: boolean
                     description: "Present and `true` only when more readable assets exist than the per-query asset cap (the count is then the cap) or the time budget stopped the count, so `catalogedAssetCount` is a lower bound. Exactly the cap is not flagged. Absent otherwise."
+                logicalTablesTruncated:
+                    type: boolean
+                    description: "Present and `true` when table discovery stopped early (the time budget, the per-query asset cap, or more than 64 table names), so a logical table held only by assets not read can be missing. Absent otherwise."
         DataCatalogQueryRequest:
             type: object
-            description: "A query in the Data Catalog DSL: a JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."
+            description: "A query in the Data Catalog DSL: the `params.query` of a job of kind `addon.assetDataCatalog.query` (`POST /jobs` with `params: {databaseId, assetId?, query}`). A JSON document, never SQL. Literals live only under `literal`, `literals`, `from` and `to`. The full grammar is in the Asset Data Catalog user guide."
             required:
                 - table
             properties:
                 table:
                     type: string
-                    description: "`file_index`, or (asset queries) a table of the asset's catalog."
+                    description: "`file_index`, a table of the asset's catalog (asset queries), or a logical table name read across the readable assets that hold it (database queries)."
                 select:
                     type: array
                     maxItems: 64
-                    description: "Column and aggregate projections (`kind`: `column` or `aggregate`). Ignored in `files` mode."
+                    description: "Column, aggregate and time-bucket projections (`kind`: `column`, `aggregate` or `bucket`). A `bucket` (`aggregate` mode, at most one) takes `ref`, `as` and either `width` (an integer column, 1 to 2^53 in the column's unit; buckets start at multiples of it) or `unit` (`second`, `minute`, `hour` or `day`, a timestamp column); it is grouped by itself. Ignored in `files` mode."
                     items:
                         type: object
                 where:
@@ -17770,97 +17971,6 @@ components:
                         - rows
                         - aggregate
                         - files
-        DataCatalogQueryStartResponse:
-            type: object
-            properties:
-                queryId:
-                    type: string
-                    description: "32 lower-case hexadecimal characters."
-                status:
-                    type: string
-                    enum:
-                        - QUEUED
-                        - SUCCEEDED
-                    description: "`SUCCEEDED` only for a database query over no readable asset."
-                catalogStatus:
-                    type: string
-                    description: "The asset's catalog status (asset queries only): `ready`, `building` or `failed`."
-                warnings:
-                    type: array
-                    maxItems: 20
-                    items:
-                        type: string
-            required:
-                - queryId
-                - status
-                - warnings
-        DataCatalogQueryScope:
-            type: object
-            properties:
-                databaseId:
-                    type: string
-                assetId:
-                    type: string
-                    nullable: true
-                    description: "`null` for a database scope."
-                assetCount:
-                    type: integer
-        DataCatalogQueryStatusResponse:
-            type: object
-            properties:
-                queryId:
-                    type: string
-                status:
-                    type: string
-                    enum:
-                        - QUEUED
-                        - RUNNING
-                        - SUCCEEDED
-                        - FAILED
-                        - CANCELLED
-                scope:
-                    $ref: "#/components/schemas/DataCatalogQueryScope"
-                mode:
-                    type: string
-                    enum:
-                        - rows
-                        - aggregate
-                        - files
-                dataScannedInBytes:
-                    type: integer
-                    nullable: true
-                    description: "Set once the query has ended."
-                code:
-                    type: string
-                    nullable: true
-                    description: "`DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED` for a bytes-cutoff failure; `null` for every other failure, a cancel and a runtime-cap cancel."
-                message:
-                    type: string
-                    nullable: true
-                    description: "A fixed text for a failed or runtime-capped query; Athena's reason is never returned."
-                createdAt:
-                    type: string
-                    nullable: true
-                completedAt:
-                    type: string
-                    nullable: true
-            required:
-                - queryId
-                - status
-                - scope
-                - mode
-        DataCatalogQueryCancelResponse:
-            type: object
-            properties:
-                queryId:
-                    type: string
-                status:
-                    type: string
-                    description: "The status after the cancel, or the recorded end state of a query that had already finished."
-                    enum:
-                        - SUCCEEDED
-                        - FAILED
-                        - CANCELLED
         DataCatalogQueryResultsResponse:
             type: object
             properties:
@@ -17935,11 +18045,146 @@ components:
                     nullable: true
             required:
                 - files
+        job:
+            type: object
+            description: "One job of the core Jobs framework. The backend reference never appears."
+            properties:
+                jobId:
+                    type: string
+                    description: "26 characters, time-sortable, opaque."
+                kind:
+                    type: string
+                    description: "core.*, addon.* or custom.*; `unknown` when the stored kind is no longer registered."
+                kindVersion:
+                    type: integer
+                state:
+                    type: string
+                    enum: [QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED]
+                stateReason:
+                    type: string
+                    nullable: true
+                    description: "A generic code, never error text."
+                createdAt:
+                    type: string
+                    format: date-time
+                updatedAt:
+                    type: string
+                    format: date-time
+                endedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                expiresAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                databaseId:
+                    type: string
+                    nullable: true
+                assetId:
+                    type: string
+                    nullable: true
+                ownerUserId:
+                    type: string
+                    description: "Only in the shared view."
+                params:
+                    type: object
+                    description: "The kind's redacted copy; the owner's jobs only, empty for another user's."
+                progress:
+                    type: object
+                outputs:
+                    type: array
+                    items:
+                        type: object
+                cancelRequestedAt:
+                    type: string
+                    format: date-time
+                    nullable: true
+                capabilities:
+                    type: object
+                    description: "Advisory, computed by the API. The routes enforce again."
+                    properties:
+                        canCancel:
+                            type: boolean
+        jobOutputUrl:
+            type: object
+            required: [jobId, outputId, url, expiresInSeconds]
+            properties:
+                jobId:
+                    type: string
+                outputId:
+                    type: string
+                url:
+                    type: string
+                    description: "An https link; do not log or share it."
+                expiresInSeconds:
+                    type: integer
+                    minimum: 1
+                    maximum: 3600
+        jobList:
+            type: object
+            properties:
+                Items:
+                    type: array
+                    items:
+                        $ref: "#/components/schemas/job"
+                NextToken:
+                    type: string
+                    description: "Opaque, bound to the caller, route and filters; expires after 24 hours."
+        jobCreateRequest:
+            type: object
+            required: [kind]
+            properties:
+                kind:
+                    type: string
+                params:
+                    type: object
+                    description: "At most 8 KB as JSON unless the kind accepts more (up to 64 KB); validated by the kind's params model."
+        jobKindList:
+            type: object
+            properties:
+                Items:
+                    type: array
+                    items:
+                        type: object
+                        properties:
+                            kind:
+                                type: string
+                            version:
+                                type: integer
+                            displayNameKey:
+                                type: string
+                            cancellable:
+                                type: boolean
+                            maxOpenPerUser:
+                                type: integer
+                            retentionDays:
+                                type: integer
+                            paramsSchema:
+                                type: object
         error:
             type: object
             properties:
                 message:
                     type: string
+                code:
+                    type: string
+                    description: "Present only on a job launch a kind refused (POST /jobs): a machine-readable reason, ^[A-Z][A-Z0-9_]{1,63}$."
+                retryAfterSeconds:
+                    type: integer
+                    minimum: 1
+                    maximum: 900
+                    description: "Present only on a 429 or 503 job refusal (POST /jobs, an output link) whose kind named a wait; the same value is in the Retry-After header."
+                details:
+                    type: object
+                    maxProperties: 8
+                    additionalProperties:
+                        oneOf:
+                            - type: string
+                              maxLength: 256
+                            - type: number
+                            - type: boolean
+                    description: "Present only on a job refusal (POST /jobs, an output link; 400, 404, 409, 429 or 503) whose kind named details: a flat object of at most 8 keys and 2 KB, for example the reason or the limit a request passed."
             required:
                 - message
         executionLockConflictError:
@@ -19682,6 +19927,21 @@ components:
                     type: boolean
                     default: false
                     description: "Whether a file written by ANOTHER workflow's execution may fire this workflow's triggers, for example generating a preview or metadata from a conversion pipeline's output. A file whose recorded provenance names this workflow never re-triggers it, whatever this is set to, so a workflow does not loop directly on output attributed to itself. That check is narrower than it reads: it compares a file only against the workflow recorded as writing it, never against the chain of runs that led to it, and there is no depth limit and no cycle detection - two workflows that each enable chaining and each write a file the other accepts trigger one another indefinitely. It also depends on what the file records: a workflow-written file whose provenance does not name the workflow that produced it counts as another workflow's output, so a workflow with chaining enabled can fire on a file it wrote itself. Keeping a chain finite is an authoring responsibility. A chained file must still match the trigger's input-file filters. Defaults to false."
+                launchRate:
+                    type: object
+                    description: "Caps on how many runs a fileUpload trigger starts for this workflow each (UTC) minute. A launch over a cap is deferred with a growing, jittered delay (15 s doubling to 900 s) at most 10 times and then moved to the file-upload dispatch dead-letter queue with the reason launchRateDeferLimit; a redrive gives each such launch a fresh budget of deferrals, so one redrive launches the backlog subject only to the caps. Absent, null or a 0 field is unlimited. Manual executions are not limited. A cap counts launches per calendar minute, so a rolling 60 seconds around a minute boundary can see up to twice the cap."
+                    properties:
+                        perAssetPerMinute:
+                            type: integer
+                            minimum: 0
+                            maximum: 6000
+                            description: "Most launches per minute for one asset (0 or absent: unlimited)."
+                        perWorkflowPerMinute:
+                            type: integer
+                            minimum: 0
+                            maximum: 6000
+                            description: "Most launches per minute for the whole workflow (0 or absent: unlimited)."
+                    additionalProperties: false
                 defaultOutputFileBaseExecutionPathExtension:
                     type: string
                     maxLength: 1024
@@ -22984,6 +23244,20 @@ components:
                         type: string
                         maxLength: 256
                     description: "Search by tags"
+                assetCapabilities:
+                    type: array
+                    maxItems: 32
+                    uniqueItems: true
+                    items:
+                        type: string
+                        pattern: '^[a-z][a-zA-Z0-9]{2,63}$'
+                    description: >-
+                        Return only assets that carry at least one of these capability ids (any of). The
+                        asset index holds the field; a file record carries none, so a request with this
+                        field returns no file records. An id the capability registry does not know is
+                        refused with 400 and the code CAPABILITY_NOT_AVAILABLE; a retired or switched-off
+                        id that the registry knows is accepted. An empty list applies no filter. The filter only narrows what the caller
+                        may read.
                 metadataKey:
                     type: string
                     maxLength: 256
@@ -23096,6 +23370,20 @@ components:
                         Return highlighted fragments of the matching text in each hit's `highlight`
                         field. `false` omits them, unless `explainResults` is `true`, because match
                         explanations are built from the highlights.
+                assetCapabilities:
+                    type: array
+                    maxItems: 32
+                    uniqueItems: true
+                    items:
+                        type: string
+                        pattern: '^[a-z][a-zA-Z0-9]{2,63}$'
+                    description: >-
+                        Return only assets that carry at least one of these capability ids (any of). The
+                        asset index holds the field; a file record carries none, so a request with this
+                        field returns no file records. An id the capability registry does not know is
+                        refused with 400 and the code CAPABILITY_NOT_AVAILABLE; a retired or switched-off
+                        id that the registry knows is accepted. An empty list applies no filter. The filter only narrows what the caller
+                        may read.
                 geoSearch:
                     $ref: "#/components/schemas/geoSearch"
                 from:

@@ -11,6 +11,7 @@ import contextvars
 import functools
 import inspect
 import json
+import re
 import logging
 import sys
 import threading
@@ -75,7 +76,7 @@ ensure_vamscli_importable("vamscli.utils.audit_search", "vamscli.utils.zip_downl
 # The CLI's own audit filter building, so a tool and `vamscli audit search` send the same body.
 from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEARCH  # noqa: E402
 from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED, BUCKET_QUERY_SHOW_INACTIVE  # noqa: E402
-from vamscli.constants import FEATURE_RUNTIMEBUCKETS  # noqa: E402
+from vamscli.constants import FEATURE_RUNTIMEBUCKETS, JOB_PAGE_SIZE_MAX  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
 from vamscli.utils.bucket_registrations import runtime_buckets_off_message  # noqa: E402
@@ -402,6 +403,10 @@ def _timed_out(exc: BaseException) -> bool:
 _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     # Before "file": a zip job is checked with its own list (a create's request id is not yet known).
     ("zip_download", "list_zip_downloads"),
+    # A create's job id is not yet known, so a created job is checked with the caller's list.
+    ("create_job", "list_jobs"),
+    ("cancel_job", "get_job"),
+    ("get_job_output_url", "get_job"),
     # The one non-read audit tool (stops the caller's own search): checked with the results read.
     ("vams_audit_stop", "vams_audit_results"),
     # The compliance writes, each checked with a read of the compliance set (before the generic
@@ -1063,7 +1068,7 @@ def get_asset(database_id: str, asset_id: str, include_archived: bool = False) -
 @tool_result
 def list_asset_capabilities() -> results.AssetCapabilities:
     """Use to see which asset capabilities this deployment offers (`assetCapabilities`: id, kind, label,
-    removalEffect, available), the list the web app reads. An id goes in create_asset's asset_capabilities;
+    removalEffect, available), as the web app shows. An id goes in create_asset's asset_capabilities;
     the API decides whether you may use it."""
     secure_config = CLIENT.api.get_secure_config()
     entries = secure_config.get("assetCapabilities") if isinstance(secure_config, dict) else None
@@ -1370,6 +1375,7 @@ def _build_search_request(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    asset_capabilities: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     request: Dict[str, Any] = {
         "entityTypes": entity_types,
@@ -1406,7 +1412,30 @@ def _build_search_request(
         request["filters"] = [{"query_string": {"query": f'str_databaseid.keyword:"{escaped}"'}}]
     if geo_search:
         request["geoSearch"] = geo_search
+    if asset_capabilities:
+        request["assetCapabilities"] = list(asset_capabilities)
     return request
+
+
+# The id shape and list bound of the API's `assetCapabilities` search filter
+# (backend/backend/common/assetCapabilities.py). Checked before the call so a bad value is refused with the
+# rule; whether an id is known is the server's decision (an unknown id is its generic 400).
+_CAPABILITY_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{2,63}$")
+_MAX_CAPABILITY_FILTER_IDS = 32
+
+
+def _check_asset_capabilities(asset_capabilities: Optional[List[str]]) -> None:
+    if not asset_capabilities:
+        return
+    if len(asset_capabilities) > _MAX_CAPABILITY_FILTER_IDS:
+        raise ValueError(f"asset_capabilities takes at most {_MAX_CAPABILITY_FILTER_IDS} ids")
+    if len(set(asset_capabilities)) != len(asset_capabilities):
+        raise ValueError("asset_capabilities must not repeat an id")
+    for item in asset_capabilities:
+        if not isinstance(item, str) or _CAPABILITY_ID_PATTERN.fullmatch(item) is None:
+            raise ValueError(
+                "each asset_capabilities id starts with a lower-case letter and holds 3 to 64 letters and digits"
+            )
 
 
 def _require_search() -> None:
@@ -1427,6 +1456,7 @@ def search_assets(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    asset_capabilities: Optional[List[str]] = None,
 ) -> results.SearchResult:
     """Use to find assets by name, text, metadata or location (OpenSearch).
 
@@ -1437,14 +1467,17 @@ def search_assets(
     - size / from_offset: one page of hits; advance from_offset to page.
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
       "date_asset_version_createdate" for the newest.
+    - asset_capabilities: any-of ids
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
     error; use list_assets there."""
     _require_search()
+    _check_asset_capabilities(asset_capabilities)
     request = _build_search_request(
         ["asset"], query, database_id, metadata_query, size, include_archived, geo_search,
         from_offset=from_offset, sort_field=sort_field, sort_desc=sort_desc,
+        asset_capabilities=asset_capabilities,
     )
     raw = CLIENT.api.search_query(request)
     # Trimmed with the same clamp the request carries: a size of 0 or a negative asks OpenSearch for
@@ -2444,6 +2477,56 @@ def get_zip_download(database_id: str, asset_id: str, request_id: str) -> result
     """Use to poll one of the caller's zip jobs until `status` is SUCCEEDED, FAILED (see
     `errorMessage`) or CANCELLED."""
     return CLIENT.api.get_zip_download(database_id, asset_id, request_id)
+
+
+@mcp.tool(title="List job kinds", annotations=READ)
+@tool_result
+def list_job_kinds() -> results.JobKindList:
+    """Use before create_job to see which job kinds the caller may use. Each row has `kind`,
+    `version`, `cancellable`, `maxOpenPerUser`, `retentionDays` and `paramsSchema` (the JSON schema
+    of the `params` create_job takes). Empty until a kind is registered."""
+    return CLIENT.api.list_job_kinds()
+
+
+@mcp.tool(title="List jobs", annotations=READ)
+@tool_result
+def list_jobs(
+    kind: Optional[str] = None,
+    state: Optional[str] = None,
+    database_id: Optional[str] = None,
+    asset_id: Optional[str] = None,
+    all_users: bool = False,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> results.JobPage:
+    """Use to list jobs, newest first: the caller's own, optionally of one `kind`, one `state`
+    (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED), one database (database_id) or one
+    asset (database_id + asset_id). With all_users=True (database_id required) every user's jobs, each with
+    `ownerUserId`; the API decides who may ask and leaves out what the caller may not read. A page
+    can hold fewer rows than asked and still carry a token. `truncated`: pass `NextToken` as
+    `starting_token`."""
+    return CLIENT.paginate(
+        lambda params: CLIENT.api.list_jobs(
+            kind=kind,
+            state=state,
+            database_id=database_id,
+            asset_id=asset_id,
+            page_size=min(params["pageSize"], JOB_PAGE_SIZE_MAX),
+            starting_token=params.get("startingToken"),
+            all_users=all_users,
+        ),
+        max_items=max_items,
+        page_size=JOB_PAGE_SIZE_MAX,
+        starting_token=starting_token,
+    )
+
+
+@mcp.tool(title="Get a job", annotations=READ)
+@tool_result
+def get_job(job_id: str) -> results.Job:
+    """Use to poll one of the caller's own jobs until `state` is SUCCEEDED, FAILED, CANCELLED or
+    EXPIRED. Another user's job, an unknown id and a hidden kind all answer "Job not found"."""
+    return CLIENT.api.get_job(job_id)
 
 
 # --- Compliance (read) -----------------------------------------------------
@@ -3608,6 +3691,27 @@ if CONFIG.enable_writes:
         transcript: keep this tool out of `autoApprove` and treat a URL as disclosed. An error
         "could not be checked right now. Try again in a moment." means call it again."""
         return CLIENT.api.get_zip_download_url(database_id, asset_id, request_id)
+
+    @mcp.tool(title="Create a job", annotations=COMPUTE)
+    @tool_result
+    def create_job(kind: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Use only when the user asked to start a job: creates one of `kind` (see list_job_kinds
+        for the kinds and each `paramsSchema`) owned by the caller; the kind sets the params size limit.
+        The answer is the job (usually QUEUED or RUNNING): poll get_job(). A refusal names up to
+        five `field: reason` pairs. A 429 or 503 carries a `code` and maybe `retryAfterSeconds`: wait
+        that long, and do not re-send at once (no job was created). A job can start billed compute: keep out of
+        `autoApprove`."""
+        return CLIENT.api.create_job(kind, params)
+
+    @mcp.tool(title="Get a job output URL", annotations=WRITE)
+    @tool_result
+    def get_job_output_url(job_id: str, output_id: str) -> Dict[str, Any]:
+        """Use only when the user asked to download an output of a job: `output_id` is an `id` in the
+        job's `outputs` (get_job). Answers a presigned `url` with `expiresInSeconds`. The URL is a
+        bearer credential and lands in the transcript: keep this tool out of `autoApprove` and treat
+        a URL as disclosed. The API decides who may ask; "Job output not found" covers an unknown job,
+        an unreadable job and an unknown output alike."""
+        return CLIENT.api.get_job_output_url(job_id, output_id)
     # --- Compliance (write) ----------------------------------------------
 
     @mcp.tool(title="Create compliance schema", annotations=WRITE)
@@ -4166,6 +4270,15 @@ if CONFIG.enable_destructive:
     def delete_zip_download(database_id: str, asset_id: str, request_id: str) -> Dict[str, Any]:
         """Use to PERMANENTLY delete one of the caller's finished zip jobs and its archive."""
         return CLIENT.api.delete_zip_download(database_id, asset_id, request_id)
+
+    @mcp.tool(title="Cancel a job", annotations=DESTRUCTIVE_COMPUTE)
+    @tool_result
+    def cancel_job(job_id: str) -> Dict[str, Any]:
+        """Use to stop one of the caller's own open jobs. Not reversible. A kind that cancels at once
+        ends CANCELLED; for the others the job stays open with `cancelRequestedAt` set until the
+        backend confirms: poll get_job(). "Job cannot be cancelled" means it already ended or its
+        kind cannot be cancelled."""
+        return CLIENT.api.cancel_job(job_id)
     @mcp.tool(title="Delete compliance schema", annotations=DESTRUCTIVE)
     @tool_result
     def delete_compliance_schema(schema_name: str) -> Dict[str, Any]:

@@ -21,6 +21,36 @@ export const DATA_CATALOG_CAPABILITY_ID = "dataCatalogued";
 
 /** One line above the database page's Query view: what a query there searches. */
 export const DATABASE_QUERY_SCOPE_TEXT = `A query here searches the file index of the ${Synonyms.assets} you may read in this ${Synonyms.database}, not the data tables inside their files.`;
+/** The same line when the schema route lists tables the database's assets share. */
+export const DATABASE_QUERY_SCOPE_WITH_TABLES_TEXT = `A query here searches the file index of the ${Synonyms.assets} you may read in this ${Synonyms.database}, or one data table across every ${Synonyms.asset} you may read that holds it.`;
+/** The scope line of the database Query view: it names what the API's table list offers. */
+export const databaseQueryScopeText = (hasSharedTables: boolean): string =>
+    hasSharedTables ? DATABASE_QUERY_SCOPE_WITH_TABLES_TEXT : DATABASE_QUERY_SCOPE_TEXT;
+
+/** The API's code for a scope above what one query reads. */
+export const DATA_CATALOG_SCOPE_TOO_LARGE = "DATA_CATALOG_SCOPE_TOO_LARGE";
+/**
+ * The most assets one statement of a query across assets reads (the backend's
+ * MAX_UNION_BRANCHES_PER_STATEMENT; a test reads it from the compiler). A summary that needs more
+ * than one statement is refused with DATA_CATALOG_SCOPE_TOO_LARGE.
+ */
+export const DATA_CATALOG_ASSETS_PER_STATEMENT = 250;
+/**
+ * What the page says for DATA_CATALOG_SCOPE_TOO_LARGE, instead of the code: the limit (the API's
+ * `maxAssetsPerSummary` when it sends one), how many assets are in scope when the API says, and
+ * how to narrow the query.
+ */
+export function scopeTooLargeMessage(maxAssets?: number, assetsInScope?: number): string {
+    const limit = (maxAssets ?? DATA_CATALOG_ASSETS_PER_STATEMENT).toLocaleString("en-US");
+    const inScope =
+        assetsInScope === undefined
+            ? ""
+            : ` ${assetsInScope.toLocaleString("en-US")} ${
+                  Synonyms.assets
+              } you may read are in this range.`;
+    return `A summary across ${Synonyms.assets} can combine at most ${limit} ${Synonyms.assets}.${inScope} Choose a shorter time range, pick fewer ${Synonyms.assets}, or query one ${Synonyms.asset} at a time.`;
+}
+export const SCOPE_TOO_LARGE_MESSAGE = scopeTooLargeMessage();
 
 /** The database Data Catalog page, when the database's allowed capabilities (from the API) lack Data Catalog. */
 export const DATABASE_NOT_ALLOWED_MESSAGE = `No ${Synonyms.asset} here can be catalogued until an administrator adds Data Catalog to the ${Synonyms.database}'s allowed capabilities (edit the ${Synonyms.database}). Then turn it on for each ${Synonyms.asset}. ${Synonyms.Assets} catalogued before it was removed stay searchable here.`;
@@ -103,15 +133,20 @@ export function nextPollDelayMs(attempt: number): number {
 export const DATA_CATALOG_API_ROUTES = {
     assetStatus: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status",
     reprocess: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess",
+    // A query starts on these two routes (the core jobs service serves them as the query kind's create routes);
+    // its job is read and cancelled with the core routes below, and its results and resolution stay here.
     assetQueries: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries",
     databaseSchema: "/addon/data-catalog/database/{databaseId}/schema",
     databaseQueries: "/addon/data-catalog/database/{databaseId}/queries",
-    query: "/addon/data-catalog/queries/{queryId}",
     queryResolve: "/addon/data-catalog/queries/{queryId}/resolve",
-    ros2Jobs: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs",
-    ros2Job: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}",
-    ros2JobPromote:
-        "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote",
+    // The ROS 2 jobs are job kinds of the core Jobs framework too: start (POST /jobs), read and cancel are the
+    // core routes.
+    jobs: "/jobs",
+    jobCancel: "/jobs/{jobId}/cancel",
+    jobOutputUrl: "/jobs/{jobId}/outputs/{outputId}/url",
+    // The add-on's own job actions.
+    jobOutputs: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs",
+    jobPromote: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote",
 } as const;
 
 /** The web route of the database page (the route addonRoutes.tsx registers). */
@@ -172,6 +207,10 @@ export const ROS2_JOB_KINDS = [
 ] as const;
 export type Ros2JobKind = (typeof ROS2_JOB_KINDS)[number]["kind"];
 
+/** The core job kind id of a ROS 2 job kind (backend dataCatalogJobKinds.KIND_IDS). */
+export const ROS2_KIND_ID_PREFIX = "addon.assetDataCatalog.ros2.";
+export const ros2KindId = (kind: string): string => `${ROS2_KIND_ID_PREFIX}${kind}`;
+
 /**
  * The kinds whose sub-switch this deployment publishes. A display hint only: the API refuses a kind
  * that is not enabled (ROS2_KIND_NOT_ENABLED).
@@ -199,6 +238,7 @@ export const ROS2_PROMOTE_MAX_BATCHES = 50;
 export const ROS2_JOBS_DENIED_MESSAGE = `You do not have permission to list the ROS 2 jobs of this ${Synonyms.asset}.`;
 export const ROS2_START_DENIED_MESSAGE = `You do not have permission to start a ROS 2 job on this ${Synonyms.asset}.`;
 export const ROS2_CANCEL_DENIED_MESSAGE = `You do not have permission to cancel this ${Synonyms.asset}'s ROS 2 jobs.`;
+export const ROS2_DOWNLOAD_DENIED_MESSAGE = "Your role does not allow downloading job outputs.";
 export const ROS2_PROMOTE_DENIED_MESSAGE = `You do not have permission to copy job outputs into this ${Synonyms.asset}.`;
 export const ROS2_START_OUTCOME_UNKNOWN_MESSAGE =
     "The start request got no reply, so a job may have started. Refresh the job list before trying again.";

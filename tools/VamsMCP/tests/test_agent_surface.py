@@ -65,6 +65,10 @@ AUDIT_TOOLS = {"vams_audit_groups", "vams_audit_search", "vams_audit_results", "
 MAX_BUCKET_REGISTRATION_TOTAL_CHARS = 700
 BUCKET_REGISTRATION_TOOLS = {"get_bucket", "get_bucket_access_policy", "register_bucket", "update_bucket",
                              "validate_bucket", "delete_bucket"}
+# The core job tools (#3344): the generic Jobs API, with a total of their own, as the compliance and
+# bucket tools have, so a new job kind's tools take no room from the other core tools.
+MAX_JOB_TOTAL_CHARS = 2600
+JOB_TOOLS = {"list_job_kinds", "list_jobs", "get_job", "create_job", "cancel_job", "get_job_output_url"}
 # The only tools allowed past MAX_DESCRIPTION_CHARS, each with its own ceiling and the reason. Keep
 # this list short: a long description is read on every session by every connected agent.
 DESCRIPTION_EXCEPTIONS = {
@@ -83,8 +87,7 @@ COMPUTE_TOOLS = {
     "stop_edh_admin_instance", "submit_edh_container_job", "start_edh_ami_recipe_build",
     "deactivate_edh_admin_instance", "kill_edh_container_job",
     "reprocess_asset_data_catalog", "cancel_data_catalog_query",
-    "start_data_catalog_ros2_job", "cancel_data_catalog_ros2_job",
-    "create_zip_download", "cancel_zip_download",
+    "create_zip_download", "cancel_zip_download", "create_job", "cancel_job",
     # A compliance evaluation runs the schema's pipeline rules as workflow executions; a binding
     # change under automatic evaluation queues the evaluations of the assets it reaches.
     "evaluate_asset_compliance", "evaluate_database_compliance", "sweep_compliance_schema",
@@ -105,6 +108,7 @@ TYPED_TOOLS = {
     "generate_download_url": "downloadUrl", "generate_download_urls_bulk": "files",
     "get_file_info": "relativePath", "export_asset": "totalAssetsInTree", "list_features": "fetched_at",
     "list_zip_downloads": "Items", "get_zip_download": "requestId",
+    "list_job_kinds": "Items", "list_jobs": "Items", "get_job": "jobId",
 }
 
 
@@ -203,7 +207,7 @@ async def test_the_exceptions_are_still_needed_and_still_exist(every_tool):
 
 
 async def test_the_core_descriptions_stay_within_the_total_budget(every_tool):
-    core = _core_names() - COMPLIANCE_TOOLS - AUDIT_TOOLS - BUCKET_REGISTRATION_TOOLS
+    core = _core_names() - COMPLIANCE_TOOLS - AUDIT_TOOLS - BUCKET_REGISTRATION_TOOLS - JOB_TOOLS
     assert len(core) > 90
     total = sum(len(every_tool[name].description or "") for name in core)
     assert total <= MAX_CORE_TOTAL_CHARS, total
@@ -219,6 +223,12 @@ async def test_the_bucket_registration_descriptions_stay_within_their_total_budg
     assert BUCKET_REGISTRATION_TOOLS <= _core_names(), sorted(BUCKET_REGISTRATION_TOOLS - _core_names())
     total = sum(len(every_tool[name].description or "") for name in BUCKET_REGISTRATION_TOOLS)
     assert 0 < total <= MAX_BUCKET_REGISTRATION_TOTAL_CHARS, total
+
+
+async def test_the_job_descriptions_stay_within_their_total_budget(every_tool):
+    assert JOB_TOOLS <= _core_names(), sorted(JOB_TOOLS - _core_names())
+    total = sum(len(every_tool[name].description or "") for name in JOB_TOOLS)
+    assert 0 < total <= MAX_JOB_TOTAL_CHARS, total
 
 
 async def test_every_core_description_opens_with_when_to_use_the_tool(every_tool):

@@ -5,6 +5,7 @@
 
 import { apiClient, ApiError, isRequestBlocked } from "../../../services/apiClient";
 import { NETWORK_FAILURE_MESSAGE, isNetworkFailure } from "../../../services/networkFailure";
+import { ROS2_KIND_ID_PREFIX, ros2KindId } from "../constants";
 
 export interface DataCatalogApiFailure {
     status?: number;
@@ -15,6 +16,11 @@ export interface DataCatalogApiFailure {
     requestId?: string;
     /** Set only when no response came back (isNetworkFailure). */
     unanswered?: true;
+    /** A summary across assets above one statement: the limit and the readable holders in range. */
+    maxAssetsPerSummary?: number;
+    assetsInScope?: number;
+    /** Why a DATA_CATALOG_QUERY_INVALID answer refused, when the API says (for example `tableNotJoinable`). */
+    reason?: string;
 }
 export type DataCatalogResult<T> = [true, T] | [false, DataCatalogApiFailure];
 export type DataCatalogQueryBody = Record<string, unknown>;
@@ -47,6 +53,13 @@ export interface DataCatalogColumn {
 export interface DataCatalogSchemaTable {
     table: string;
     source?: string;
+    /**
+     * Database schema route only: how many assets the caller may read hold this logical table.
+     * Unset for `file_index` and on the asset schema route.
+     */
+    assetCount?: number;
+    /** With `assetCount`: the count is a lower bound (the API's time budget stopped the read). */
+    assetCountTruncated?: boolean;
     columns: DataCatalogColumn[];
 }
 export interface DataCatalogQueryStatus {
@@ -59,6 +72,12 @@ export interface DataCatalogQueryStatus {
     message?: string | null;
     createdAt: string;
     completedAt?: string | null;
+    /** The start warnings (the core job's progress carries them after its first read). */
+    warnings?: string[];
+    /** A logical-table query only (the job's progress): assets read, left out by reason, and readable. */
+    assetsIncluded?: number;
+    assetsExcluded?: Record<string, number>;
+    assetsReadable?: number;
 }
 export interface DataCatalogResultsPage {
     columns: { name: string; type: string }[];
@@ -94,6 +113,15 @@ export function toDataCatalogFailure(error: unknown): DataCatalogApiFailure {
         if (typeof body?.retryAfterSeconds === "number") {
             failure.retryAfterSeconds = body.retryAfterSeconds;
         }
+        // A query job's refusal carries the summary limit in its `details` (core Jobs contract item 37).
+        const details =
+            body?.details && typeof body.details === "object" ? (body.details as any) : {};
+        const maxAssets = details.maxAssetsPerSummary ?? body?.maxAssetsPerSummary;
+        const inScope = details.assetsInScope ?? body?.assetsInScope;
+        if (typeof maxAssets === "number") failure.maxAssetsPerSummary = maxAssets;
+        if (typeof inScope === "number") failure.assetsInScope = inScope;
+        const reason = details.reason ?? body?.reason;
+        if (typeof reason === "string") failure.reason = reason;
         if (failure.blocked && typeof body?.requestId === "string") {
             failure.requestId = body.requestId;
         }
@@ -166,22 +194,94 @@ export const reprocessAssetDataCatalog = (
         })
     );
 
-/** The asset query start route: no retry on a 429, the user decides. */
+/** The kind of a catalog query job: a query starts, is read and is cancelled through the core job routes. */
+export const DATA_CATALOG_QUERY_JOB_KIND = "addon.assetDataCatalog.query";
+
+const QUERY_TERMINAL = new Set(["SUCCEEDED", "FAILED", "CANCELLED"]);
+const RUNTIME_CAP_MESSAGE = "The query ran past the runtime cap and was stopped.";
+
+/** A catalog query job (the core job view) as the query status the panels show; the query id is the job id. */
+export function queryFromJob(job: CoreJob): DataCatalogQueryStatus {
+    const progress = job.progress ?? {};
+    const params = job.params ?? {};
+    const query = (params.query ?? {}) as Record<string, unknown>;
+    const terminal = QUERY_TERMINAL.has(job.state);
+    const warnings = Array.isArray(progress.warnings)
+        ? (progress.warnings as unknown[]).filter((w): w is string => typeof w === "string")
+        : [];
+    return {
+        queryId: job.jobId,
+        status: job.state as DataCatalogQueryStatus["status"],
+        scope: {
+            databaseId: job.databaseId ?? "",
+            assetId: job.assetId ?? null,
+            assetCount: typeof progress.assetCount === "number" ? progress.assetCount : 0,
+        },
+        mode:
+            typeof progress.mode === "string"
+                ? progress.mode
+                : typeof query.mode === "string"
+                ? query.mode
+                : "rows",
+        dataScannedInBytes:
+            terminal && typeof progress.dataScannedInBytes === "number"
+                ? progress.dataScannedInBytes
+                : null,
+        code: job.state === "FAILED" ? job.stateReason ?? null : null,
+        message:
+            job.state === "CANCELLED" && job.stateReason === "runtimeCap"
+                ? RUNTIME_CAP_MESSAGE
+                : null,
+        createdAt: job.createdAt ?? "",
+        completedAt: terminal ? job.endedAt ?? null : null,
+        warnings,
+        ...unionCounts(progress),
+    };
+}
+
+/** A logical-table query's asset counts from the job's progress (counts, never asset ids). */
+function unionCounts(
+    progress: Record<string, unknown>
+): Pick<DataCatalogQueryStatus, "assetsIncluded" | "assetsExcluded" | "assetsReadable"> {
+    const counts: Pick<
+        DataCatalogQueryStatus,
+        "assetsIncluded" | "assetsExcluded" | "assetsReadable"
+    > = {};
+    if (typeof progress.assetsIncluded === "number")
+        counts.assetsIncluded = progress.assetsIncluded;
+    if (typeof progress.assetsReadable === "number")
+        counts.assetsReadable = progress.assetsReadable;
+    const excluded = progress.assetsExcluded;
+    if (excluded && typeof excluded === "object" && !Array.isArray(excluded)) {
+        const byReason: Record<string, number> = {};
+        for (const [reason, count] of Object.entries(excluded as Record<string, unknown>)) {
+            if (typeof count === "number") byReason[reason] = count;
+        }
+        counts.assetsExcluded = byReason;
+    }
+    return counts;
+}
+
+/**
+ * Starts a query job on one of the add-on's two query routes (the core jobs service serves them as the kind's create
+ * routes; the body is the query), so the query literals stay under the add-on path the web ACL exemption covers.
+ */
+const startQueryJob = async (
+    path: string,
+    body: DataCatalogQueryBody
+): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+    mapResult(
+        await call<CoreJob>(() => apiClient.post(path, { body, retryOnThrottle: false })),
+        (job) => ({ queryId: job.jobId, status: job.state, warnings: [] as string[] })
+    );
+
+/** Start a query on one asset (a core job with asset scope): no retry on a 429, the user decides. */
 export const startAssetDataCatalogQuery = (
     databaseId: string,
     assetId: string,
     body: DataCatalogQueryBody
-): Promise<
-    DataCatalogResult<{
-        queryId: string;
-        status: string;
-        catalogStatus?: DataCatalogStatus;
-        warnings: string[];
-    }>
-> =>
-    call(() =>
-        apiClient.post(assetPath(databaseId, assetId, "queries"), { body, retryOnThrottle: false })
-    );
+): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
+    startQueryJob(assetPath(databaseId, assetId, "queries"), body);
 
 /** The database schema route */
 export const getDatabaseDataCatalogSchema = (
@@ -193,31 +293,57 @@ export const getDatabaseDataCatalogSchema = (
         catalogedAssetCount: number;
         /** True only when the per-query asset cap or the time budget stopped the count (a lower bound). */
         catalogedAssetCountTruncated?: boolean;
+        /** True when the time budget stopped table discovery: the logical table list may be missing some. */
+        logicalTablesTruncated?: boolean;
     }>
 > => call(() => apiClient.get(databasePath(databaseId, "schema")));
 
-/** The database query start route: no retry on a 429. */
+/** Start a query across a database (a database-level core job): no retry on a 429. */
 export const startDatabaseDataCatalogQuery = (
     databaseId: string,
     body: DataCatalogQueryBody
-): Promise<DataCatalogResult<{ queryId: string; status: string; warnings: string[] }>> =>
-    call(() =>
-        apiClient.post(databasePath(databaseId, "queries"), { body, retryOnThrottle: false })
-    );
+): Promise<
+    DataCatalogResult<{
+        queryId: string;
+        status: string;
+        warnings: string[];
+        /**
+         * A logical-table query only: the assets the statement reads and the assets it leaves out by
+         * reason (counts, never ids). `assetsReadable` is the optional total of assets the caller may
+         * read that hold the table. A query job's start answers none of them; they come with the job's
+         * reads (see `queryFromJob`).
+         */
+        assetsIncluded?: number | null;
+        assetsExcluded?: Record<string, number> | null;
+        assetsReadable?: number | null;
+    }>
+> => startQueryJob(databasePath(databaseId, "queries"), body);
 
-/** The query status route (GET) */
-export const getDataCatalogQuery = (
+/** A query's status: its job (`GET /jobs/{jobId}`), which the API brings up to date. */
+export const getDataCatalogQuery = async (
     queryId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<DataCatalogQueryStatus>> =>
-    call(() => apiClient.get(queryPath(queryId), { signal: options?.signal }));
+    mapResult(
+        await call<CoreJob>(() =>
+            apiClient.get(`jobs/${encodeURIComponent(queryId)}`, { signal: options?.signal })
+        ),
+        queryFromJob
+    );
 
-/** The query cancel route (DELETE) */
-export const cancelDataCatalogQuery = (
+/** Cancel a query: cancel its job (`POST /jobs/{jobId}/cancel`, the owner only). */
+export const cancelDataCatalogQuery = async (
     queryId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<{ queryId: string; status: string }>> =>
-    call(() => apiClient.del(queryPath(queryId), { signal: options?.signal }));
+    mapResult(
+        await call<CoreJob>(() =>
+            apiClient.post(`jobs/${encodeURIComponent(queryId)}/cancel`, {
+                signal: options?.signal,
+            })
+        ),
+        (job) => ({ queryId: job.jobId, status: job.state })
+    );
 
 /** The results route */
 export const getDataCatalogQueryResults = (
@@ -255,6 +381,8 @@ export type Ros2JobState =
     | "failed"
     | "cancelled";
 export interface Ros2JobOutput {
+    /** The output id a download link takes (core `POST /jobs/{jobId}/outputs/{outputId}/url`). */
+    id?: string;
     key: string;
     bytes: number;
 }
@@ -306,22 +434,93 @@ export interface Ros2PromoteBatch {
     nextStart?: number;
 }
 
-const jobPath = (databaseId: string, assetId: string, jobId?: string, tail?: string) =>
-    assetPath(
-        databaseId,
-        assetId,
-        `ros2-jobs${jobId !== undefined ? `/${jobId}` : ""}${tail ? `/${tail}` : ""}`
-    );
+/**
+ * A job of the core Jobs framework as `/jobs` answers it (only the fields this panel reads). The panel shows
+ * ROS 2 jobs in the add-on's own words, so `fromCoreJob` maps the framework's state and fields onto `Ros2Job`.
+ */
+interface CoreJob {
+    jobId: string;
+    kind: string;
+    state: string;
+    stateReason?: string | null;
+    createdAt?: string | null;
+    updatedAt?: string | null;
+    endedAt?: string | null;
+    databaseId?: string | null;
+    assetId?: string | null;
+    ownerUserId?: string;
+    params?: Record<string, unknown>;
+    progress?: Record<string, unknown>;
+    capabilities?: { canCancel?: boolean };
+}
 
-/** The ROS 2 job list route (newest first; `truncated` when older jobs were left out). */
-export const listRos2Jobs = (
+const CORE_STATE: Record<string, Ros2JobState> = {
+    QUEUED: "submitted",
+    RUNNING: "running",
+    SUCCEEDED: "succeeded",
+    FAILED: "failed",
+    CANCELLED: "cancelled",
+    EXPIRED: "failed",
+};
+
+/** A core job of a ROS 2 kind as the panel shows it; `canCancel` is the API's advisory decision. */
+export function fromCoreJob(job: CoreJob): Ros2Job & { canCancel: boolean } {
+    const params = job.params ?? {};
+    const state =
+        job.state === "SUCCEEDED" && job.stateReason === "capped"
+            ? "capped"
+            : CORE_STATE[job.state] ?? job.state;
+    const progress = job.progress ?? {};
+    return {
+        jobId: job.jobId,
+        databaseId: job.databaseId ?? "",
+        assetId: job.assetId ?? "",
+        kind: job.kind.startsWith(ROS2_KIND_ID_PREFIX)
+            ? job.kind.slice(ROS2_KIND_ID_PREFIX.length)
+            : job.kind,
+        state,
+        relativeFileKey: typeof params.relativeFileKey === "string" ? params.relativeFileKey : "",
+        versionId: typeof params.versionId === "string" ? params.versionId : "",
+        createdBy: job.ownerUserId ?? "",
+        createdAt: job.createdAt ?? "",
+        updatedAt: job.updatedAt ?? "",
+        reason: job.stateReason && job.stateReason !== "capped" ? job.stateReason : undefined,
+        outputCount: typeof progress.outputCount === "number" ? progress.outputCount : undefined,
+        outputBytes: typeof progress.outputBytes === "number" ? progress.outputBytes : undefined,
+        params: params.params as Record<string, unknown> | undefined,
+        caps: params.caps as Record<string, number> | undefined,
+        canCancel: job.capabilities?.canCancel === true,
+    };
+}
+
+const mapResult = <T, U>(result: DataCatalogResult<T>, map: (body: T) => U): DataCatalogResult<U> =>
+    (result[0] ? [true, map(result[1] as T)] : result) as unknown as DataCatalogResult<U>;
+
+const addonJobPath = (databaseId: string, assetId: string, jobId: string, tail: string) =>
+    assetPath(databaseId, assetId, `jobs/${jobId}/${tail}`);
+
+/** The caller's ROS 2 jobs on the asset, newest first (core `GET /jobs`, one page of 100). */
+export const listRos2Jobs = async (
     databaseId: string,
     assetId: string,
     options?: DataCatalogCallOptions
 ): Promise<DataCatalogResult<{ jobs: Ros2Job[]; truncated?: boolean }>> =>
-    call(() => apiClient.get(jobPath(databaseId, assetId), { signal: options?.signal }));
+    mapResult(
+        await call<{ Items?: CoreJob[]; NextToken?: string }>(() =>
+            apiClient.get("jobs", {
+                queryStringParameters: { databaseId, assetId, pageSize: "100" },
+                signal: options?.signal,
+            })
+        ),
+        (body) => ({
+            jobs: (body.Items ?? [])
+                .filter((job) => job.kind.startsWith(ROS2_KIND_ID_PREFIX))
+                .map(fromCoreJob),
+            truncated: !!body.NextToken,
+        })
+    );
 
-/** The ROS 2 job read route, with one page of outputs. */
+/** A ROS 2 job's report with one page of outputs (the add-on's outputs route). */
 export const getRos2Job = (
     databaseId: string,
     assetId: string,
@@ -335,30 +534,43 @@ export const getRos2Job = (
         parameters.outputsPageSize = String(page.outputsPageSize);
     }
     return call(() =>
-        apiClient.get(jobPath(databaseId, assetId, jobId), {
+        apiClient.get(addonJobPath(databaseId, assetId, jobId, "outputs"), {
             queryStringParameters: parameters,
             signal: options?.signal,
         })
     );
 };
 
-/** The ROS 2 job start route: no retry on a 429 (the active-job limit), the user decides. */
-export const startRos2Job = (
+/** Start a ROS 2 job (core `POST /jobs`): no retry on a 429 (the active-job limit), the user decides. */
+export const startRos2Job = async (
     databaseId: string,
     assetId: string,
     body: Ros2JobStartBody
-): Promise<DataCatalogResult<Ros2Job>> =>
-    call(() => apiClient.post(jobPath(databaseId, assetId), { body, retryOnThrottle: false }));
+): Promise<DataCatalogResult<Ros2Job>> => {
+    const { kind, ...rest } = body;
+    return mapResult(
+        await call<CoreJob>(() =>
+            apiClient.post("jobs", {
+                body: { kind: ros2KindId(kind), params: { databaseId, assetId, ...rest } },
+                retryOnThrottle: false,
+            })
+        ),
+        fromCoreJob
+    );
+};
 
-/** The ROS 2 job cancel route (DELETE). */
-export const cancelRos2Job = (
-    databaseId: string,
-    assetId: string,
+/** Cancel a ROS 2 job (core `POST /jobs/{jobId}/cancel`; the owner only). */
+export const cancelRos2Job = async (
+    _databaseId: string,
+    _assetId: string,
     jobId: string
 ): Promise<DataCatalogResult<Ros2Job>> =>
-    call(() => apiClient.del(jobPath(databaseId, assetId, jobId)));
+    mapResult(
+        await call<CoreJob>(() => apiClient.post(`jobs/${encodeURIComponent(jobId)}/cancel`, {})),
+        fromCoreJob
+    );
 
-/** One batch of the ROS 2 job promote route; `start` continues a promotion into the same folder. */
+/** One batch of the add-on's promote route; `start` continues a promotion into the same folder. */
 export const promoteRos2Job = (
     databaseId: string,
     assetId: string,
@@ -367,7 +579,7 @@ export const promoteRos2Job = (
     start?: number
 ): Promise<DataCatalogResult<Ros2PromoteBatch>> =>
     call(() =>
-        apiClient.post(jobPath(databaseId, assetId, jobId, "promote"), {
+        apiClient.post(addonJobPath(databaseId, assetId, jobId, "promote"), {
             body,
             queryStringParameters: start !== undefined ? { start: String(start) } : {},
             retryOnThrottle: false,

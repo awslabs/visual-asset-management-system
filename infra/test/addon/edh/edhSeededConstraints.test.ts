@@ -155,16 +155,20 @@ function criteriaOf(item: any): any[] {
 
 /** Constraint rows in seeding order, read from the index each custom resource's id carries. */
 function indexedConstraints(payloads: any[], role: string): string[] {
-    return payloads
-        .filter((p) => "constraintId" in (p.parameters?.Item ?? {}))
-        .map((p) => {
-            const id = String(p.physicalResourceId?.id ?? "");
-            const m = id.match(new RegExp(`_initialization${role}_(\\d+)$`));
-            if (!m) throw new Error(`unexpected physicalResourceId ${JSON.stringify(id)}`);
-            return { index: Number(m[1]), constraintId: p.parameters.Item.constraintId.S };
-        })
-        .sort((a, b) => a.index - b.index)
-        .map((c) => c.constraintId);
+    return (
+        payloads
+            .filter((p) => "constraintId" in (p.parameters?.Item ?? {}))
+            // The core job constraint is seeded apart from the indexed list, under ids of its own.
+            .filter((p) => !/_job_\d+$/.test(String(p.physicalResourceId?.id ?? "")))
+            .map((p) => {
+                const id = String(p.physicalResourceId?.id ?? "");
+                const m = id.match(new RegExp(`_initialization${role}_(\\d+)$`));
+                if (!m) throw new Error(`unexpected physicalResourceId ${JSON.stringify(id)}`);
+                return { index: Number(m[1]), constraintId: p.parameters.Item.constraintId.S };
+            })
+            .sort((a, b) => a.index - b.index)
+            .map((c) => c.constraintId)
+    );
 }
 
 const isEdhConstraint = (item: any): boolean =>

@@ -6,6 +6,8 @@ start, see, stop and list what, and that a stored scope is decided again on ever
 check) is stood in by an enforcer that allows the route, so every denial below is a Tier 2 decision of the real
 enforcer. Tables are moto; Athena, Glue and S3 are fakes."""
 
+from unittest.mock import patch
+
 import pytest
 
 import backend.backend.common.assetScopeClassification as asc
@@ -87,7 +89,7 @@ def test_another_user_cannot_see_stop_or_learn_of_a_query_even_with_full_access(
     with as_user(world, [ALLOW_ALL], claims=INTRUDER):
         got = world.run(a7_get(query_id))
         deleted = world.run(a7_delete(query_id))
-        unknown = world.run(a7_get("3" * 32))
+        unknown = world.run(a7_get("3" * 26))
     for response in (got, deleted):
         assert response["statusCode"] == 404
         assert body_of(response) == {"message": "Query not found", "code": "DATA_CATALOG_QUERY_NOT_FOUND"}
@@ -95,15 +97,16 @@ def test_another_user_cannot_see_stop_or_learn_of_a_query_even_with_full_access(
     assert world.athena.stopped == [] and world.query_row(query_id)["status"] == "QUEUED"
 
 
-def test_the_owner_who_lost_access_to_the_stored_scope_is_refused_on_every_a7_call(world):
+def test_the_owner_who_lost_access_to_the_stored_scope_reads_no_results(world):
+    """A status or cancel call is the core job's read or cancel: the jobs service checks asset GET on every one
+    (tests/common/jobs). The results route checks the stored scope itself."""
     with as_user(world, [ALLOW_ALL]):
         _, query_id = world.start()
+    world.athena.set_all("SUCCEEDED")
     with as_user(world, NOT_THE_ASSET):
-        assert world.run(a7_get(query_id))["statusCode"] == 403
-        assert world.run(a7_delete(query_id))["statusCode"] == 403
-    assert world.athena.stopped == [] and world.athena.reads == 0
-    with as_user(world, [ALLOW_ALL]):  # access restored: the same query answers again
-        assert world.run(a7_get(query_id))["statusCode"] == 200
+        assert world.run(a8(query_id))["statusCode"] == 403
+    with as_user(world, [ALLOW_ALL]):  # access restored: the stored-scope check passes again
+        assert world.run(a8(query_id))["statusCode"] != 403
 
 
 def test_a_database_query_status_follows_the_callers_live_class(world):
@@ -113,8 +116,9 @@ def test_a_database_query_status_follows_the_callers_live_class(world):
         # The stored class was FULL; the live classification is PARTIAL, which still passes the database GET. The
         # status of the query answers; the result rows are filtered per asset by the page filter.
         assert world.run(a7_get(query_id))["statusCode"] == 200
+    world.athena.set_all("SUCCEEDED")
     with as_user(world, []):
-        assert world.run(a7_get(query_id))["statusCode"] == 403
+        assert world.run(a8(query_id))["statusCode"] == 403
 
 
 def test_a6_names_only_the_assets_the_real_policy_lets_the_caller_read(world):
@@ -147,8 +151,9 @@ def test_a_scope_class_stored_on_the_record_is_never_trusted(world):
         _, query_id = world.start(a6())
     world.queries.update_item(Key={"queryKey": f"QUERY#{query_id}"}, UpdateExpression="SET scopeClass = :c",
                               ExpressionAttributeValues={":c": "FULL"})
+    world.athena.set_all("SUCCEEDED")
     with as_user(world, []):
-        assert world.run(a7_get(query_id))["statusCode"] == 403
+        assert world.run(a8(query_id))["statusCode"] == 403
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -170,7 +175,7 @@ def _database_files_query(world, query_id=Q1):
 def test_a8_and_a9_of_another_user_answer_the_unknown_query_404(world):
     world.finished_query(rows=[["1"]], user=USER_ID)
     with as_user(world, [ALLOW_ALL], claims=INTRUDER):
-        got, resolved, unknown = world.run(a8(Q1)), world.run(a9(Q1)), world.run(a8("3" * 32))
+        got, resolved, unknown = world.run(a8(Q1)), world.run(a9(Q1)), world.run(a8("3" * 26))
     assert got["statusCode"] == resolved["statusCode"] == 404
     assert got["body"] == resolved["body"] == unknown["body"]
     assert world.athena.results_calls == []
@@ -252,3 +257,46 @@ def test_a4_refuses_an_in_place_table_over_a_nested_asset_under_the_real_policy(
     assert world.athena.started == []
     with as_user(world, NOT_THE_ASSET):  # a caller without access still gets the generic 403, not this answer
         assert world.run(a4(body))["statusCode"] == 403
+
+
+NO_ROLES_OWNER = {"tokens": [USER_ID], "roles": [], "mfaEnabled": True}
+FORGED_OWNER = {"tokens": [USER_ID], "roles": ["admin", ROLE], "mfaEnabled": True}
+
+
+def launch_without_assignments(world, default_role, claims):
+    """The owner holds no role rows; the real enforcer decides, with the configured default role or without."""
+    world.claims = claims
+    with patch.object(authz, "DEFAULT_ROLE_NAME", default_role), patch.object(
+        authz.CasbinEnforcerService, "_read_role_from_table", return_value={"roleName": default_role}
+    ):
+        with as_user_no_roles(world):
+            return world.run(a4())
+
+
+def as_user_no_roles(world):
+    manager = policies([ALLOW_ALL], [])
+
+    class Context:
+        def __enter__(self_inner):
+            manager.__enter__()
+            world.enforcer = RealTier2(authz.CasbinEnforcer(NO_ROLES_OWNER))
+            return world
+
+        def __exit__(self_inner, *exc):
+            return manager.__exit__(*exc)
+
+    return Context()
+
+
+def test_an_owner_with_no_assignments_launches_through_the_configured_default_role(world):
+    assert launch_without_assignments(world, ROLE, NO_ROLES_OWNER)["statusCode"] == 200
+
+
+def test_an_owner_with_no_assignments_is_refused_when_no_default_role_is_configured(world):
+    response = launch_without_assignments(world, "", NO_ROLES_OWNER)
+    assert response["statusCode"] == 403 and world.athena.started == []
+
+
+def test_a_forged_payload_role_adds_nothing_for_an_owner_with_no_assignments(world):
+    response = launch_without_assignments(world, "", FORGED_OWNER)
+    assert response["statusCode"] == 403 and world.athena.started == []

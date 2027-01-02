@@ -54,8 +54,8 @@ ALL_TOOLS = READ_TOOLS + WRITE_TOOLS
 QUERY_TOOLS = ("query_asset_data_catalog", "query_database_data_catalog")
 PLAIN_READS = tuple(name for name in READ_TOOLS if name not in QUERY_TOOLS)
 # The ROS 2 job tools (tests/addon/test_data_catalog_ros2_tools.py holds their own switch and requests).
-ROS2_READ_TOOLS = ("list_data_catalog_ros2_jobs", "get_data_catalog_ros2_job")
-ROS2_WRITE_TOOLS = ("start_data_catalog_ros2_job", "cancel_data_catalog_ros2_job", "promote_data_catalog_ros2_job")
+ROS2_READ_TOOLS = ("get_data_catalog_job_outputs",)
+ROS2_WRITE_TOOLS = ("promote_data_catalog_job",)
 ROS2_TOOLS = ROS2_READ_TOOLS + ROS2_WRITE_TOOLS
 
 TITLES = {
@@ -69,11 +69,8 @@ TITLES = {
     "resolve_data_catalog_query_files": "Resolve a data catalog query's files",
     "reprocess_asset_data_catalog": "Reprocess an asset's data catalog",
     "cancel_data_catalog_query": "Cancel a data catalog query",
-    "list_data_catalog_ros2_jobs": "List an asset's ROS 2 jobs",
-    "get_data_catalog_ros2_job": "Get a ROS 2 job",
-    "start_data_catalog_ros2_job": "Start a ROS 2 job",
-    "cancel_data_catalog_ros2_job": "Cancel a ROS 2 job",
-    "promote_data_catalog_ros2_job": "Promote a ROS 2 job's outputs",
+    "get_data_catalog_job_outputs": "Get a ROS 2 job's outputs",
+    "promote_data_catalog_job": "Promote a ROS 2 job's outputs",
 }
 
 MAX_DESCRIPTION_CHARS = 1200
@@ -165,7 +162,7 @@ def test_the_module_declares_its_switch_and_outcome_checks():
         ("query_database_data_catalog", "get_data_catalog_query"),
         ("data_catalog_query", "get_data_catalog_query"),
         ("asset_data_catalog", "get_asset_data_catalog_status"),
-        ("data_catalog_ros2_job", "get_data_catalog_ros2_job"),
+        ("data_catalog_job", "get_data_catalog_job_outputs"),
     )
 
 
@@ -412,11 +409,7 @@ def _check_docs_page(text, registered):
         _, tier, _, parameters = rows[f"`{name}`"][0]
         if name in QUERY_TOOLS:
             assert tier == "Read (billed query)", name
-        elif name in ("start_data_catalog_ros2_job",):
-            assert tier == "Write (starts compute)", name
-        elif name == "cancel_data_catalog_ros2_job":
-            assert tier == "Write (cancels a job)", name
-        elif name == "promote_data_catalog_ros2_job":
+        elif name == "promote_data_catalog_job":
             assert tier == "Write (copies files)", name
         elif name == "cancel_data_catalog_query":
             assert tier == "Write (cancels a query)", name
@@ -434,3 +427,58 @@ def test_the_docs_page_lists_every_tool_with_its_tier(tools):
     # Control: a page missing one tool name fails the same check.
     with pytest.raises(AssertionError):
         _check_docs_page(text.replace("| `cancel_data_catalog_query`", "| `cancel_other`"), tools)
+
+
+def test_the_query_tools_describe_the_time_bucket():
+    """#3182: an agent must learn the bucket projection's shape and that it is not put in groupBy; the database
+    tool points at the asset tool's nodes, so it learns the same."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    asset = source[source.index("def query_asset_data_catalog"):source.index("def query_database_data_catalog")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", asset).split())
+    for phrase in ('{kind: "bucket", ref, width | unit, as}', "integer column's own unit",
+                   "second|minute|hour|day", "never in groupBy", "aggregate mode, at most one"):
+        assert phrase in flat, phrase
+    database = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
+    # The database tool learns the bucket node from the asset tool: its text must point the agent to
+    # query_asset_data_catalog's query language (the nodes or the DSL of it), whatever the wording.
+    flat_db = " ".join(re.sub(r"[\"']{3}", " ", database).split())
+    assert re.search(r"\b(nodes|DSL) of query_asset_data_catalog\b", flat_db), flat_db[:300]
+
+
+def test_the_database_query_tool_describes_a_table_read_across_assets():
+    """#3181: an agent must learn that a table name other than file_index reads that table across assets, and
+    what the answer adds."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    body = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
+    for phrase in ("read across every readable asset that holds it", "`asset_id`", "`asset_name`",
+                   "`assetsIncluded`", "`assetsReadable`", "`assetsExcluded`"):
+        assert phrase in flat, phrase
+
+
+def test_the_database_query_tool_says_why_a_table_read_in_place_does_not_join():
+    """Deploy smoke L1: the agent learns the tableNotJoinable reason and what to do instead."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    body = source[source.index("def query_database_data_catalog"):source.index("def get_data_catalog_query_results")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
+    for phrase in ("`unsupportedSource`", "`tableNotJoinable`", "query that table per asset with "
+                   "query_asset_data_catalog"):
+        assert phrase in flat, phrase
+
+
+
+def test_the_database_schema_tool_describes_logical_tables():
+    """Review Q1: the agent learns that the database schema lists the tables read across assets with counts."""
+    import re
+    from vams_mcp.addon_tools import data_catalog as module
+    source = open(module.__file__).read()
+    body = source[source.index("def get_database_data_catalog_schema"):source.index("def get_data_catalog_query(")]
+    flat = " ".join(re.sub(r"[\"']{3}", " ", body).split())
+    for phrase in ("`assetCount`", "`assetCountTruncated`", "`logicalTablesTruncated`"):
+        assert phrase in flat, phrase

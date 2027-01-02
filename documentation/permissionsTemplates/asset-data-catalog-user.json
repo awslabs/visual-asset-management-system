@@ -1,7 +1,7 @@
 {
     "metadata": {
         "name": "Asset Data Catalog User",
-        "description": "Use the Asset Data Catalog add-on: GET and POST on every /addon/data-catalog/ route (check status and schema, run and resolve queries, reprocess an asset) and DELETE on /addon/data-catalog/queries/ (cancel a query), plus the login-profile calls the web app and CLI use at sign-in. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
+        "description": "Use the Asset Data Catalog add-on: GET and POST on every /addon/data-catalog/ route (check status and schema, start queries, read and resolve their results, reprocess an asset), plus the login-profile calls the web app and CLI use at sign-in. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints, the web rows and the /jobs routes (a catalog query and a ROS 2 job are core jobs: started, read and cancelled through /jobs), then assign users. Tier 2 still decides which databases and assets each route reaches.",
         "version": "1.0"
     },
     "variables": [
@@ -38,7 +38,7 @@
         },
         {
             "name": "{{ROLE_NAME}}-data-catalog-api-routes-post",
-            "description": "Allow POST on the Asset Data Catalog routes (queries, resolve, reprocess) and the login profile for {{ROLE_NAME}}",
+            "description": "Allow POST on the Asset Data Catalog routes (query start, query resolve, reprocess, ROS 2 job promote) and the login profile for {{ROLE_NAME}}",
             "objectType": "api",
             "criteriaAnd": [],
             "criteriaOr": [
@@ -56,30 +56,6 @@
             "groupPermissions": [
                 {
                     "action": "POST",
-                    "type": "allow"
-                }
-            ]
-        },
-        {
-            "name": "{{ROLE_NAME}}-data-catalog-api-routes-delete",
-            "description": "Allow DELETE on the Asset Data Catalog query route (cancel a query) and the ROS 2 job route (cancel a job) for {{ROLE_NAME}}",
-            "objectType": "api",
-            "criteriaAnd": [],
-            "criteriaOr": [
-                {
-                    "field": "route__path",
-                    "operator": "starts_with",
-                    "value": "/addon/data-catalog/queries/"
-                },
-                {
-                    "field": "route__path",
-                    "operator": "equals",
-                    "value": "/addon/data-catalog/database/[^/]+/assets/[^/]+/ros2-jobs/[^/]+"
-                }
-            ],
-            "groupPermissions": [
-                {
-                    "action": "DELETE",
                     "type": "allow"
                 }
             ]

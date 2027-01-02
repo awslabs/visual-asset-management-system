@@ -608,3 +608,110 @@ export function addonReadOnlyDefaultConstraints(
             : []),
     ];
 }
+
+/**
+ * Read-only role constraints an add-on seeds under a fixed id (`key`), apart from the numbered list of
+ * `addonReadOnlyDefaultConstraints`. `dynamodb-authdefaults-ro-construct.ts` writes each as
+ * `constraintsStorageTable_<role>CustomResource_<key>_<n>`, so toggling another add-on never moves it and it
+ * moves nothing: an item appended to the numbered list changes position whenever an earlier add-on's items
+ * come and go, and the resource at the old position then re-puts another default over an administrator's edit
+ * (the rule J1 applied to the admin `job` constraint). A key is stable once shipped.
+ */
+export function addonReadOnlyFixedIdConstraints(
+    config: Config.Config,
+    roleName: string,
+    roleIdClean: string
+): Array<{ key: string; constraint: any }> {
+    return [
+        // Asset Data Catalog add-on: a catalog query is a core job (kind addon.assetDataCatalog.query). The role
+        // starts it on the add-on's two query routes (its POST api row already names them) and reads it with
+        // GET /jobs (its own jobs) and GET /jobs/{jobId}, a job id only, so /jobs/kinds and /jobs/all-users stay
+        // out. Each kind decides its own permissions; a ROS 2 kind needs asset POST, which this role lacks.
+        ...(config.app.addons?.useAssetDataCatalog?.enabled
+            ? [
+                  {
+                      key: "dataCatalogQueryJobs",
+                      constraint: {
+                          entityType: {
+                              S: "constraint",
+                          },
+                          sk: {
+                              S: `initial_${roleIdClean}_allow_data_catalog_query_jobs`,
+                          },
+                          constraintId: {
+                              S: `initial_${roleIdClean}_allow_data_catalog_query_jobs`,
+                          },
+                          criteriaAnd: {
+                              L: [],
+                          },
+                          criteriaOr: {
+                              L: [
+                                  {
+                                      M: {
+                                          field: {
+                                              S: "route__path",
+                                          },
+                                          id: {
+                                              S: `${roleIdClean}_data_catalog_query_jobs_list`,
+                                          },
+                                          operator: {
+                                              S: "equals",
+                                          },
+                                          value: {
+                                              S: "/jobs",
+                                          },
+                                      },
+                                  },
+                                  {
+                                      M: {
+                                          field: {
+                                              S: "route__path",
+                                          },
+                                          id: {
+                                              S: `${roleIdClean}_data_catalog_query_jobs_one`,
+                                          },
+                                          operator: {
+                                              S: "equals",
+                                          },
+                                          value: {
+                                              S: "/jobs/[0-9A-HJKMNP-TV-Z]{26}",
+                                          },
+                                      },
+                                  },
+                              ],
+                          },
+                          description: {
+                              S: "Allow GET on the caller's own jobs (a catalog query's job) for basic read only user",
+                          },
+                          groupPermissions: {
+                              L: [
+                                  {
+                                      M: {
+                                          groupId: {
+                                              S: roleName,
+                                          },
+                                          id: {
+                                              S: `${roleIdClean}-allow-get-data-catalog-query-jobs`,
+                                          },
+                                          permission: {
+                                              S: "GET",
+                                          },
+                                          permissionType: {
+                                              S: "allow",
+                                          },
+                                      },
+                                  },
+                              ],
+                          },
+                          name: {
+                              S: `${roleIdClean}-allow-data-catalog-query-jobs`,
+                          },
+                          objectType: {
+                              S: "api",
+                          },
+                      },
+                  },
+              ]
+            : []),
+    ];
+}

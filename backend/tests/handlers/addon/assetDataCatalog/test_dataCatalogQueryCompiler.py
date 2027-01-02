@@ -506,7 +506,7 @@ def test_start_kwargs_shape():
     assert set(kwargs) == {"QueryString", "WorkGroup", "QueryExecutionContext", "ClientRequestToken",
                            "ExecutionParameters"}
     assert kwargs["QueryExecutionContext"] == {"Catalog": "AwsDataCatalog", "Database": GLUE_DATABASE}
-    assert kwargs["ClientRequestToken"] == f"{qid}-0" and 32 <= len(kwargs["ClientRequestToken"]) <= 128
+    assert kwargs["ClientRequestToken"] == f"vams-dc-{qid}-0" and 32 <= len(kwargs["ClientRequestToken"]) <= 128
     assert kwargs["ExecutionParameters"] == ["5"]
     assert "ResultConfiguration" not in kwargs and "ResultReuseConfiguration" not in kwargs
 
@@ -523,7 +523,7 @@ def test_start_kwargs_token_per_chunk():
     compiled = cq.compile_query(_fi_request(), FI, _database_scope(_keys(5001)), reuse_max_age_minutes=0)
     tokens = [cq.start_query_execution_kwargs(compiled, chunk, query_id=qid, workgroup="wg", glue_database="g",
                                               reuse_max_age_minutes=0)["ClientRequestToken"] for chunk in compiled.chunks]
-    assert tokens == [f"{qid}-0", f"{qid}-1"]
+    assert tokens == [f"vams-dc-{qid}-0", f"vams-dc-{qid}-1"]
     with pytest.raises(cq.DataCatalogCompilerError):
         cq.start_query_execution_kwargs(compiled, compiled.chunks[0], query_id="short", workgroup="wg",
                                         glue_database="g", reuse_max_age_minutes=0)

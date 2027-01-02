@@ -335,6 +335,47 @@ class ZipDownloadPage(Page):
     )
 
 
+class JobKindList(ToolResult):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="Kinds: kind, version, cancellable, maxOpenPerUser, retentionDays, paramsSchema "
+        "(the JSON schema of the params create_job takes). Empty until a kind registers.",
+    )
+
+
+class JobPage(Page):
+    Items: Optional[List[Any]] = Field(
+        None,
+        description="Jobs: jobId, kind, state, stateReason, databaseId, assetId, progress, outputs "
+        "(ids for get_job_output_url), capabilities (the API's canCancel), createdAt, and (all_users) "
+        "ownerUserId; the API's decisions are passed through unchanged.",
+    )
+
+
+class Job(ToolResult):
+    jobId: Optional[str] = None
+    kind: Optional[str] = None
+    state: Optional[str] = Field(
+        None, description="QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED or EXPIRED."
+    )
+    stateReason: Optional[str] = Field(
+        None, description="Why the job ended as it did (for a FAILED, CANCELLED or EXPIRED job)."
+    )
+    databaseId: Optional[str] = Field(None, description="The job's database, when it has one.")
+    assetId: Optional[str] = Field(None, description="The job's asset, when it has one.")
+    progress: Optional[Any] = None
+    outputs: Optional[List[Any]] = Field(
+        None,
+        description="Output references; each `id` is the output_id that get_job_output_url takes.",
+    )
+    capabilities: Optional[Dict[str, Any]] = Field(
+        None, description="The API's decisions for the caller, for example canCancel. Not derived here."
+    )
+    cancelRequestedAt: Optional[str] = Field(None, description="Set while a cancel waits for the backend.")
+    createdAt: Optional[str] = None
+    updatedAt: Optional[str] = None
+
+
 class ZipDownload(ToolResult):
     requestId: Optional[str] = None
     status: Optional[str] = Field(None, description="QUEUED, RUNNING, SUCCEEDED, FAILED or CANCELLED.")

@@ -4,6 +4,13 @@
 """The world the query lifecycle tests share: moto tables, a fake Athena, Glue and S3, a patched clock, and a
 patched enforcer (the real one is used by ``test_dataCatalogQueryService_real_casbin.py``).
 
+A query starts, is read and is cancelled as a core job (kind ``addon.assetDataCatalog.query``): ``a4``, ``a6``,
+``a7_get`` and ``a7_delete`` build the call the core jobs service sends (``{"jobKindCall": ...}``, the job's scope
+and the caller's claims), and ``World.run`` answers it in the shape of the start, status and cancel routes those
+calls replaced (``{"ok": body}`` is a 200 with that body; a refusal keeps its status, message, code and retry hint),
+so the lifecycle assertions read as before. The framework's own checks (Tier 1 on ``POST /jobs``, the owner binding,
+asset or database GET) are not run here; ``tests/common/jobs`` and ``test_dataCatalogQueryJobKind.py`` cover them.
+
 This is not a test module."""
 
 import json
@@ -15,6 +22,7 @@ import boto3
 from botocore.exceptions import ClientError
 from moto import mock_aws
 
+from backend.backend.common.jobs.store import new_job_id
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogAuthzScope as scope
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogKeys
 from backend.backend.handlers.addon.assetDataCatalog import dataCatalogQueryCompiler as compiler
@@ -30,7 +38,8 @@ OTHER_CLAIMS = {"tokens": [OTHER], "roles": ["r"], "username": OTHER}
 NOW = 1_800_000_000
 GLUE_DB = os.environ["ASSET_DATA_CATALOG_GLUE_DATABASE"]
 WORKGROUP = os.environ["ASSET_DATA_CATALOG_WORKGROUP"]
-Q1 = "1" * 32
+# A job id (26 Crockford base32 characters): a query id is its job id.
+Q1 = "1" * 26
 
 FILE_INDEX_COLUMNS = [("database_id", "string"), ("asset_id", "string"), ("relative_key", "string"),
                       ("version_id", "string"), ("file_name", "string"), ("extension", "string"),
@@ -156,7 +165,7 @@ class FakeAthena:
             if item.get("token") == token:
                 return {"QueryExecutionId": execution_id}
         self.started.append(kwargs)
-        execution_id = f"ex-{index}-{token[:8]}"
+        execution_id = f"ex-{index}-{token[len('vams-dc-'):][:8]}"  # the job id part of the token
         self.executions[execution_id] = {"state": "RUNNING", "reason": "", "scanned": 0, "will_scan": 0, "token": token}
         return {"QueryExecutionId": execution_id}
 
@@ -269,21 +278,29 @@ def rest_event(method, path, path_parameters, body=None):
             "requestContext": {"requestId": "r1", "identity": {"sourceIp": "1.2.3.4"}}}
 
 
-def a4(body=ROWS_BODY, database=D, asset=A):
-    return event("POST", f"/addon/data-catalog/database/{database}/assets/{asset}/queries",
-                 {"databaseId": database, "assetId": asset}, body)
+def job_call(op, *, job_id=None, database=D, asset=None, body=None):
+    """A call of the core jobs service (``dataCatalogQueryJobKind.py``); ``World.run`` fills the owner and claims."""
+    return {"_jobCall": {"op": op, "jobId": job_id, "databaseId": database, "assetId": asset, "query": body}}
 
 
-def a6(body=ROWS_BODY, database=D):
-    return event("POST", f"/addon/data-catalog/database/{database}/queries", {"databaseId": database}, body)
+def a4(body=ROWS_BODY, database=D, asset=A, job_id=None):
+    """The asset query start (the job's launch, asset scope)."""
+    return job_call("launch", job_id=job_id, database=database, asset=asset, body=body)
+
+
+def a6(body=ROWS_BODY, database=D, job_id=None):
+    """The database query start (the job's launch, database scope)."""
+    return job_call("launch", job_id=job_id, database=database, body=body)
 
 
 def a7_get(query_id):
-    return event("GET", f"/addon/data-catalog/queries/{query_id}", {"queryId": query_id})
+    """The query status (the job's reconcile)."""
+    return job_call("status", job_id=query_id)
 
 
 def a7_delete(query_id):
-    return event("DELETE", f"/addon/data-catalog/queries/{query_id}", {"queryId": query_id})
+    """The query cancel (the job's cancel)."""
+    return job_call("cancel", job_id=query_id)
 
 
 def a8(query_id, token=None, page_size=None):
@@ -341,6 +358,16 @@ class World:
                        {"AttributeName": "assetId", "KeyType": "RANGE"}],
             AttributeDefinitions=[{"AttributeName": "databaseId", "AttributeType": "S"},
                                   {"AttributeName": "assetId", "AttributeType": "S"}])
+        self.jobs = ddb.create_table(
+            TableName="t-jobs", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "jobId", "AttributeType": "S"}])
+        self.user_roles = ddb.create_table(
+            TableName="t-userroles", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "userId", "KeyType": "HASH"},
+                       {"AttributeName": "roleName", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "userId", "AttributeType": "S"},
+                                  {"AttributeName": "roleName", "AttributeType": "S"}])
         self.enforcer = FakeEnforcer()
         self.s3 = FakeS3()
         self.glue = FakeGlue()
@@ -425,8 +452,57 @@ class World:
     def query_ids(self):
         return [item["queryId"] for item in self.rows("QUERY#")]
 
+    def job_row(self, job_id, owner, database=D, asset=None, kind=None, **extra):
+        """The jobs table row the core jobs service wrote before it invoked the function (the function reads the
+        owner and the scope from it). Not written again when a test already wrote one."""
+        if self.jobs.get_item(Key={"jobId": job_id}).get("Item"):
+            return
+        item = {"jobId": job_id, "kind": kind or svc.QUERY_JOB_KIND, "ownerUserId": owner, "databaseId": database,
+                "state": "QUEUED", "expiresAt": 4_000_000_000, **extra}
+        if asset:
+            item["assetId"] = asset
+        self.jobs.put_item(Item=item)
+
+    def assign_roles(self, user, *names):
+        for name in names:
+            self.user_roles.put_item(Item={"userId": user, "roleName": name})
+
     def run(self, request):
-        return svc.lambda_handler(request, None)
+        if "_jobCall" not in request:
+            return svc.lambda_handler(request, None)
+        call = dict(request["_jobCall"])
+        call["ownerUserId"] = self.claims["tokens"][0] if self.claims.get("tokens") else None
+        if call["op"] == "launch":
+            call["jobId"] = call["jobId"] or new_job_id()
+            call["claims"] = self.claims
+            if call["query"] is None:
+                call.pop("query")
+            if call["ownerUserId"]:
+                self.job_row(call["jobId"], call["ownerUserId"], call["databaseId"], call["assetId"])
+                self.assign_roles(call["ownerUserId"], *self.claims.get("roles", []))
+        else:
+            # The framework sends the job's own scope; a test names only the id, so the scope comes from the record.
+            # A fresh table handle: a test may have patched the world's own handle to fail the function's reads.
+            record = (self.ddb.Table(self.queries.name).get_item(Key={"queryKey": f"QUERY#{call['jobId']}"})
+                      .get("Item") if isinstance(call["jobId"], str) else None)
+            call["databaseId"] = (record or {}).get("databaseId", D)
+            call["assetId"] = (record or {}).get("assetId")
+            call.pop("query", None)
+            if call["ownerUserId"] and isinstance(call["jobId"], str):
+                self.job_row(call["jobId"], call["ownerUserId"], call["databaseId"], call["assetId"])
+            call.pop("query", None)
+        return self.answer_as_route(svc.lambda_handler({"jobKindCall": call}, None))
+
+    @staticmethod
+    def answer_as_route(answer):
+        """A job kind call's answer in the shape of the route it replaced."""
+        if "ok" in answer:
+            return {"statusCode": 200, "headers": {}, "body": json.dumps(answer["ok"])}
+        refusal = answer["refusal"]
+        body = {key: refusal[key] for key in ("message", "code", "retryAfterSeconds", "reason", "maxAssetsPerSummary",
+                                              "assetsInScope") if key in refusal}
+        headers = {"Retry-After": str(refusal["retryAfterSeconds"])} if "retryAfterSeconds" in refusal else {}
+        return {"statusCode": refusal["statusCode"], "headers": headers, "body": json.dumps(body)}
 
     def start(self, request=None):
         """Start a query and return ``(response, queryId)``."""
@@ -456,6 +532,7 @@ def make_world(monkeypatch):
         for target, name, value in (
                 (svc, "asset_table", w.gate(w.assets)), (svc, "buckets_table", w.gate(w.buckets)),
                 (svc, "catalog_state_table", w.gate(w.catalog)), (svc, "query_table", w.gate(w.queries)),
+                (svc, "jobs_table", w.gate(w.jobs)), (svc, "user_roles_table", w.gate(w.user_roles)),
                 (svc, "dynamodb", w.gate(w.ddb)), (svc, "_ASSET_TABLE_NAME", w.assets.name),
                 (svc, "glue_client", w.gate(w.glue)), (svc, "athena", w.gate(w.athena)),
                 (svc, "athena_start", w.gate(w.athena)), (svc, "s3_client_for_bucket", lambda details: w.s3),

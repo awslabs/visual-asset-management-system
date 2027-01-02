@@ -16,6 +16,7 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as glue from "aws-cdk-lib/aws-glue";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -135,6 +136,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public catalogPipeline!: AssetDataCatalogConstruct;
     /** The ROS 2 job launcher, while a ROS 2 compute sub-switch is on. */
     public ros2JobFunction?: lambda.Function;
+    /** The query function: the backend of the addon.assetDataCatalog.query job kind and the results routes. */
+    public queryFunction!: lambda.Function;
 
     constructor(parent: Construct, name: string, props: AssetDataCatalogBuilderNestedStackProps) {
         super(parent, name);
@@ -381,6 +384,24 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             ...base,
             environment: commonEnvironment,
         });
+        this.queryFunction = queryService;
+        // A job's launch, status and cancel take the owner from the job's own row: read access to the jobs table
+        // (GetItem on the table's ARN alone, no index, no key statement: decryption rides the function's existing shared-key
+        // grant) and its name.
+        const jobsTable = storage.dynamo.jobsStorageTable;
+        if (!jobsTable) {
+            throw new Error(
+                "The Asset Data Catalog query function needs the jobs table of the second storage stack."
+            );
+        }
+        queryService.addEnvironment("JOBS_STORAGE_TABLE_NAME", jobsTable.tableName);
+        queryService.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["dynamodb:GetItem"],
+                resources: [jobsTable.tableArn],
+            })
+        );
         const fileSync = buildAssetDataCatalogFileSyncFunction(this, {
             ...base,
             environment: commonEnvironment,
@@ -556,23 +577,21 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         afterInvokePermission(sweepRule);
         afterInvokePermission(reaperRule);
 
-        // Routes (the nine catalog routes, ten route-methods).
+        // Routes (six catalog routes, six route-methods). A query starts on the two query routes, which the core jobs
+        // service serves as the query kind's create routes (infra/common/addonJobKinds.ts createRoutes).
         const base_ = "/addon/data-catalog";
         const asset = `${base_}/database/{databaseId}/assets/{assetId}`;
         const routes: [lambda.Function, string, apigwv2.HttpMethod][] = [
             [service, `${asset}/status`, apigwv2.HttpMethod.GET],
             [service, `${asset}/schema`, apigwv2.HttpMethod.GET],
             [service, `${asset}/reprocess`, apigwv2.HttpMethod.POST],
-            [queryService, `${asset}/queries`, apigwv2.HttpMethod.POST],
             [service, `${base_}/database/{databaseId}/schema`, apigwv2.HttpMethod.GET],
-            [queryService, `${base_}/database/{databaseId}/queries`, apigwv2.HttpMethod.POST],
-            [queryService, `${base_}/queries/{queryId}`, apigwv2.HttpMethod.GET],
-            [queryService, `${base_}/queries/{queryId}`, apigwv2.HttpMethod.DELETE],
             [queryService, `${base_}/queries/{queryId}/results`, apigwv2.HttpMethod.GET],
             [queryService, `${base_}/queries/{queryId}/resolve`, apigwv2.HttpMethod.POST],
         ];
-        // The ROS 2 job launcher: its function and its five route-methods exist only while a ROS 2 compute
-        // sub-switch is on (the pipeline then builds the ROS 2 job definition).
+        // The ROS 2 job function: it and its two add-on routes (outputs, promote) exist only while a ROS 2 compute
+        // sub-switch is on (the pipeline then builds the ROS 2 job definition). The core jobs service invokes it for
+        // the three ROS 2 job kinds; the add-on lane grants that invoke (infra/common/addonJobKinds.ts).
         if (this.catalogPipeline.ros2Job) {
             this.ros2JobFunction = buildRos2JobFunction(this, {
                 ...base,

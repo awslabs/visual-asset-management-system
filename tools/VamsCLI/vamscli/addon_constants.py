@@ -90,17 +90,22 @@ FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS = "ASSET_DATA_CATALOG_ROS2_JOBS"
 API_ADDON_DATA_CATALOG_ASSET_STATUS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status"
 API_ADDON_DATA_CATALOG_ASSET_SCHEMA = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/schema"
 API_ADDON_DATA_CATALOG_ASSET_REPROCESS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess"
-API_ADDON_DATA_CATALOG_ASSET_QUERIES = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries"
 API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = "/addon/data-catalog/database/{databaseId}/schema"
+# A catalog query is a core job of this kind: it starts on the two query routes below (the core jobs service serves
+# them as the kind's create routes; the body is the query), is read and cancelled with GET /jobs/{jobId} and
+# POST /jobs/{jobId}/cancel, and its results and file resolution stay on the routes after them.
+DATA_CATALOG_QUERY_JOB_KIND = "addon.assetDataCatalog.query"
+API_ADDON_DATA_CATALOG_ASSET_QUERIES = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries"
 API_ADDON_DATA_CATALOG_DATABASE_QUERIES = "/addon/data-catalog/database/{databaseId}/queries"
-API_ADDON_DATA_CATALOG_QUERY = "/addon/data-catalog/queries/{queryId}"
 API_ADDON_DATA_CATALOG_QUERY_RESULTS = "/addon/data-catalog/queries/{queryId}/results"
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = "/addon/data-catalog/queries/{queryId}/resolve"
-# The ROS 2 job routes (deployed while a ROS 2 compute sub-switch is on; switch FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS).
-API_ADDON_DATA_CATALOG_ROS2_JOBS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs"
-API_ADDON_DATA_CATALOG_ROS2_JOB = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}"
-API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE = (
-    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote")
+# The ROS 2 job actions only the add-on has (deployed while a ROS 2 compute sub-switch is on; switch
+# FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS). Start, list, read and cancel are the core job routes (`vamscli job`), with
+# the kinds DATA_CATALOG_ROS2_JOB_KIND_IDS.
+API_ADDON_DATA_CATALOG_JOB_OUTPUTS = (
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/outputs")
+API_ADDON_DATA_CATALOG_JOB_PROMOTE = (
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/jobs/{jobId}/promote")
 
 # The query limits the `data-catalog query start` shorthand checks before it sends anything. The API is the
 # authority: backend/backend/models/addon/assetDataCatalog.py holds each value, and
@@ -112,6 +117,14 @@ DATA_CATALOG_MAX_QUERY_LIMIT = 10000  # MAX_QUERY_LIMIT
 DATA_CATALOG_MAX_PAGE_SIZE = 1000  # MAX_RESULTS_PAGE_SIZE
 DATA_CATALOG_IDENT_PATTERN = r"^[a-z_][a-z0-9_]{0,127}$"  # _DSL_IDENT, with `$` for `\Z`
 DATA_CATALOG_TABLE_PATTERN = r"^[a-z][a-z0-9_]{0,62}$"  # _DSL_TABLE, with `$` for `\Z`
+DATA_CATALOG_ALIAS_PATTERN = r"^[a-z][a-z0-9_]{0,62}$"  # the projection alias (`as`), with `$` for `\Z`
+# The time-bucket projection (DataCatalogBucketProjectionModel): a width on an integer column, at most
+# MAX_BUCKET_WIDTH, or one of BUCKET_UNITS on a timestamp column; at most MAX_BUCKET_PROJECTIONS per query.
+DATA_CATALOG_MAX_BUCKET_WIDTH = 2 ** 53  # MAX_BUCKET_WIDTH
+DATA_CATALOG_BUCKET_UNITS = ("second", "minute", "hour", "day")  # BUCKET_UNITS
+DATA_CATALOG_AGGREGATE_FUNCTIONS = ("count", "countDistinct", "sum", "min", "max", "avg")
+# The start answer's warning when a timeRange on the bucket column spans more buckets than the limit returns.
+DATA_CATALOG_BUCKETS_OVER_LIMIT_WARNING = "buckets:overLimit"  # BUCKETS_OVER_LIMIT_WARNING
 
 # The refusal a data-catalog command or MCP tool answers when its switch is absent from the profile's
 # login-time snapshot. Shared so both surfaces say the same thing.
@@ -120,7 +133,7 @@ DATA_CATALOG_ADDON_DISABLED_MESSAGE = (
     "logged in, run 'vamscli auth login' again to refresh the feature switches."
 )
 
-# The refusal a `data-catalog ros2` command or ROS 2 MCP tool answers when the job routes are not deployed.
+# The refusal a `data-catalog job` command or ROS 2 MCP tool answers when the job routes are not deployed.
 DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE = (
     "ROS 2 jobs are not enabled for this deployment (no ROS 2 compute sub-switch is on). If they were enabled "
     "after you logged in, run 'vamscli auth login' again to refresh the feature switches."
@@ -128,6 +141,8 @@ DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE = (
 # The kinds a ROS 2 job runs and the states it reports: backend/backend/models/addon/assetDataCatalogRos2.py
 # (ROS2_JOB_KINDS, ACTIVE_STATES, TERMINAL_STATES); tests/addon/test_data_catalog_ros2.py compares them.
 DATA_CATALOG_ROS2_JOB_KINDS = ("camera", "pointCloud", "conversion")
+# The core job kind of each (backend handlers/addon/assetDataCatalog/dataCatalogJobKinds.py KIND_IDS).
+DATA_CATALOG_ROS2_JOB_KIND_IDS = {kind: f"addon.assetDataCatalog.ros2.{kind}" for kind in DATA_CATALOG_ROS2_JOB_KINDS}
 DATA_CATALOG_ROS2_ACTIVE_STATES = ("submitted", "running")
 DATA_CATALOG_ROS2_TERMINAL_STATES = ("succeeded", "capped", "failed", "cancelled")
 # The 429 of a ROS 2 job start on an asset that has its most active jobs (models MESSAGE_TOO_MANY_ACTIVE): a

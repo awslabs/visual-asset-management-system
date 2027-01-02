@@ -112,7 +112,7 @@ const CELLS: Cell[] = [
         template: "commercial",
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 10, 9, 15],
+        layout: [13, 13, 13, 13, 10, 9, 16],
     },
     {
         label: "minimal: CloudFront, no VPC, no CMK, no WAF, OpenSearch off",
@@ -128,7 +128,7 @@ const CELLS: Cell[] = [
         },
         late: [ENGINE, WEB, LOCATION],
         readFrom: ["ApiBuilder2", "LocationService", "StaticWeb", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 9, 12],
+        layout: [13, 13, 13, 13, 10, 9, 13],
     },
     {
         label: "hardened: KMS CMK, global VPC for all Lambdas with endpoints, WAF",
@@ -143,7 +143,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 10, 9, 15],
+        layout: [13, 13, 13, 13, 10, 9, 16],
     },
     {
         label: "OpenSearch provisioned",
@@ -156,7 +156,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 10, 9, 15],
+        layout: [13, 13, 13, 13, 10, 9, 16],
     },
     {
         label: "OpenSearch Serverless private NEXTGEN, deferred index schema",
@@ -171,7 +171,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: DEFAULT_READ,
-        layout: [13, 13, 13, 13, 10, 9, 15],
+        layout: [13, 13, 13, 13, 10, 9, 16],
     },
     {
         label: "Location Service off",
@@ -182,7 +182,7 @@ const CELLS: Cell[] = [
         },
         late: [ENGINE, ...OPENSEARCH, WEB],
         readFrom: ["ApiBuilder2", "SearchBuilder", "StaticWeb", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 9, 14],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "CloudFront custom domain (a literal web URL)",
@@ -197,7 +197,7 @@ const CELLS: Cell[] = [
         },
         late: everyLateKey,
         readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 9, 15],
+        layout: [13, 13, 13, 13, 10, 9, 16],
     },
     {
         label: "ALB with a configured domain (a literal web URL)",
@@ -206,7 +206,7 @@ const CELLS: Cell[] = [
         mutate: alb,
         late: everyLateKey,
         readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 9, 15],
+        layout: [13, 13, 13, 13, 10, 9, 16],
     },
     {
         label: "API only: no web distribution (neither CloudFront nor an ALB)",
@@ -215,7 +215,7 @@ const CELLS: Cell[] = [
         mutate: apiOnly,
         late: [ENGINE, ...OPENSEARCH, LOCATION],
         readFrom: ["ApiBuilder2", "LocationService", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 9, 14],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "every add-on on",
@@ -224,21 +224,21 @@ const CELLS: Cell[] = [
         mutate: allAddonsOn,
         late: everyLateKey,
         readFrom: ["AddonBuilder", ...DEFAULT_READ],
-        layout: [13, 13, 13, 13, 10, 9, 15, 2],
+        layout: [13, 13, 13, 13, 10, 9, 16, 2],
     },
     {
         label: "GovCloud template",
         template: "govcloud",
         late: [ENGINE, ...OPENSEARCH, WEB],
         readFrom: ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 9, 14],
+        layout: [13, 13, 13, 13, 10, 9, 15],
     },
     {
         label: "EU Sovereign template",
         template: "eusovereign",
         late: [ENGINE, ...OPENSEARCH, WEB],
         readFrom: ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"],
-        layout: [13, 13, 13, 13, 10, 10, 12],
+        layout: [13, 13, 13, 13, 10, 10, 13],
     },
 ];
 

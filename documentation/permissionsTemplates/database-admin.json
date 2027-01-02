@@ -112,6 +112,11 @@
                 {
                     "field": "route__path",
                     "operator": "starts_with",
+                    "value": "/jobs"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
                     "value": "/compliance"
                 },
                 {
@@ -715,6 +720,45 @@
             "criteriaAnd": [{ "field": "bucketId", "operator": "contains", "value": ".*" }],
             "criteriaOr": [],
             "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-jobs",
+            "description": "Allow the Jobs routes: list, get, create and cancel own jobs, and list job kinds. Each kind checks its own permissions. GET /jobs/all-users also needs the job constraint",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                { "field": "route__path", "operator": "equals", "value": "/jobs" },
+                { "field": "route__path", "operator": "starts_with", "value": "/jobs/" }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "GET",
+                    "type": "allow"
+                },
+                {
+                    "action": "POST",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-jobs-shared-view",
+            "description": "Allow the shared view of jobs (GET /jobs/all-users). Without it the shared view is refused; own jobs stay visible through GET /jobs",
+            "objectType": "job",
+            "criteriaAnd": [
+                {
+                    "field": "jobId",
+                    "operator": "contains",
+                    "value": ".*"
+                }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [
+                {
+                    "action": "GET",
+                    "type": "allow"
+                }
+            ]
         }
     ]
 }

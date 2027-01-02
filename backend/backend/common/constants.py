@@ -273,6 +273,7 @@ CORE_ALLOWED_CONSTRAINT_OBJECT_TYPES = [
     'complianceBinding',
     'auditLog',
     'bucket',
+    'job',
 ]
 
 ALLOWED_CONSTRAINT_OPERATORS = [
@@ -325,6 +326,14 @@ CORE_PERMISSION_CONSTRAINT_FIELDS = {
             "bucketName": "",
             "bucketRegion": "",
             "source": "",
+
+            # job: one record of the core Jobs framework (#3340). jobAssetId and jobOwnerUserId
+            # are the job's scope asset and its owner; both are set by the service from the stored
+            # record, never from the request. Checked on GET /jobs/all-users only.
+            "jobId": "",
+            "jobKind": "",
+            "jobAssetId": "",
+            "jobOwnerUserId": "",
 
             "object__type": "",
             "route__path": "",
@@ -416,6 +425,15 @@ CORE_CONSTRAINT_OBJECT_TYPE_FIELDS = {
         {"label": "Bucket Name", "value": "bucketName"},
         {"label": "Bucket Region", "value": "bucketRegion"},
         {"label": "Source", "value": "source"}]},
+    # A job of the core Jobs framework. Checked on the shared-view route (GET /jobs/all-users),
+    # where one user lists other users' jobs. A user's own jobs are decided by the route and the
+    # owner binding, not by this type. A stored constraint without a field matches every value.
+    "job": {"label": "Job", "fields": [
+        {"label": "Database ID", "value": "databaseId"},
+        {"label": "Job ID", "value": "jobId"},
+        {"label": "Job Kind", "value": "jobKind"},
+        {"label": "Asset ID", "value": "jobAssetId"},
+        {"label": "Owner User ID", "value": "jobOwnerUserId"}]},
 }
 
 _MERGED_CONSTRAINT_CONSTANTS = merge_constraint_extensions(

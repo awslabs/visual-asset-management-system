@@ -1,9 +1,25 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""Asset Data Catalog query lifecycle: start, list-free status, cancel, and the
-scheduled reaper, and the two reads of a finished query: the results route (results, paged) and the resolve route (file identities). The pure
-parts of the results and resolve routes are in ``dataCatalogQueryResults``.
+"""Asset Data Catalog query lifecycle: the backend of the ``addon.assetDataCatalog.query`` job kind of the core Jobs
+framework (start, status and cancel, called by the core jobs service), the scheduled reaper, and the two reads of a
+finished query: the results route (results, paged) and the resolve route (file identities). The pure parts of the
+results and resolve routes are in ``dataCatalogQueryResults``.
+
+A query is started, read and cancelled through the core ``/jobs`` routes (``dataCatalogQueryJobKind.py``). The core
+jobs service sends ``{"jobKindCall": {"op": "launch"|"status"|"cancel", ...}}`` with no ``requestContext``; only
+that service's role may invoke this function besides API Gateway (the two results routes) and the reaper's rule.
+The query id is the job id. The call's payload does not decide who the caller is (only the jobs service role may invoke
+this function): a launch reads the job's own row in the jobs table by its id,
+takes the owner from that row (the call's job kind, database and asset must match the row, else the generic
+refusal) and requires the payload's first token to be that owner. The roles used are the payload's roles
+intersected with the owner's roles in the user roles table (an empty result stays empty: the enforcer grants the
+configured default role to an owner with no assignments, as for a direct API call), so a forged payload adds no role
+and an API-key session keeps its narrowed roles. The other session attributes in the payload
+claims (MFA, auth method, API key id, external attributes) pass through as the authorizer set them: they are trusted
+only because invoke is limited to the jobs service role (pinned by the infra test). The claims are used for that
+call's Tier 2 checks, the database scope and the slot lease, and are never stored or logged. Answers are ``{"ok": <body>}`` or
+``{"refusal": {"statusCode", "message", "code"?, "retryAfterSeconds"?}}``.
 
 A query runs as the CALLER's scope, never the Lambda's: Athena reads the asset buckets with this function's role,
 so the scope written into the SQL and the page filter of the results and resolve routes are the only fences. Everything that decides
@@ -13,14 +29,16 @@ who may see what is therefore taken from the API and the stored rows, never from
 - Tier 2 is the real enforcer on the stored asset row (asset query) or the database classification (database query); a missing and a
   denied asset answer alike until it has passed.
 - The SQL comes only from ``dataCatalogQueryCompiler``; the stored record keeps its digest and never the request.
-- A query record is visible, stoppable and observable only to its creator (a non-owner and an unknown id answer the
-  same 404), and every call to the query status route runs Tier 2 again on the stored scope.
+- A query record is observable and stoppable only for its creator (the framework binds the job to its owner and
+  checks read access to the asset or database; the function checks the record's creator again), and every results
+  and resolve call runs Tier 2 again on the stored scope.
 
 Lifecycle (one conditional write decides each race, DynamoDB being the arbiter):
 
-- Start: compile, check the hourly bytes budget, lease a user slot and a deployment slot, put ``QUERY#`` as
-  ``QUEUED``, start one Athena query per chunk, store the execution ids, answer. Nothing waits for Athena.
-- Observe (``refresh_status``): the first call that sees every chunk finished (or decides the query must end: a
+- Start (the job's launch): compile, check the hourly bytes budget, lease a user slot and a deployment slot, put
+  ``QUERY#<jobId>`` as ``QUEUED``, start one Athena query per chunk, store the execution ids, answer. Nothing waits
+  for Athena. A repeated launch of a job whose record exists answers that query and starts nothing.
+- Observe (``refresh_status``, the job's reconcile): the first call that sees every chunk finished (or decides the query must end: a
   failed chunk, the bytes cutoff, a cancel, the runtime cap) writes the terminal state, the scanned bytes and the
   chunk row counts in ONE ``TransactWriteItems`` with the user's hourly counter, conditioned on the record not being
   terminal yet. The winner releases the slots; a loser reads the winner's record. Bytes are therefore counted exactly
@@ -37,40 +55,39 @@ import binascii
 import concurrent.futures
 import contextlib
 import contextvars
+import dataclasses
+import hashlib
 import json
 import os
 import random
 import re
 import time
-import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
+from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 
 from common.addonApiRoutes import (
-    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
-    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
-    API_ADDON_DATA_CATALOG_QUERY,
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS,
 )
-from common.auditSearchText import search_text_parameters
 from common.auth.apiEvent import normalize_event
-from common.catalogPaths import CatalogPathError, catalog_key
+from common.catalogPaths import CatalogPathError, asset_root_key, catalog_key
 from common.compliance.quarantineGuard import QuarantineBlockedResponse, quarantine_refusal
 from common.downloadEligibility import MSG_ASSET_NOT_DISTRIBUTABLE
 from common.dynamodb import batch_get_items, get_asset_record
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
+from common.jobs.store import JobStore, is_valid_job_id
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_client_for_bucket
-from common.validators import validate
+from common.validators import normalize_userid, validate
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
@@ -90,13 +107,13 @@ from models.addon.assetDataCatalog import (
     FILE_INDEX_TABLE,
     MAX_WARNINGS,
     NESTED_ASSET_LOCATION_MESSAGE,
+    TABLE_NOT_JOINABLE_MESSAGE,
+    TABLE_NOT_JOINABLE_REASON,
     DataCatalogQueryBodyError,
-    DataCatalogQueryCancelResponseModel,
     DataCatalogQueryRequestModel,
     DataCatalogQueryResultsRequestModel,
     DataCatalogQueryResultsResponseModel,
     DataCatalogQueryScopeModel,
-    DataCatalogQueryStartResponseModel,
     DataCatalogQueryStatusResponseModel,
     DataCatalogResolveRequestModel,
     DataCatalogResolveResponseModel,
@@ -105,8 +122,6 @@ from models.addon.assetDataCatalog import (
     format_validation_error,
     parse_catalog_schema_bytes,
     parse_query_body,
-    request_audit_shape,
-    request_literal_texts,
 )
 from models.common import (
     APIGatewayProxyResponseV2,
@@ -123,6 +138,7 @@ from models.common import (
     validation_error_message,
 )
 
+from . import dataCatalogQueryCredentials as creds
 from . import dataCatalogQueryResults as results
 from . import dataCatalogQuerySlots as slots
 from .dataCatalogAuthzScope import (
@@ -138,8 +154,9 @@ from .dataCatalogAuthzScope import (
     is_distributable,
     quarantined_among,
     recheck_stored_scope,
+    scope_digest,
 )
-from .dataCatalogKeys import db_key
+from .dataCatalogKeys import asset_key, db_key
 from .dataCatalogPreflight import SCHEMA_READ_LIMIT
 from .dataCatalogQueryCompiler import (
     CompiledQuery,
@@ -148,6 +165,7 @@ from .dataCatalogQueryCompiler import (
     DataCatalogCompilerSelfCheckError,
     DataCatalogQueryInvalid,
     DataCatalogScopeTooLarge,
+    DataCatalogUnionAggregateTooLarge,
     ResolvedTable,
     compile_query,
     resolve_table,
@@ -162,10 +180,15 @@ from .dataCatalogState import (
     derive_catalog_status,
     get_asset_record as get_catalog_asset_record,
     iso_at,
+    partition_key,
     table_record_key,
 )
+from .dataCatalogUnionPlanner import REASON_SOURCE, UnionAsset, plan_union, time_range_bounds
 
 logger = safeLogger(service_name="DataCatalogQueryService")
+
+# The partition attribute of the catalog state table (the key ``catalog_state_key`` builds).
+STATE_PARTITION_ATTRIBUTE = "databaseId:assetId"
 
 # --------------------------------------------------------------------------------------------------------------
 # Limits (set by the stack from app.addons.useAssetDataCatalog.query) and constants
@@ -202,7 +225,6 @@ CANCEL_BY_RUNTIME = "runtime"
 
 # Athena's reason for a query the workgroup's bytes-scanned cutoff cancelled.
 _BYTES_CUTOFF_REASON = re.compile(r"(?i)bytes scanned limit")
-_QUERY_ID = re.compile(r"[0-9a-f]{32}\Z")
 
 UNKNOWN_TABLE_MESSAGE = "Unknown table"
 SERVICE_UNAVAILABLE_BODY = {"message": "Service unavailable"}
@@ -372,6 +394,11 @@ dynamodb = gated(_dynamodb_resource)
 glue_client = gated(boto3.client("glue", config=_dependency_config))
 athena = gated(boto3.client("athena", config=_athena_read_config))
 athena_start = gated(boto3.client("athena", config=_athena_start_config))
+sts_client = gated(boto3.client("sts", config=_dependency_config))
+
+# Session-scoped credentials for the query start (``app.addons.useAssetDataCatalog.query.scopedCredentials``). Any
+# value but ``off`` enforces them, so a missing setting fails closed.
+SCOPED_CREDENTIALS_ON = creds.mode_enforces(os.environ.get("DATA_CATALOG_QUERY_SCOPED_CREDENTIALS"))
 
 _AWS_ERRORS = (ClientError, BotoCoreError)  # a timeout or a connection error is a BotoCoreError, not a ClientError
 _SDK_BACKOFF_SECONDS = 1.0
@@ -405,6 +432,8 @@ try:
     buckets_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)))
     catalog_state_table = gated(_dynamodb_resource.Table(catalog_state_table_name()))
     query_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE)))
+    jobs_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.JOBS_STORAGE_TABLE)))
+    user_roles_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.USER_ROLES_STORAGE_TABLE)))
 except Exception:
     logger.exception("Failed loading resource names")
     raise
@@ -419,6 +448,14 @@ class _TablesNotRegistered(Exception):
     """The asset keeps a record of the table the request names, but AWS Glue holds no such table: the catalog was
     deregistered for the asset (an unarchive without files re-enables it with nothing to register). Answered as
     400 ``DATA_CATALOG_TABLES_NOT_REGISTERED``, after Tier 2."""
+
+
+class _TableNotJoinable(Exception):
+    """A database query over one table across assets where every readable asset that holds the table holds it as a
+    table that reads files in place (``inPlace`` or ``catalog``): only extract tables join. 400
+    ``DATA_CATALOG_QUERY_INVALID`` with ``reason: tableNotJoinable``, so the answer says why instead of "Unknown
+    table". The holders are among the caller's readable assets, so the answer reveals nothing the caller cannot
+    read."""
 
 
 class _NestedAssetLocation(Exception):
@@ -1043,7 +1080,8 @@ def _concurrency_refusal() -> APIGatewayProxyResponseV2:
 
 def _query_record(query_id: str, user_id: str, now: float, *, database_id: str, asset_id: Optional[str],
                   request: DataCatalogQueryRequestModel, compiled: CompiledQuery, scope_result: ScopeResult,
-                  lease: Optional[slots.Lease], warnings: List[str], generation: Optional[int]) -> Dict[str, Any]:
+                  lease: Optional[slots.Lease], warnings: List[str], generation: Optional[int],
+                  record_extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     record: Dict[str, Any] = {
         "queryKey": slots.query_key(query_id), "queryId": query_id, "createdBy": user_id, "databaseId": database_id,
         "assetCount": scope_result.asset_count, "scopeDigest": scope_result.scope_digest,
@@ -1061,6 +1099,8 @@ def _query_record(query_id: str, user_id: str, now: float, *, database_id: str, 
         record["userSlotKey"] = lease.user_slot_key
     if generation is not None:
         record["generationAtStart"] = generation
+    if record_extra:
+        record.update(record_extra)
     return record
 
 
@@ -1090,7 +1130,8 @@ def _abandon(query_id: str, lease: slots.Lease, started_ids: List[str]) -> None:
         logger.warning("The cleanup budget ran out", extra={"skippedSteps": skipped})
 
 
-def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, started: List[str]) -> None:
+def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, started: List[str],
+                  client: Any = None) -> None:
     """Start one Athena query per chunk, appending each execution id to ``started`` (owned by the caller, so the
     chunks that did begin can be stopped when a later one fails). A start that failed in transport is repeated once
     with the same ``ClientRequestToken``: Athena answers a repeat of an accepted start with the execution it already
@@ -1107,7 +1148,7 @@ def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, s
         maybe_accepted = False
         for attempt in range(ATHENA_CHUNK_START_ATTEMPTS):
             try:
-                started.append(athena_start.start_query_execution(**kwargs)["QueryExecutionId"])
+                started.append((client or athena_start).start_query_execution(**kwargs)["QueryExecutionId"])
                 break
             except BotoCoreError as error:
                 outcome = start_error_outcome(error)
@@ -1149,23 +1190,158 @@ def _keep_uncertain_start(query_id: str, started: List[str]) -> None:
         logger.warning("The known execution ids could not be stored", extra={"errorType": type(error).__name__})
 
 
+@dataclasses.dataclass(frozen=True)
+class _Grants:
+    """What one query's statements read: the session policy's S3 prefixes and Glue tables, exact and coarse."""
+
+    exact: Tuple[creds.S3Grant, ...]
+    coarse: Tuple[creds.S3Grant, ...]
+    exact_tables: Tuple[str, ...]
+    coarse_tables: Tuple[str, ...]
+
+
+def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedTable) -> Optional[_Grants]:
+    """One asset: its ``.vams-catalog/`` folder (extract and catalog tables, ``file_index``) and, for a table that reads a
+    folder in place, the folder the table's Glue Location names. ``None`` (fail closed) when the root is unknown."""
+    if not SCOPED_CREDENTIALS_ON:
+        return None
+    root = asset_root_key(row, details)
+    if not isinstance(root, str) or not root or any(c in root for c in creds.POLICY_SPECIAL_CHARACTERS):
+        return None  # a root that would act as an IAM wildcard or variable is never granted
+    root = root if root.endswith("/") else root + "/"
+    grants = [creds.S3Grant(details["bucketName"], root + ".vams-catalog/")]
+    if table.source not in (ABSENT_SOURCE, "catalog") and table.logical_name != FILE_INDEX_TABLE:
+        folder = creds.s3_location(table.location)
+        if folder is None or folder.bucket != details["bucketName"] or not folder.prefix.startswith(root):
+            return None  # a Location outside the asset's own folder is never granted
+        grants.append(folder)
+    exact = tuple(grants)
+    return _Grants(exact, exact, (table.glue_table,), (table.glue_table,))
+
+
+def _exact_database_grants(database_id: str, asset_ids: Sequence[str],
+                           table: Optional[str]) -> Tuple[creds.S3Grant, ...]:
+    """The exact rung of a database query: each asset's own prefix (``<root>.vams-catalog/``, or
+    ``<root>.vams-catalog/tables/<table>/`` for a union), read only for a scope of at most ``EXACT_DATABASE_ASSETS`` assets
+    (one batch read of the asset rows, one registration read per bucket). Empty (the caller then uses a fallback
+    rung) for a larger scope, or when an asset's row or root cannot give an exact prefix. A read that fails is a 503."""
+    ids = list(dict.fromkeys(asset_ids))
+    if not ids or len(ids) > creds.EXACT_DATABASE_ASSETS:
+        return ()
+    try:
+        rows, unresolved = batch_get_items(dynamodb, _ASSET_TABLE_NAME,
+                                           [{"databaseId": database_id, "assetId": asset_id} for asset_id in ids])
+    except _AWS_ERRORS as error:
+        logger.warning("The asset rows of the session scope could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+    if unresolved:
+        raise UpstreamUnavailable("asset")
+    by_id = {row.get("assetId"): row for row in rows if isinstance(row, dict)}
+    details_of: Dict[str, Dict[str, Any]] = {}
+    grants: List[creds.S3Grant] = []
+    for asset_id in ids:
+        row = by_id.get(asset_id)
+        bucket_id = (row or {}).get("bucketId")
+        if not isinstance(bucket_id, str) or not bucket_id:
+            return ()
+        if bucket_id not in details_of:
+            try:
+                details_of[bucket_id] = _bucket_details_of(row)
+            except (VAMSGeneralErrorResponse, BucketNotConnectedError) as error:
+                raise UpstreamUnavailable("bucket") from error  # as ``_bucket_names`` answers it
+        details = details_of[bucket_id]
+        try:
+            grants.append(creds.asset_catalog_grant(details["bucketName"], asset_root_key(row, details), table))
+        except (creds.ScopedCredentialsUnavailable, KeyError, TypeError):
+            return ()  # a root that cannot be granted exactly is left to the per-bucket rung
+    return tuple(grants)
+
+
+def _bucket_names(bucket_ids: Sequence[str]) -> List[str]:
+    """The bucket names of the scope's bucket registrations (one key query each; a handful per database). A read
+    that fails, or a registration without a name, is a 503 (never a policy without the bucket)."""
+    names = []
+    for bucket_id in bucket_ids:
+        try:
+            names.append(asset_bucket_details({"bucketId": bucket_id}, buckets_table=buckets_table)["bucketName"])
+        except _AWS_ERRORS as error:
+            logger.warning("The bucket registration could not be read", extra={"errorCode": _code(error)})
+            raise UpstreamUnavailable("bucket") from error
+        except (VAMSGeneralErrorResponse, BucketNotConnectedError) as error:
+            raise UpstreamUnavailable("bucket") from error
+    return names
+
+
+def _partition_region_account(role_arn: str) -> Tuple[str, str, str]:
+    parts = role_arn.split(":")
+    if len(parts) < 6 or parts[0] != "arn" or parts[2] != "iam":
+        raise creds.ScopedCredentialsUnavailable("bad role ARN")
+    return parts[1], os.environ.get("AWS_REGION", ""), parts[4]
+
+
+def _scoped_athena(grants: Optional[_Grants], query_id: str, deadline: _Deadline) -> Any:
+    """The Athena client the chunks start with: the function's own while ``scopedCredentials`` is ``off``, else a
+    client over a session of its own role narrowed to ``grants``. Fails closed: any error is logged by its cause
+    and answered as a 503, before a slot is taken or a record written; never the role's own credentials."""
+    if not SCOPED_CREDENTIALS_ON:
+        return athena_start
+    try:
+        if grants is None:
+            raise creds.ScopedCredentialsUnavailable("no grants")
+        role_arn = os.environ.get("DATA_CATALOG_QUERY_ROLE_ARN", "")
+        partition, region, account = _partition_region_account(role_arn)
+        results_location = creds.s3_location(os.environ.get("DATA_CATALOG_QUERY_RESULTS_LOCATION", ""))
+        if results_location is None or not region:
+            raise creds.ScopedCredentialsUnavailable("no results location")
+        policies = creds.ladder_policies(
+            exact=grants.exact, coarse=grants.coarse, exact_tables=grants.exact_tables,
+            coarse_tables=grants.coarse_tables, partition=partition, region=region, account=account,
+            workgroup=_env("ASSET_DATA_CATALOG_WORKGROUP"), glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"),
+            results=results_location, kms_key_arn=os.environ.get("DATA_CATALOG_QUERY_KMS_KEY_ARN") or None)
+        started = time.perf_counter()
+        session = None
+        for index, (policy, rung) in enumerate(policies):
+            deadline.check()
+            try:
+                session = creds.assume_scoped(sts_client, role_arn=role_arn, policy=policy, query_id=query_id,
+                                              duration_seconds=creds.session_seconds(MAX_QUERY_RUNTIME_SECONDS))
+                break
+            except creds.SessionPolicyTooLarge:
+                # Over the packed-size limit, which the text length cannot predict: the next rung is smaller.
+                if index == len(policies) - 1:
+                    raise
+                logger.info("The session policy was over the packed size; trying the next rung",
+                            extra={"queryId": query_id, "rung": rung})
+        logger.info("A scoped query session was created", extra={
+            "queryId": query_id, "rung": rung, "policyChars": len(policy),
+            "assumeMs": round((time.perf_counter() - started) * 1000, 1)})
+        return gated(boto3.client("athena", config=_athena_start_config, **session))
+    except creds.ScopedCredentialsUnavailable as error:
+        logger.warning("The scoped query session could not be created", extra={"queryId": query_id,
+                                                                              "cause": str(error)[:64]})
+        raise UpstreamUnavailable("scopedCredentials") from error
+
+
 def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Optional[str],
             request: DataCatalogQueryRequestModel, compiled: CompiledQuery, scope_result: ScopeResult,
             warnings: List[str], generation: Optional[int], catalog_status: Optional[str], deadline: _Deadline,
-            audit: Callable[[str], None]) -> APIGatewayProxyResponseV2:
+            query_id: str, record_extra: Optional[Dict[str, Any]] = None,
+            response_extra: Optional[Dict[str, Any]] = None,
+            grants: Optional[_Grants] = None) -> APIGatewayProxyResponseV2:
     user_id = claims_and_roles["tokens"][0]
     now = _now_epoch()
     if MAX_BYTES_SCANNED_PER_USER_PER_HOUR > 0:
         used = slots.read_user_bytes(query_table, user_id, slots.hour_bucket(now))
         if used >= MAX_BYTES_SCANNED_PER_USER_PER_HOUR:
             return _budget_refusal(now)
-    query_id = uuid.uuid4().hex
     try:
         deadline.check()
     except UpstreamUnavailable:
         # The plan used up the request's time before any slot was taken: nothing is held or started, so the
         # caller is told to try again (429 with Retry-After) instead of a generic 503.
         return _concurrency_refusal()
+    # Before a slot is taken or a record written: a session that cannot be had leaves nothing behind.
+    start_client = _scoped_athena(grants, query_id, deadline)
 
     def acquire() -> slots.Lease:
         return slots.acquire_slots(
@@ -1194,14 +1370,14 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         # unexpected raise here frees what was taken (a killed Lambda cannot, and the lease expiry covers that).
         record = _query_record(query_id, user_id, now, database_id=database_id, asset_id=asset_id, request=request,
                                compiled=compiled, scope_result=scope_result, lease=lease, warnings=warnings,
-                               generation=generation)
+                               generation=generation, record_extra=record_extra)
         try:
             query_table.put_item(Item=record, ConditionExpression="attribute_not_exists(queryKey)")
         except _AWS_ERRORS as error:
             logger.warning("The query record could not be written", extra={"errorCode": _code(error)})
             raise slots.SlotsUnavailable("queryPut") from error
         try:
-            _start_chunks(compiled, query_id, deadline, started)
+            _start_chunks(compiled, query_id, deadline, started, start_client)
         except _StartUncertain:
             _keep_uncertain_start(query_id, started)
             raise UpstreamUnavailable("startUncertain")
@@ -1226,22 +1402,40 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         "queryId": query_id, "sqlSha256": compiled.sql_sha256, "mode": request.mode,
         "scopeClass": scope_result.scope_class, "chunkCount": len(compiled.chunks),
         "assetCount": scope_result.asset_count})
-    audit(query_id)
-    body = DataCatalogQueryStartResponseModel(
-        queryId=query_id, status=STATUS_QUEUED, catalogStatus=catalog_status, warnings=warnings)
-    return success(body=body.dict(exclude_none=True))
+    return success(body=_start_body(query_id, STATUS_QUEUED, catalog_status, warnings, response_extra))
 
 
-def _audit_start(event: Dict[str, Any], action: str, request: DataCatalogQueryRequestModel, query_id: str,
-                 database_id: str, asset_id: Optional[str], item_count: Optional[int] = None) -> None:
-    parameters = {"databaseId": database_id, **({"assetId": asset_id} if asset_id else {}),
-                  **request_audit_shape(request)}
-    log_action(event, action, entity_id=query_id, database_id=database_id, asset_id=asset_id, item_count=item_count,
-               request_parameters=search_text_parameters(parameters, {"literals": request_literal_texts(request)}))
+def _start_body(query_id: str, status: str, catalog_status: Optional[str], warnings: List[str],
+                extra: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    body: Dict[str, Any] = {"queryId": query_id, "status": status, "warnings": list(warnings)}
+    if catalog_status is not None:
+        body["catalogStatus"] = catalog_status
+    body.update(extra or {})
+    return body
+
+
+# A logical-table union's refusal details (the reason a table does not join, the summary limit and the assets in
+# scope). The function answers them beside message and code; the query kind passes them on as the job refusal's
+# ``details`` (core Jobs contract item 37).
+UNION_REFUSAL_FIELDS = ("reason", "maxAssetsPerSummary", "assetsInScope")
+
+# The counts a logical-table union stores on its record and every status read returns (counts, never identities).
+UNION_COUNT_FIELDS = ("assetsIncluded", "assetsReadable", "assetsExcluded")
+
+
+def _union_counts(record: Dict[str, Any]) -> Dict[str, Any]:
+    counts: Dict[str, Any] = {}
+    for name in ("assetsIncluded", "assetsReadable"):
+        if record.get(name) is not None:
+            counts[name] = _number(record[name])
+    excluded = record.get("assetsExcluded")
+    if isinstance(excluded, dict):
+        counts["assetsExcluded"] = {str(key): _number(value) for key, value in excluded.items()}
+    return counts
 
 
 def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str, asset_id: str,
-                       deadline: _Deadline) -> APIGatewayProxyResponseV2:
+                       deadline: _Deadline, query_id: str) -> APIGatewayProxyResponseV2:
     request, warnings = parse_query_body(event.get("body"), bool(event.get("isBase64Encoded")))
     row, refusal = _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
     if refusal:
@@ -1281,9 +1475,8 @@ def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     return _launch(
         claims_and_roles, database_id=database_id, asset_id=asset_id, request=request, compiled=compiled,
         scope_result=scope_result, warnings=warnings, generation=_generation(state_record),
-        catalog_status=catalog_status, deadline=deadline,
-        audit=lambda query_id: _audit_start(event, "assetDataCatalogQueryStart", request, query_id, database_id,
-                                            asset_id))
+        catalog_status=catalog_status, deadline=deadline, grants=_asset_grants(row, details, table),
+        query_id=query_id)
 
 
 def _generation(state_record: Optional[Dict[str, Any]]) -> Optional[int]:
@@ -1293,15 +1486,15 @@ def _generation(state_record: Optional[Dict[str, Any]]) -> Optional[int]:
 
 def _empty_query(claims_and_roles: Dict[str, Any], database_id: str, request: DataCatalogQueryRequestModel,
                  compiled: CompiledQuery, scope_result: ScopeResult, warnings: List[str],
-                 audit: Callable[[str], None]) -> APIGatewayProxyResponseV2:
+                 query_id: str, record_extra: Optional[Dict[str, Any]] = None,
+                 response_extra: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
     """A database query whose caller may read no catalogued asset: answered as a finished query with no rows, so a
     client polls and reads it like any other. No slot, no Athena call and no scan are involved."""
     user_id = claims_and_roles["tokens"][0]
     now = _now_epoch()
-    query_id = uuid.uuid4().hex
     record = _query_record(query_id, user_id, now, database_id=database_id, asset_id=None, request=request,
                            compiled=compiled, scope_result=scope_result, lease=None, warnings=warnings,
-                           generation=None)
+                           generation=None, record_extra=record_extra)
     record.update({"status": STATUS_SUCCEEDED, "chunkCount": 0, "completedAt": iso_at(now),
                    "completedAtEpoch": int(now), "dataScannedInBytes": 0, "chunkOutputRows": []})
     try:
@@ -1309,9 +1502,176 @@ def _empty_query(claims_and_roles: Dict[str, Any], database_id: str, request: Da
     except _AWS_ERRORS as error:
         logger.warning("The query record could not be written", extra={"errorCode": _code(error)})
         raise slots.SlotsUnavailable("queryPut") from error
-    audit(query_id)
-    body = DataCatalogQueryStartResponseModel(queryId=query_id, status=STATUS_SUCCEEDED, warnings=warnings)
-    return success(body=body.dict(exclude_none=True))
+    return success(body=_start_body(query_id, STATUS_SUCCEEDED, None, warnings, response_extra))
+
+
+# --------------------------------------------------------------------------------------------------------------
+# A database query over a logical table (one table name across every readable asset that holds it)
+# --------------------------------------------------------------------------------------------------------------
+
+# Optional attributes of a ``TABLE#`` row: the first and last time (ns) of the table's rows, which a logical-table
+# union uses to leave out assets outside a ``timeRange``.
+TABLE_TIME_FIRST_ATTRIBUTE = "timeFirstNs"
+TABLE_TIME_LAST_ATTRIBUTE = "timeLastNs"
+TABLE_TIME_COLUMN_ATTRIBUTE = "timeColumn"
+
+
+def _table_rows_of(database_id: str, logical_table: str, asset_ids: Sequence[str]) -> Dict[str, Dict[str, Any]]:
+    """The ``TABLE#`` row of the logical table for each asset id that has one, by asset id. One batch read of the
+    catalog state table; a key the read left unresolved is a 503, never read as "no such table"."""
+    by_partition = {partition_key(database_id, asset_id): asset_id for asset_id in asset_ids}
+    keys = [catalog_state_key(database_id, asset_id, table_record_key(logical_table)) for asset_id in asset_ids]
+    try:
+        rows, unresolved = batch_get_items(dynamodb, catalog_state_table.name, keys)
+    except _AWS_ERRORS as error:
+        logger.warning("The table records could not be read", extra={"errorCode": _code(error)})
+        raise slots.SlotsUnavailable("tableRead") from error
+    if unresolved:
+        logger.warning("Table records left unresolved", extra={"unresolvedCount": len(unresolved)})
+        raise slots.SlotsUnavailable("tableRead")
+    found: Dict[str, Dict[str, Any]] = {}
+    for row in rows:
+        asset_id = by_partition.get(row.get(STATE_PARTITION_ATTRIBUTE))
+        if asset_id is not None:
+            found[asset_id] = row
+    return found
+
+
+def _time_span(row: Optional[Dict[str, Any]], column: Optional[str]) -> Optional[Tuple[int, int]]:
+    """``[first, last]`` nanoseconds a ``TABLE#`` row records for its table's rows in ``column``, or ``None`` (older
+    rows, a table without a time column, or a span over another column: such an asset is never pruned)."""
+    if not row or column is None or row.get(TABLE_TIME_COLUMN_ATTRIBUTE) != column:
+        return None
+    first, last = row.get(TABLE_TIME_FIRST_ATTRIBUTE), row.get(TABLE_TIME_LAST_ATTRIBUTE)
+    if any(isinstance(value, bool) or not isinstance(value, (int, Decimal)) for value in (first, last)):
+        return None
+    first, last = int(first), int(last)
+    return (first, last) if first <= last else None
+
+
+def _asset_names(database_id: str, asset_ids: Sequence[str]) -> Dict[str, str]:
+    """The ``assetName`` of each asset id on a results page (one batch read; ids only of rows the page filter kept).
+    A name that cannot be read is left out, and the row then carries ``null``."""
+    keys = [{"databaseId": database_id, "assetId": asset_id} for asset_id in dict.fromkeys(asset_ids)]
+    if not keys:
+        return {}
+    try:
+        rows, _unresolved = batch_get_items(dynamodb, _ASSET_TABLE_NAME, keys)
+    except _AWS_ERRORS as error:
+        logger.warning("Asset names could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+    return {row["assetId"]: row["assetName"] for row in rows
+            if isinstance(row, dict) and isinstance(row.get("assetId"), str) and isinstance(row.get("assetName"), str)}
+
+
+def _union_schema_of(logical_table: str):
+    def schema_of(asset: UnionAsset):
+        try:
+            resolved = _resolve_glue(logical_table, asset.glue_table, asset.source or ABSENT_SOURCE,
+                                     f"a_{asset.asset_key}_{logical_table}", frozenset())
+        except DataCatalogQueryInvalid as error:
+            if str(error) == UNKNOWN_TABLE_MESSAGE:
+                return None
+            raise
+        return resolved.columns
+
+    return schema_of
+
+
+def _empty_union_compiled(request: DataCatalogQueryRequestModel) -> CompiledQuery:
+    """The compiled shape of a union query that has no asset to read: the column names the request asks for (the
+    types are unknown without a table), no statement. Never run."""
+    columns: List[Dict[str, str]] = []
+    if request.mode == "files":
+        columns = [{"name": name, "type": "string"} for name in
+                   ("database_id", "asset_id", "relative_key", "version_id")]
+    else:
+        for item in request.select or []:
+            name = getattr(item, "as_", None) or (item.ref.path() if getattr(item, "ref", None) is not None
+                                                  else "count")
+            columns.append({"name": name, "type": "string"})
+        if request.mode == "rows" and all(column["name"] != "asset_id" for column in columns):
+            columns.append({"name": "asset_id", "type": "string"})
+    return CompiledQuery(chunks=(), columns=tuple(columns), hidden={}, aliases=(), warnings=(), reuse_eligible=False,
+                         sql_sha256=hashlib.sha256(b"empty-union").hexdigest(), limit=request.limit,
+                         mode=request.mode)
+
+
+def union_aggregate_refusal_body(refusal: DataCatalogUnionAggregateTooLarge) -> Dict[str, Any]:
+    """The 400 of a summary across assets above the one-statement limit: the usual code, a message that says how to
+    narrow it, and the two numbers (the limit, and how many readable assets in the range hold the table)."""
+    return {
+        "message": (f"A summary across assets reads at most {refusal.max_assets} assets, and "
+                    f"{refusal.assets_in_scope} readable assets hold this table in the query's range. Use a shorter "
+                    "time range on log_time_ns or publish_time_ns, or filter on asset_id."),
+        "code": ERROR_CODE_DATA_CATALOG_SCOPE_TOO_LARGE,
+        "maxAssetsPerSummary": refusal.max_assets,
+        "assetsInScope": refusal.assets_in_scope,
+    }
+
+
+def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str,
+                       request: DataCatalogQueryRequestModel, warnings: List[str],
+                       deadline: _Deadline, query_id: str) -> APIGatewayProxyResponseV2:
+    """The database query over a logical table. The caller's readable assets come from the same scope builder as
+    every database query (Tier 2 per asset, quarantine, archive, capability), then each asset's table is looked up
+    and the compiler writes one branch per asset. Every results page still passes ``authorize_page``."""
+    scope_result = build_database_scope(
+        claims_and_roles, database_id, request.mode, max_assets=MAX_ASSETS_PER_DATABASE_QUERY,
+        catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb,
+        require_explicit=True)
+    deadline.check()
+
+    if scope_result.scope is None:
+        compiled = _empty_union_compiled(request)
+        extra = {"assetNameColumn": True, "union": True} if request.mode == "rows" else {"union": True}
+        response = {"assetsIncluded": 0, "assetsReadable": 0, "assetsExcluded": {}}
+        return _empty_query(claims_and_roles, database_id, request, compiled, scope_result,
+                            _dedupe(warnings + list(scope_result.warnings)), query_id,
+                            record_extra={**extra, **response}, response_extra=response)
+
+    rows = _table_rows_of(database_id, request.table, scope_result.asset_ids)
+    bounds = time_range_bounds(request)
+    time_column = bounds[0] if bounds is not None else None
+    assets = []
+    for asset_id in scope_result.asset_ids:
+        row = rows.get(asset_id)
+        glue_table = row.get("glueTableName") if row else None
+        assets.append(UnionAsset(
+            asset_id=asset_id, asset_key=asset_key(database_id, asset_id),
+            glue_table=glue_table if isinstance(glue_table, str) else None,
+            source=str(row.get("source") or ABSENT_SOURCE) if row else None,
+            columns_hash=row.get("columnsHash") if row and isinstance(row.get("columnsHash"), str) else None,
+            time_span=_time_span(row, time_column)))
+    plan = plan_union(request, assets, database_id=database_id, glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"),
+                      logical_name=request.table, schema_of=_union_schema_of(request.table))
+    deadline.check()
+    extra = {"assetNameColumn": True, "union": True} if request.mode == "rows" else {"union": True}
+    counts = {"assetsIncluded": plan.included, "assetsReadable": plan.readable, "assetsExcluded": {key: int(value) for key, value in
+                                                                  plan.excluded.items() if value}}
+    if plan.table is None:
+        if plan.readable and plan.excluded.get(REASON_SOURCE, 0) == plan.readable:
+            # Readable assets hold the table, and every one of them reads its files in place: say so.
+            raise _TableNotJoinable()
+        # No readable asset holds a table of this name that the union can read: indistinguishable from an unknown
+        # table, the same answer a per-asset query gives.
+        raise _unknown_table()
+    narrowed = CompileScope(kind="database", db_key=db_key(database_id), asset_keys=tuple(sorted(plan.included_keys)))
+    compiled = compile_query(request, plan.table, narrowed, reuse_max_age_minutes=0)
+    scope_result = dataclasses.replace(scope_result, scope=narrowed, asset_count=plan.included,
+                                       scope_digest=scope_digest(narrowed))
+    warnings = _dedupe(warnings + list(scope_result.warnings) + list(plan.warnings) + list(compiled.warnings))
+    grants = None
+    if SCOPED_CREDENTIALS_ON:
+        branches = tuple(plan.table.union or ())
+        coarse = tuple(creds.coarse_catalog_grants(_bucket_names(scope_result.bucket_ids), request.table))
+        exact = _exact_database_grants(database_id, [branch.asset_id for branch in branches], request.table)
+        branch_tables = tuple(branch.glue_table for branch in branches)
+        grants = _Grants(exact, coarse, branch_tables, (f"a_*_{request.table}",))
+    return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
+                   scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
+                   deadline=deadline, query_id=query_id, record_extra={**extra, **counts},
+                   response_extra=counts, grants=grants)
 
 
 def _early_concurrency_refusal(claims_and_roles: Dict[str, Any], deadline: _Deadline
@@ -1333,41 +1693,41 @@ def _early_concurrency_refusal(claims_and_roles: Dict[str, Any], deadline: _Dead
 
 
 def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id: str,
-                          deadline: _Deadline) -> APIGatewayProxyResponseV2:
+                          deadline: _Deadline, query_id: str) -> APIGatewayProxyResponseV2:
     request, warnings = parse_query_body(event.get("body"), bool(event.get("isBase64Encoded")))
-    if request.table != FILE_INDEX_TABLE:
-        raise _unknown_table()  # a request-only check, made before the enumeration that costs the most
     # A user already at the concurrency cap is refused here, before the scope of a large database is enumerated
-    # and the query planned (seconds for about a thousand assets). The same check as the start's own, made early.
+    # or a union of many assets is planned (seconds for about a thousand assets). The same check as the start's own.
     early = _early_concurrency_refusal(claims_and_roles, deadline)
     if early is not None:
         return early
+    if request.table != FILE_INDEX_TABLE:
+        return _start_union_query(event, claims_and_roles, database_id, request, warnings, deadline, query_id)
     scope_result = build_database_scope(
         claims_and_roles, database_id, request.mode, max_assets=MAX_ASSETS_PER_DATABASE_QUERY,
         catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb)
     deadline.check()
     table = _resolve_glue(FILE_INDEX_TABLE, FILE_INDEX_TABLE, ABSENT_SOURCE, FILE_INDEX_TABLE, frozenset())
-
-    def audit(query_id: str) -> None:
-        _audit_start(event, "databaseDataCatalogQueryStart", request, query_id, database_id, None,
-                     item_count=scope_result.asset_count)
-
     if scope_result.scope is None:
         # Nothing is readable: the compiler validates the request against a placeholder key that is never run.
         placeholder = CompileScope(kind="database", db_key=db_key(database_id),
                                    asset_keys=(EMPTY_SCOPE_PLACEHOLDER_KEY,))
         compiled = compile_query(request, table, placeholder, reuse_max_age_minutes=0)
         warnings = _dedupe(warnings + list(scope_result.warnings) + list(compiled.warnings))
-        return _empty_query(claims_and_roles, database_id, request, compiled, scope_result, warnings, audit)
+        return _empty_query(claims_and_roles, database_id, request, compiled, scope_result, warnings, query_id)
     compiled = compile_query(request, table, scope_result.scope, reuse_max_age_minutes=RESULT_REUSE_MAX_AGE_MINUTES)
     warnings = _dedupe(warnings + list(scope_result.warnings) + list(compiled.warnings))
+    grants = None
+    if SCOPED_CREDENTIALS_ON:
+        coarse = tuple(creds.coarse_catalog_grants(_bucket_names(scope_result.bucket_ids)))
+        exact = _exact_database_grants(database_id, scope_result.asset_ids, None)
+        grants = _Grants(exact, coarse, (FILE_INDEX_TABLE,), (FILE_INDEX_TABLE,))
     return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
                    scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
-                   deadline=deadline, audit=audit)
+                   deadline=deadline, query_id=query_id, grants=grants)
 
 
 # --------------------------------------------------------------------------------------------------------------
-# Status and cancel
+# Status and cancel (the job's reconcile and cancel) and the owned record of the results routes
 # --------------------------------------------------------------------------------------------------------------
 
 def _query_not_found(event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
@@ -1378,7 +1738,7 @@ def _owned_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query
                   ) -> Tuple[Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
     """The caller's own, live query record after Tier 2 on its stored scope. An unknown, expired or foreign id
     answers one 404; a scope the caller may no longer read answers the generic 403."""
-    if not _QUERY_ID.match(query_id or ""):
+    if not is_valid_job_id(query_id):
         return None, _query_not_found(event)
     record = _get_query_record(query_id)
     if (record is None or record.get("createdBy") != claims_and_roles["tokens"][0]
@@ -1409,30 +1769,165 @@ def _status_body(record: Dict[str, Any]) -> Dict[str, Any]:
         code=record.get("errorCode") if record.get("status") == STATUS_FAILED else None,
         message=_status_message(record), createdAt=record.get("createdAt"),
         completedAt=record.get("completedAt") if terminal else None)
-    return body.dict()
+    answer = body.dict()
+    answer["warnings"] = [str(item) for item in (record.get("warnings") or [])]
+    if record.get("status") == STATUS_CANCELLED and record.get("cancelReason"):
+        answer["cancelReason"] = record["cancelReason"]
+    answer.update(_union_counts(record))
+    return answer
 
 
-def _get_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
-               deadline: _Deadline) -> APIGatewayProxyResponseV2:
-    record, refusal = _owned_record(event, claims_and_roles, query_id)
+# The job kind's id (``dataCatalogQueryJobKind.KIND_ID``; a test keeps the two equal).
+QUERY_JOB_KIND = "addon.assetDataCatalog.query"
+
+
+def _job_row(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The job's own row for this call, or ``None`` when it is missing, is not a query job, or names another scope
+    or owner than the call. The owner is always read from the row."""
+    job_id = call.get("jobId")
+    if not is_valid_job_id(job_id):
+        return None
+    row = JobStore(jobs_table).get(job_id, consistent=True)
+    if (not row or row.get("kind") != QUERY_JOB_KIND or not isinstance(row.get("ownerUserId"), str)
+            or not row["ownerUserId"] or row.get("databaseId") != call.get("databaseId")
+            or row.get("assetId") != call.get("assetId") or call.get("ownerUserId") != row["ownerUserId"]):
+        return None
+    return row
+
+
+def _job_record(event: Dict[str, Any], call: Dict[str, Any]
+                ) -> Tuple[Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
+    """The query record of a status or cancel call: the job's own record, created by the job's owner and not expired.
+    The framework decided the caller (the owner, with read access to the asset or database); anything else is the
+    404 of an unknown query."""
+    query_id = call.get("jobId")
+    job = _job_row(call)
+    if job is None:
+        return None, _query_not_found(event)
+    record = _get_query_record(query_id)
+    if (record is None or record.get("createdBy") != job["ownerUserId"]
+            or record.get("databaseId") != call.get("databaseId")
+            or record.get("assetId") != call.get("assetId")
+            or _number(record.get("expiresAt")) <= _now_epoch()):
+        return None, _query_not_found(event)
+    return record, None
+
+
+def _status_call(event: Dict[str, Any], call: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    record, refusal = _job_record(event, call)
     if refusal:
         return refusal
-    observed = _observe(record, None, deadline)
-    log_action(event, "dataCatalogQueryGet", entity_id=query_id, database_id=record["databaseId"],
-               asset_id=record.get("assetId"), request_parameters={"queryId": query_id})
-    return success(body=_status_body(observed))
+    return success(body=_status_body(_observe(record, None, deadline)))
 
 
-def _cancel_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str,
-                  deadline: _Deadline) -> APIGatewayProxyResponseV2:
-    record, refusal = _owned_record(event, claims_and_roles, query_id)
+def _cancel_call(event: Dict[str, Any], call: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    record, refusal = _job_record(event, call)
     if refusal:
         return refusal
     observed = _observe(record, CANCEL_BY_USER, deadline)
-    log_action(event, "dataCatalogQueryCancel", entity_id=query_id, database_id=record["databaseId"],
-               asset_id=record.get("assetId"), request_parameters={"queryId": query_id})
-    body = DataCatalogQueryCancelResponseModel(queryId=query_id, status=observed["status"])
-    return success(body=body.dict())
+    return success(body={"queryId": observed["queryId"], "status": observed["status"]})
+
+
+def _owner_roles(owner: str) -> List[str]:
+    """The role names assigned to ``owner`` in the user roles table (one partition Query, paged to the end), as the
+    authorizer reads them. Those modules cannot be imported here (the authorizer's module needs its own layer)."""
+    names: List[str] = []
+    kwargs: Dict[str, Any] = {"KeyConditionExpression": Key("userId").eq(normalize_userid(owner))}
+    while True:
+        response = user_roles_table.query(**kwargs)
+        names.extend(str(item["roleName"]) for item in response.get("Items", []) if item.get("roleName"))
+        if "LastEvaluatedKey" not in response:
+            return names
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _launch_identity(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The claims of a launch: the payload's session claims, held to the job's own row and the roles table.
+    ``None`` (the generic refusal) when the row does not vouch for the call (``_job_row``) or when the payload's
+    first token is not the row's owner. The roles are the payload's INTERSECTED with the owner's roles in the user
+    roles table, so a forged payload never adds a role the owner lacks and an API-key session keeps the narrower
+    roles of its key. An empty result is passed on as an empty list, not refused: the enforcer reads the owner's
+    roles from the table itself and grants the configured default role only to an owner with no assignments (and
+    applies its MFA check), exactly as for a direct API call, so the payload's roles never grant anything. The other
+    session attributes (MFA, auth method, API key id, external attributes) pass through as the authorizer set
+    them."""
+    row = _job_row(call)
+    if row is None:
+        return None
+    owner = row["ownerUserId"]
+    claims = call.get("claims")
+    tokens = claims.get("tokens") if isinstance(claims, dict) else None
+    if not isinstance(tokens, list) or not tokens or tokens[0] != owner:
+        return None
+    asked = claims.get("roles")
+    held = set(_owner_roles(owner)) if isinstance(asked, list) and asked else set()
+    roles = [name for name in (asked if isinstance(asked, list) else []) if isinstance(name, str) and name in held]
+    return {**claims, "tokens": [owner], "roles": roles}
+
+
+def _launch_call(event: Dict[str, Any], call: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    """The job's launch: the query start on the job's scope, as the job's owner. The owner comes from the job row and
+    the roles are held to the user roles table (see ``_launch_identity``); Tier 1 was
+    the core ``POST /jobs`` route. A record that exists (a repeated launch) answers that query and starts nothing;
+    a record of another user is 409."""
+    claims = _launch_identity(call)
+    if claims is None:
+        return authorization_error(event=event)
+    owner = claims["tokens"][0]
+    query_id = call.get("jobId")
+    database_id, asset_id = call.get("databaseId"), call.get("assetId")
+    checks = {"databaseId": {"value": database_id, "validator": "ID"}}
+    if asset_id is not None:
+        checks["assetId"] = {"value": asset_id, "validator": "ASSET_ID"}
+    valid, message = validate(checks)
+    if not valid:
+        return validation_error(body={"message": message}, event=event)
+    existing = _get_query_record(query_id)
+    if existing is not None:
+        if existing.get("createdBy") != owner:
+            return general_error(status_code=409, body={"message": "The job id is in use"}, event=event)
+        return success(body=_start_body(query_id, str(existing.get("status")), None,
+                                        [str(w) for w in (existing.get("warnings") or [])]))
+    if asset_id is not None:
+        return _start_asset_query(event, claims, database_id, asset_id, deadline, query_id)
+    return _start_database_query(event, claims, database_id, deadline, query_id)
+
+
+JOB_KIND_CALL_KEY = "jobKindCall"
+_JOB_KIND_OPS = {"launch": _launch_call, "status": _status_call, "cancel": _cancel_call}
+
+
+def _is_job_kind_call(event: Any) -> bool:
+    return (isinstance(event, dict) and "requestContext" not in event
+            and isinstance(event.get(JOB_KIND_CALL_KEY), dict))
+
+
+def _envelope(response: APIGatewayProxyResponseV2) -> Dict[str, Any]:
+    """A route-shaped answer as the job kind reads it: the body of a success, or the refusal's status, message, code
+    and retry hint. No AWS text ever reaches a body, so none reaches the refusal."""
+    try:
+        body = json.loads(response.get("body") or "{}")
+    except ValueError:
+        body = {}
+    status = int(response.get("statusCode") or 500)
+    if status == 200:
+        return {"ok": body if isinstance(body, dict) else {}}
+    refusal: Dict[str, Any] = {"statusCode": status,
+                               "message": body.get("message") if isinstance(body.get("message"), str)
+                               else "Internal Server Error"}
+    for name in ("code", "retryAfterSeconds", *UNION_REFUSAL_FIELDS):
+        if isinstance(body, dict) and body.get(name) is not None:
+            refusal[name] = body[name]
+    return {"refusal": refusal}
+
+
+def _job_kind_call(call: Dict[str, Any], deadline: _Deadline) -> Dict[str, Any]:
+    operation = _JOB_KIND_OPS.get(call.get("op"))
+    if operation is None:
+        return {"refusal": {"statusCode": 400, "message": "Unknown job kind call"}}
+    # The parsers read a body: the query is the job's params, serialized as the start routes received it.
+    event: Dict[str, Any] = {"body": json.dumps(call.get("query") or {})}
+    return _envelope(_guarded(event, lambda: operation(event, call, deadline)))
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -1634,12 +2129,13 @@ def _results_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], quer
     page = _read_page(record, request.startingToken, request.pageSize)
     counted = _with_row_counts(record, deadline)
     page_filter = _page_filter(counted, claims_and_roles)
-    body = results.results_response(counted, page, post_filter=page_filter)
+    names = ((lambda ids: _asset_names(record["databaseId"], ids)) if counted.get("assetNameColumn") else None)
+    body = results.results_response(counted, page, post_filter=page_filter, asset_names=names)
     for _ in range(MAX_EMPTY_PAGE_WALKS):
         if body["rows"] or not body["NextToken"] or not _walk_has_room(counted, deadline):
             break
         page = _read_page(counted, body["NextToken"], request.pageSize)
-        body = results.results_response(counted, page, post_filter=page_filter)
+        body = results.results_response(counted, page, post_filter=page_filter, asset_names=names)
     log_action(event, "dataCatalogQueryResultsGet", entity_id=query_id, database_id=record["databaseId"],
                asset_id=record.get("assetId"),
                request_parameters={"queryId": query_id, "pageSize": request.pageSize,
@@ -1693,6 +2189,13 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayP
     if _is_reaper_event(event):
         logger.info(event_log_summary(event))
         return reap_queries(_now_epoch())  # type: ignore[return-value]
+    if _is_job_kind_call(event):
+        # The core jobs service (dataCatalogQueryJobKind.py). Only the op and the job id are logged, never the claims.
+        call = event[JOB_KIND_CALL_KEY]
+        logger.info("Job kind call", extra={"op": call.get("op"), "jobId": call.get("jobId")})
+        deadline = _Deadline(REQUEST_BUDGET_SECONDS)
+        with _deadline_scope(deadline):
+            return _job_kind_call(call, deadline)  # type: ignore[return-value]
     normalize_event(event)
     logger.info(event_log_summary(event))
     deadline = _Deadline(REQUEST_BUDGET_SECONDS)
@@ -1701,43 +2204,36 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayP
 
 
 def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    return _guarded(event, lambda: _route(event, deadline))
+
+
+def _route(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
+    claims_and_roles = request_to_claims(event)
+    method_allowed_on_api = False
+    # Tier 1 first, as every API handler does: the generic 403 before any other answer, and the enforcer
+    # audits the denial. CasbinEnforcer reads tokens[0], so empty tokens never reach it.
+    if len(claims_and_roles.get("tokens", [])) > 0:
+        if CasbinEnforcer(claims_and_roles).enforceAPI(event):
+            method_allowed_on_api = True
+    if not method_allowed_on_api:
+        return authorization_error(event=event)
+
+    http = event["requestContext"]["http"]
+    path, method = http["path"], http["method"]
+    path_parameters = event.get("pathParameters") or {}
+
+    if API_ADDON_DATA_CATALOG_QUERY_RESULTS.matches(path) and method == "GET":
+        return _results_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
+    if API_ADDON_DATA_CATALOG_QUERY_RESOLVE.matches(path) and method == "POST":
+        return _resolve_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
+    return general_error(status_code=404, body={"message": "Not Found"}, event=event)
+
+
+def _guarded(event: Dict[str, Any], run: Callable[[], APIGatewayProxyResponseV2]) -> APIGatewayProxyResponseV2:
+    """Every answer of a route or a job kind call goes through here: each known refusal has its fixed status and
+    caller-safe text; anything else is the generic 500."""
     try:
-        claims_and_roles = request_to_claims(event)
-        method_allowed_on_api = False
-        # Tier 1 first, as every API handler does: the generic 403 before any other answer, and the enforcer
-        # audits the denial. CasbinEnforcer reads tokens[0], so empty tokens never reach it.
-        if len(claims_and_roles.get("tokens", [])) > 0:
-            if CasbinEnforcer(claims_and_roles).enforceAPI(event):
-                method_allowed_on_api = True
-        if not method_allowed_on_api:
-            return authorization_error(event=event)
-
-        http = event["requestContext"]["http"]
-        path, method = http["path"], http["method"]
-        path_parameters = event.get("pathParameters") or {}
-
-        if API_ADDON_DATA_CATALOG_ASSET_QUERIES.matches(path) and method == "POST":
-            database_id, asset_id = path_parameters.get("databaseId"), path_parameters.get("assetId")
-            valid, message = validate({"databaseId": {"value": database_id, "validator": "ID"},
-                                       "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
-            if not valid:
-                return validation_error(body={"message": message}, event=event)
-            return _start_asset_query(event, claims_and_roles, database_id, asset_id, deadline)
-        if API_ADDON_DATA_CATALOG_DATABASE_QUERIES.matches(path) and method == "POST":
-            database_id = path_parameters.get("databaseId")
-            valid, message = validate({"databaseId": {"value": database_id, "validator": "ID"}})
-            if not valid:
-                return validation_error(body={"message": message}, event=event)
-            return _start_database_query(event, claims_and_roles, database_id, deadline)
-        if API_ADDON_DATA_CATALOG_QUERY.matches(path) and method == "GET":
-            return _get_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
-        if API_ADDON_DATA_CATALOG_QUERY.matches(path) and method == "DELETE":
-            return _cancel_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
-        if API_ADDON_DATA_CATALOG_QUERY_RESULTS.matches(path) and method == "GET":
-            return _results_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
-        if API_ADDON_DATA_CATALOG_QUERY_RESOLVE.matches(path) and method == "POST":
-            return _resolve_query(event, claims_and_roles, path_parameters.get("queryId") or "", deadline)
-        return general_error(status_code=404, body={"message": "Not Found"}, event=event)
+        return run()
     except ValidationError as error:
         return validation_error(body={"message": validation_error_message(error)}, event=event)
     except QuarantineBlockedResponse as refusal:
@@ -1749,6 +2245,8 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
     except DataCatalogQueryBodyError as error:
         return validation_error(body={"message": str(error), "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
                                 event=event)
+    except DataCatalogUnionAggregateTooLarge as refusal:
+        return general_error(status_code=400, body=union_aggregate_refusal_body(refusal), event=event)
     except DataCatalogScopeTooLarge:
         return general_error(
             status_code=400,
@@ -1760,6 +2258,10 @@ def _handle(event: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyRespon
         return validation_error(
             body={"message": NESTED_ASSET_LOCATION_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID},
             event=event)
+    except _TableNotJoinable:
+        return validation_error(
+            body={"message": TABLE_NOT_JOINABLE_MESSAGE, "code": ERROR_CODE_DATA_CATALOG_QUERY_INVALID,
+                  "reason": TABLE_NOT_JOINABLE_REASON}, event=event)
     except _TablesNotRegistered:
         return validation_error(
             body={"message": DATA_CATALOG_ERROR_MESSAGES[ERROR_CODE_DATA_CATALOG_TABLES_NOT_REGISTERED],

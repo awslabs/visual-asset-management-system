@@ -18,12 +18,10 @@ from common.addonApiRoutes import (
     API_ADDON_DATA_CATALOG_ASSET_STATUS,
     API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
     API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
-    API_ADDON_DATA_CATALOG_QUERY,
     API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
     API_ADDON_DATA_CATALOG_QUERY_RESULTS,
-    API_ADDON_DATA_CATALOG_ROS2_JOB,
-    API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE,
-    API_ADDON_DATA_CATALOG_ROS2_JOBS,
+    API_ADDON_DATA_CATALOG_JOB_OUTPUTS,
+    API_ADDON_DATA_CATALOG_JOB_PROMOTE,
     API_ADDON_MIRIS_ASSET_STATUS,
     API_ADDON_MIRIS_VIEWER_KEY,
     API_ADDON_PHYSNA_VIEWER,
@@ -181,20 +179,16 @@ ADDON_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_SCHEMA, {GET: read("assetDataCatalogSchemaGet", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_ASSET_REPROCESS, {POST: spec("assetDataCatalogReprocess", "asset")}),
     **route_entries(API_ADDON_DATA_CATALOG_DATABASE_SCHEMA, {GET: read("databaseDataCatalogSchemaGet", "database")}),
-    **route_entries(API_ADDON_DATA_CATALOG_ASSET_QUERIES, {
-        POST: spec("assetDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
-    **route_entries(API_ADDON_DATA_CATALOG_DATABASE_QUERIES, {
-        POST: spec("databaseDataCatalogQueryStart", "search", kind=KIND_SEARCH)}),
-    **route_entries(API_ADDON_DATA_CATALOG_QUERY, {
-        GET: read("dataCatalogQueryGet", "search"), DELETE: spec("dataCatalogQueryCancel", "search")}),
+    # A catalog query is a core job: its two create routes are served by the core jobs service and record jobCreate
+    # (the kind, the scope and the stored params), as POST /jobs does; it is read and cancelled with jobGet and
+    # jobCancel; its results and file resolution stay on the two routes after them.
+    **route_entries(API_ADDON_DATA_CATALOG_ASSET_QUERIES, {POST: spec("jobCreate", "job")}),
+    **route_entries(API_ADDON_DATA_CATALOG_DATABASE_QUERIES, {POST: spec("jobCreate", "job")}),
     **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESULTS, {GET: read("dataCatalogQueryResultsGet", "search")}),
     **route_entries(API_ADDON_DATA_CATALOG_QUERY_RESOLVE, {POST: read("dataCatalogQueryResolve", "search")}),
     # Asset Data Catalog ROS 2 jobs: a job runs on the isolated batch compute; promote copies its outputs into the asset.
-    **route_entries(API_ADDON_DATA_CATALOG_ROS2_JOBS, {
-        GET: read("dataCatalogRos2JobList", "execution"), POST: spec("dataCatalogRos2JobStart", "execution")}),
-    **route_entries(API_ADDON_DATA_CATALOG_ROS2_JOB, {
-        GET: read("dataCatalogRos2JobGet", "execution"), DELETE: spec("dataCatalogRos2JobCancel", "execution")}),
-    **route_entries(API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE, {POST: spec("dataCatalogRos2JobPromote", "file")}),
+    **route_entries(API_ADDON_DATA_CATALOG_JOB_OUTPUTS, {GET: read("dataCatalogJobOutputs", "execution")}),
+    **route_entries(API_ADDON_DATA_CATALOG_JOB_PROMOTE, {POST: spec("dataCatalogRos2JobPromote", "file")}),
 }
 
 # Add-on route-methods that record no action. None today: the Asset Data Catalog results and file resolution routes were the

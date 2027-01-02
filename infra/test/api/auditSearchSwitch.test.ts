@@ -45,7 +45,8 @@ describe.each(PARTITIONS)("audit log search switched off (%s)", (template) => {
     const s = synth(template, false);
 
     test("nothing of the search deployment exists", () => {
-        expect(hasApiBuilder3(s)).toBe(false);
+        // ApiBuilder3 stays: it holds the core Jobs service. Only the audit service leaves it.
+        expect(hasApiBuilder3(s)).toBe(true);
         expect(auditFunctions(s)).toHaveLength(0);
         // The handle table stays, so an off/on cycle reuses it.
         expect(queryTables(s)).toHaveLength(1);

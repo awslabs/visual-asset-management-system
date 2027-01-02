@@ -80,11 +80,14 @@ CONSUMER: FrozenSet[str] = frozenset(
         "check_subscription",
         "list_zip_downloads",
         "get_zip_download",
+        "list_job_kinds",
+        "list_jobs",
+        "get_job",
     }
 )
 
 # The consumer set plus the writes and deletes of asset content: assets, files, metadata, versions,
-# links, comments, subscriptions, Download as Zip jobs, and running workflows.
+# links, comments, subscriptions, Download as Zip jobs, core jobs, and running workflows.
 OPERATOR: FrozenSet[str] = CONSUMER | frozenset(
     {
         "create_asset",
@@ -120,6 +123,9 @@ OPERATOR: FrozenSet[str] = CONSUMER | frozenset(
         "get_zip_download_url",
         "cancel_zip_download",
         "delete_zip_download",
+        "create_job",
+        "cancel_job",
+        "get_job_output_url",
     }
 )
 
@@ -333,11 +339,8 @@ DATA_CATALOG: FrozenSet[str] = frozenset(
         "resolve_data_catalog_query_files",
         "reprocess_asset_data_catalog",
         "cancel_data_catalog_query",
-        "list_data_catalog_ros2_jobs",
-        "get_data_catalog_ros2_job",
-        "start_data_catalog_ros2_job",
-        "cancel_data_catalog_ros2_job",
-        "promote_data_catalog_ros2_job",
+        "get_data_catalog_job_outputs",
+        "promote_data_catalog_job",
     }
 )
 

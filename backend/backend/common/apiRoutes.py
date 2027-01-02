@@ -691,6 +691,31 @@ AUDIT_ROUTES: Tuple[ApiRoute, ...] = (
 )
 
 # ---------------------------------------------------------------------------
+# Jobs (core; deployed in every deployment, no feature switch). One record contract, one state
+# machine and one set of routes for every long-running operation that registers a job kind
+# (common/jobs). The routes are inert until a kind registers: with none, GET /jobs lists nothing
+# and POST /jobs answers 404 for every kind. The literal segments (kinds, all-users) are separate
+# routes so a role can allow or deny each on its own; API Gateway and resolve_route_template
+# serve the most specific template, so /jobs/kinds never reaches {jobId}.
+# ---------------------------------------------------------------------------
+API_JOBS = ApiRoute("/jobs", (GET, POST), "jobs")
+API_JOBS_KINDS = ApiRoute("/jobs/kinds", (GET,), "jobs")
+API_JOBS_ALL_USERS = ApiRoute("/jobs/all-users", (GET,), "jobs")
+API_JOB_BY_ID = ApiRoute("/jobs/{jobId}", (GET,), "jobs")
+API_JOB_CANCEL = ApiRoute("/jobs/{jobId}/cancel", (POST,), "jobs")
+# A short-lived link to one output of a job (a POST because it signs a URL, like the file download).
+API_JOB_OUTPUT_URL = ApiRoute("/jobs/{jobId}/outputs/{outputId}/url", (POST,), "jobs")
+
+JOB_ROUTES: Tuple[ApiRoute, ...] = (
+    API_JOBS,
+    API_JOBS_KINDS,
+    API_JOBS_ALL_USERS,
+    API_JOB_BY_ID,
+    API_JOB_CANCEL,
+    API_JOB_OUTPUT_URL,
+)
+
+# ---------------------------------------------------------------------------
 # Master list and lookups
 # ---------------------------------------------------------------------------
 ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
@@ -719,6 +744,7 @@ ALL_API_ROUTES: Tuple[ApiRoute, ...] = (
     + SEARCH_ROUTES
     + COMPLIANCE_ROUTES
     + AUDIT_ROUTES
+    + JOB_ROUTES
     + ADDON_ROUTES
     + CUSTOM_ROUTES
 )

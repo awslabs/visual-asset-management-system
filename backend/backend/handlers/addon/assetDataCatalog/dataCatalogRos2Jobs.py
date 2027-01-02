@@ -1,26 +1,36 @@
 # Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
 
-"""The ROS 2 job launcher of the Asset Data Catalog add-on: start, list, read, cancel and promote jobs that run on
-the isolated batch compute (``backendPipelines/system/assetDataCatalog/lambda/ros2Job.py``).
+"""The ROS 2 job function of the Asset Data Catalog add-on: the backend of the three ROS 2 job kinds of the core Jobs
+framework (``addon.assetDataCatalog.ros2.camera``, ``.pointCloud``, ``.conversion``, declared in
+``dataCatalogJobKinds.py``), and the two actions only this add-on has. The jobs run on the isolated batch compute
+(``backendPipelines/system/assetDataCatalog/lambda/ros2Job.py``).
 
-Routes (all on one asset, all behind the ``ASSET_DATA_CATALOG_ROS2_JOBS`` switch, deployed only while a ROS 2
-compute sub-switch is on):
+Start, list, read and cancel are the core ``/jobs`` routes. The core jobs service calls this function with an
+internal event ``{"jobKindCall": {"op": ...}}`` (no ``requestContext``), which only that service's role may send:
 
-* ``POST   .../assets/{assetId}/ros2-jobs``                  start a job (asset POST)
-* ``GET    .../assets/{assetId}/ros2-jobs``                  the asset's jobs, newest first (asset GET)
-* ``GET    .../assets/{assetId}/ros2-jobs/{jobId}``          a job, its report and a page of its outputs (asset GET)
-* ``DELETE .../assets/{assetId}/ros2-jobs/{jobId}``          cancel an active job (asset POST)
-* ``POST   .../assets/{assetId}/ros2-jobs/{jobId}/promote``  copy outputs into a folder of the asset (asset POST)
+* ``launch``     validate the bag, take an asset slot, write the job row and submit the Batch job. Tier 2 (asset
+  ``GET`` and ``POST``) is decided by the service before it calls; the job id is the idempotency token.
+* ``reconcile``  bring the job row to what Batch says and answer in framework terms.
+* ``cancel``     terminate the Batch job of an active job.
+* ``outputUrl``  a short-lived download link to one output of an ended job (output id ``o<index>``, the index in
+  the job's own order), after the distribution and quarantine checks of a core file download. The kind decided the
+  caller (the job's creator or a holder of asset ``PUT``) before it calls.
 
-Order on every route: ``normalize_event``, Tier 1 (the generic 403), id validation, Tier 2 on the live asset row
+API routes (on one asset, behind the ``ASSET_DATA_CATALOG_ROS2_JOBS`` switch, deployed only while a ROS 2 compute
+sub-switch is on):
+
+* ``GET  .../assets/{assetId}/jobs/{jobId}/outputs``  the job's report and a page of its outputs (asset GET)
+* ``POST .../assets/{assetId}/jobs/{jobId}/promote``  copy outputs into a folder of the asset (asset POST)
+
+Order on each route: ``normalize_event``, Tier 1 (the generic 403), id validation, Tier 2 on the live asset row
 (GET or POST, decided by Casbin) and only then 404 for a missing asset, then the capability check. A job is read from
-the asset's own catalog-state partition (``ROS2JOB#<jobId>``), so a job id of another asset answers 404 like a
-missing one. Nothing a client sends decides a permission.
+the asset's own catalog-state partition (``ROS2JOB#<jobId>``, the framework's job id), so a job id of another asset
+answers 404 like a missing one, and only the user who started it (or a holder of asset PUT) reads or promotes it.
 
-State is tracked by storing the Batch job id and reading Batch when the job is read (read-time reconcile): an active
-row whose job ended is brought to its terminal state from the job's result object, under a condition on the state it
-was read in. No callback, no rule. Raw AWS error text and payload bytes are never returned or logged.
+State is tracked by storing the Batch job id and reading Batch when the job is reconciled: an active row whose job
+ended is brought to its terminal state from the job's result object, under a condition on the state it was read in.
+No callback, no rule. Raw AWS error text and payload bytes are never returned or logged.
 
 Promotion copies outputs into the asset with ``CopyObject`` and the change provenance of a file copy
 (``vams-changesource: fileCopy``), so the copy is a new version of an ordinary asset file: bucket sync indexes it, the
@@ -33,30 +43,33 @@ import json
 import os
 import re
 import time
-import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
 
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
-from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from common import assetLocations
-from common.addonApiRoutes import (
-    API_ADDON_DATA_CATALOG_ROS2_JOB,
-    API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE,
-    API_ADDON_DATA_CATALOG_ROS2_JOBS,
-)
+from common.addonApiRoutes import API_ADDON_DATA_CATALOG_JOB_OUTPUTS, API_ADDON_DATA_CATALOG_JOB_PROMOTE
+from common.compliance.quarantineGuard import QuarantineBlockedResponse, check_quarantine_block
+from common.downloadEligibility import require_distributable_asset
 from common.auth.apiEvent import normalize_event
 from common.catalogPaths import LOCATION_FOLDER, asset_root_key, location_state
 from common.dynamodb import get_asset_record
+from common.jobs.kinds import CANCEL_CANCELLED, CANCEL_NOT_CANCELLABLE
+from common.jobs.store import is_valid_job_id
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
 from common.resourceNames import ResourceKeys, get_table_name
-from common.s3 import s3_client_for_bucket, validateUnallowedFileExtensionAndContentType
+from common.s3 import (
+    presigned_get_object_params,
+    region_routing_s3_client,
+    s3_client_for_bucket,
+    validateUnallowedFileExtensionAndContentType,
+)
 from common.s3MetadataKeys import (
     ASSET_ID_METADATA_KEY,
     DATABASE_ID_METADATA_KEY,
@@ -86,7 +99,6 @@ from models.addon.assetDataCatalogRos2 import (
     MESSAGE_FILE_NOT_FOUND,
     MESSAGE_JOB_NOT_FOUND,
     MESSAGE_KIND_NOT_ENABLED,
-    MESSAGE_NOT_CANCELLABLE,
     MESSAGE_NOT_PROMOTABLE,
     MESSAGE_PROMOTE_KEY_UNKNOWN,
     MESSAGE_TOO_MANY_ACTIVE,
@@ -123,7 +135,8 @@ from .dataCatalogAuthzScope import (
     authorize_asset,
     has_data_catalog_capability,
 )
-from .dataCatalogState import asset_bucket_details, catalog_state_key, catalog_state_table_name, partition_key
+from .dataCatalogJobKinds import FRAMEWORK_STATE, OUTPUT_REFS_LIMIT, output_id_of, output_index_of
+from .dataCatalogState import asset_bucket_details, catalog_state_key, catalog_state_table_name
 
 logger = safeLogger(service_name="AssetDataCatalogRos2Jobs")
 
@@ -147,10 +160,11 @@ OUTPUTS_PAGE_LIMIT = 1000
 # A promotion call copies at most this many objects and stops early near the API timeout; the answer says where to
 # continue. An object above 5 GiB (the CopyObject bound) is not copied by this route and is reported.
 PROMOTE_BATCH_LIMIT = 200
+# The lifetime of an output download link (the core jobs link route allows at most an hour).
+OUTPUT_LINK_SECONDS = 300
 PROMOTE_SECONDS_BUDGET = 20.0
 COPY_OBJECT_LIMIT = 5 * 1024 ** 3
 AUX_PREFIX = "pipelines/system-asset-data-catalog/ros2/"
-JOB_ID = re.compile(r"^[0-9a-f]{32}\Z")
 REASON_CODE = re.compile(r"^[A-Za-z0-9]{1,64}\Z")
 _BATCH_STATE = {"SUBMITTED": STATE_SUBMITTED, "PENDING": STATE_SUBMITTED, "RUNNABLE": STATE_SUBMITTED,
                 "STARTING": STATE_SUBMITTED, "RUNNING": STATE_RUNNING}
@@ -163,6 +177,9 @@ _retry_config = Config(retries={"max_attempts": 5, "mode": "adaptive"})
 dynamodb = boto3.resource("dynamodb", config=_retry_config)
 batch_client = boto3.client("batch", config=_retry_config)
 aux_s3 = boto3.client("s3", config=_retry_config)
+# Output links are signed through the Region-routing client, which keeps the bucket's Region and the transfer
+# acceleration decision in common.s3, as every presign site does.
+presign_s3 = region_routing_s3_client()
 
 try:
     asset_table = dynamodb.Table(get_table_name(ResourceKeys.ASSET_STORAGE_TABLE))
@@ -226,6 +243,15 @@ def _read_asset(event, claims_and_roles, database_id, asset_id, action):
     row = get_asset_record(asset_table, database_id, asset_id)
     if not authorize_asset(row, database_id, asset_id, action, claims_and_roles):
         raise _Refusal(authorization_error(event=event))
+    return _checked_asset(event, row)
+
+
+def _live_asset(event, database_id, asset_id):
+    """The asset of a launch, whose Tier 2 the core jobs service already decided."""
+    return _checked_asset(event, get_asset_record(asset_table, database_id, asset_id))
+
+
+def _checked_asset(event, row):
     if not row or row.get("status") == "archived":
         raise _Refusal(general_error(status_code=404, body={"message": "Asset not found"}, event=event))
     if not has_data_catalog_capability(row):
@@ -248,7 +274,7 @@ def _job_key(database_id: str, asset_id: str, job_id: str) -> Dict[str, str]:
 
 
 def _get_job(event, database_id, asset_id, job_id) -> Dict[str, Any]:
-    if not isinstance(job_id, str) or not JOB_ID.match(job_id):
+    if not is_valid_job_id(job_id):
         raise _Refusal(general_error(status_code=404, body={"message": MESSAGE_JOB_NOT_FOUND}, event=event))
     item = catalog_state_table.get_item(Key=_job_key(database_id, asset_id, job_id), ConsistentRead=True).get("Item")
     if not item:
@@ -438,6 +464,14 @@ def _put_slot(key: Dict[str, str], job_id: str, held_by: Optional[str]) -> bool:
         raise
 
 
+def _holds_slot(database_id: str, asset_id: str, job_id: str) -> bool:
+    for index in range(MAX_ACTIVE_JOBS_PER_ASSET):
+        slot = catalog_state_table.get_item(Key=_slot_key(database_id, asset_id, index), ConsistentRead=True).get("Item")
+        if slot and slot.get("jobId") == job_id:
+            return True
+    return False
+
+
 def claim_active_slot(database_id: str, asset_id: str, job_id: str) -> bool:
     """Takes one of the asset's ``MAX_ACTIVE_JOBS_PER_ASSET`` slots for ``job_id`` (whose row already exists).
 
@@ -455,7 +489,7 @@ def claim_active_slot(database_id: str, asset_id: str, job_id: str) -> bool:
                 return True
             continue
         holder = slot.get("jobId")
-        if not isinstance(holder, str) or not JOB_ID.match(holder):
+        if not is_valid_job_id(holder):
             if _put_slot(key, job_id, holder if isinstance(holder, str) else ""):
                 return True
             continue
@@ -475,9 +509,35 @@ def _job_tags() -> Dict[str, str]:
     return {str(k): str(v) for k, v in tags.items()} if isinstance(tags, dict) else {}
 
 
-def _start(event, claims_and_roles, database_id, asset_id):
-    row = _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
-    request = Ros2JobStartRequestModel.parse_obj(json.loads(event.get("body") or "{}"))
+def _launch(event, payload: Dict[str, Any]):
+    """The ``launch`` call of the core jobs service: the job of ``payload["jobId"]`` (the framework's id), started by
+    ``payload["ownerUserId"]``, whose Tier 2 the service has already decided (``authorize``). Every answer is a route
+    response; ``_internal`` turns it into a backend reference or a refusal."""
+    params = dict(payload.get("params") or {})
+    database_id, asset_id = params.get("databaseId"), params.get("assetId")
+    job_id, user = payload.get("jobId"), payload.get("ownerUserId")
+    valid, message = validate({"databaseId": {"value": database_id, "validator": "ID"},
+                               "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
+    if not valid or not is_valid_job_id(job_id) or not isinstance(user, str) or not user:
+        return validation_error(body={"message": message or "The job request is not valid."}, event=event)
+    # The job id is the idempotency token: a repeated launch of the same job starts nothing twice.
+    existing = catalog_state_table.get_item(Key=_job_key(database_id, asset_id, job_id),
+                                            ConsistentRead=True).get("Item")
+    if existing is not None:
+        if existing.get("createdBy") != user or existing.get("kind") != payload.get("kind"):
+            return general_error(status_code=409, body={"message": "The job id is already in use."}, event=event)
+        if existing.get("batchJobId"):
+            return success(status_code=202, body={"backendRef": {"type": "batch", "id": existing["batchJobId"]}})
+        if existing.get("state") not in ACTIVE_STATES:
+            return service_unavailable(body={"message": "The job could not be submitted. Try again later."},
+                                       event=event)
+    row = _live_asset(event, database_id, asset_id)
+    # Every field but the scope goes to the start model, which refuses one it does not take (the framework's
+    # params model did the same; this function does not rely on it).
+    request = Ros2JobStartRequestModel.parse_obj({
+        "kind": payload.get("kind"),
+        **{name: value for name, value in params.items()
+           if name not in ("databaseId", "assetId") and value is not None}})
     deployment = deployment_caps(request.kind)
     if deployment is None:
         return validation_error(body={"message": MESSAGE_KIND_NOT_ENABLED, "code": ERROR_CODE_ROS2_KIND_NOT_ENABLED},
@@ -502,9 +562,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
                 return validation_error(body={"message": "A bag cannot be merged with itself."}, event=event)
             resolved.append({"key": other_key, "versionId": other_version})
         params["mergeWith"] = resolved
-    job_id = uuid.uuid4().hex
     now = _now()
-    user = (claims_and_roles.get("tokens") or ["unknown"])[0]
     output_prefix = f"{asset_root}.vams-catalog/ros2/{job_id}/"
     aux_bucket = _env("ASSET_AUXILIARY_BUCKET_NAME")
     request_key = f"{AUX_PREFIX}{job_id}/request.json"
@@ -527,8 +585,10 @@ def _start(event, claims_and_roles, database_id, asset_id):
         item["params"] = json.loads(json.dumps(stored_params))
     # The row first, then the slot: a slot always names a job whose row exists, so a slot is taken over only when
     # that job has really ended. A start refused for the limit removes its row again.
-    catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
-    if not claim_active_slot(database_id, asset_id, job_id):
+    # A launch that stopped after writing its row (no Batch job yet) goes on from here with the same row and slot.
+    if existing is None:
+        catalog_state_table.put_item(Item=item, ConditionExpression="attribute_not_exists(recordKey)")
+    if not _holds_slot(database_id, asset_id, job_id) and not claim_active_slot(database_id, asset_id, job_id):
         catalog_state_table.delete_item(Key=_job_key(database_id, asset_id, job_id))
         return general_error(status_code=429, body={"message": MESSAGE_TOO_MANY_ACTIVE,
                                                     "code": ERROR_CODE_ROS2_ACTIVE_JOB_LIMIT}, event=event)
@@ -536,7 +596,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
                       ContentType="application/json")
     try:
         submitted = batch_client.submit_job(
-            jobName=f"vams-ros2-{request.kind}-{job_id[:12]}", jobQueue=_env("ASSET_DATA_CATALOG_ROS2_JOB_QUEUE_ARN"),
+            jobName=f"vams-ros2-{request.kind}-{job_id[-12:]}", jobQueue=_env("ASSET_DATA_CATALOG_ROS2_JOB_QUEUE_ARN"),
             jobDefinition=_env("ASSET_DATA_CATALOG_ROS2_JOB_DEFINITION_ARN"),
             containerOverrides={"environment": [
                 {"name": "CATALOG_ROS2_JOB_S3_URI", "value": f"s3://{aux_bucket}/{request_key}"},
@@ -547,10 +607,7 @@ def _start(event, claims_and_roles, database_id, asset_id):
         _write_update(item, {"state": STATE_FAILED, "reason": "submitFailed"}, _now())
         return service_unavailable(body={"message": "The job could not be submitted. Try again later."}, event=event)
     item = _set_batch_id(item, submitted["jobId"])
-    log_action(event, "dataCatalogRos2JobStart", entity_id=job_id, database_id=database_id, asset_id=asset_id,
-               details={"jobId": job_id, "kind": request.kind, "relativeFileKey": request.relativeFileKey,
-                        "versionId": version, "caps": caps or None, "params": stored_params or None})
-    return success(status_code=202, body=_public(item))
+    return success(status_code=202, body={"backendRef": {"type": "batch", "id": submitted["jobId"]}})
 
 
 def _set_batch_id(item: Dict[str, Any], batch_job_id: str) -> Dict[str, Any]:
@@ -562,37 +619,6 @@ def _set_batch_id(item: Dict[str, Any], batch_job_id: str) -> Dict[str, Any]:
 # --------------------------------------------------------------------------------------------------------------
 # List, read, cancel
 # --------------------------------------------------------------------------------------------------------------
-
-def _list(event, claims_and_roles, database_id, asset_id):
-    _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
-    rows: List[Dict[str, Any]] = []
-    kwargs = {"KeyConditionExpression": Key("databaseId:assetId").eq(partition_key(database_id, asset_id))
-              & Key("recordKey").begins_with(JOB_RECORD_PREFIX), "ConsistentRead": True}
-    truncated = False
-    while True:
-        page = catalog_state_table.query(**kwargs)
-        rows.extend(page.get("Items") or [])
-        if "LastEvaluatedKey" not in page:
-            break
-        if len(rows) >= LIST_ROWS_LIMIT * 5:
-            truncated = True
-            break
-        kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
-    truncated = truncated or len(rows) > LIST_ROWS_LIMIT
-    rows = sorted(rows, key=lambda r: (str(r.get("createdAt", "")), str(r.get("jobId", ""))), reverse=True)
-    rows = rows[:LIST_ROWS_LIMIT]
-    reconciled = 0
-    for index, row in enumerate(rows):
-        if row.get("state") in ACTIVE_STATES and reconciled < LIST_RECONCILE_LIMIT:
-            rows[index] = reconcile(row)
-            reconciled += 1
-    log_action(event, "dataCatalogRos2JobList", entity_id=asset_id, database_id=database_id, asset_id=asset_id,
-               details={"count": len(rows)})
-    body: Dict[str, Any] = {"jobs": [_public(row) for row in rows]}
-    if truncated:
-        body["truncated"] = True
-    return success(body=body)
-
 
 def _outputs_page(row: Dict[str, Any], event) -> Tuple[List[Dict[str, Any]], Optional[int]]:
     query = event.get("queryStringParameters") or {}
@@ -621,19 +647,62 @@ def _job_outputs(row: Dict[str, Any]) -> List[Dict[str, Any]]:
         if isinstance(entry, dict) and isinstance(entry.get("key"), str) and entry["key"].startswith(prefix):
             relative = entry["key"][len(prefix):]
             if relative and ".." not in relative.split("/"):
-                out.append({"key": relative, "bytes": int(entry.get("bytes") or 0)})
+                out.append({"id": output_id_of(len(out)), "key": relative, "bytes": int(entry.get("bytes") or 0)})
     return out
 
 
-def _get(event, claims_and_roles, database_id, asset_id, job_id):
-    _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
-    row = reconcile(_get_job(event, database_id, asset_id, job_id))
+def output_refs(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The references the framework row keeps for an ended job: the first outputs, by id and size, no names (the
+    shared view shows them to other readers). Every output has a link; the page route lists them all."""
+    return [{"id": entry["id"], "bytes": entry["bytes"]} for entry in _job_outputs(row)[:OUTPUT_REFS_LIMIT]]
+
+
+def output_link(row: Dict[str, Any], output_id: Any) -> Dict[str, Any]:
+    """The ``outputUrl`` call: a presigned GET of one output of an ended job, or ``{}`` (the route's 404), or a
+    refusal ``{"status", "message"}``. The asset must be distributable and not quarantined, as for a core file
+    download; a key with a blocked extension gets no link."""
+    index = output_index_of(output_id)
+    if index is None or row.get("state") not in (STATE_SUCCEEDED, STATE_CAPPED, STATE_FAILED, STATE_CANCELLED):
+        return {}
+    database_id, asset_id = row["databaseId"], row["assetId"]
+    asset_row = get_asset_record(asset_table, database_id, asset_id)
+    try:
+        require_distributable_asset(asset_row, check_quarantine_block, database_id, asset_id)
+    except QuarantineBlockedResponse as refusal:
+        return {"status": 400, "message": refusal.user_message}
+    except VAMSGeneralErrorResponse as refusal:
+        if not asset_row:
+            return {}
+        return {"status": 400, "message": refusal.user_message}
+    try:
+        details, _, _ = _asset_location({}, _checked_asset({}, asset_row))
+    except _Refusal:
+        return {}
+    outputs = _job_outputs(row)
+    if index >= len(outputs):
+        return {}
+    key = row["outputPrefix"] + outputs[index]["key"]
+    if not validateUnallowedFileExtensionAndContentType(key, ""):
+        return {}
+    url = presign_s3.generate_presigned_url(
+        "get_object",
+        Params=presigned_get_object_params({"Bucket": details["bucketName"], "Key": key}, attachment=True),
+        ExpiresIn=OUTPUT_LINK_SECONDS,
+    )
+    return {"url": url, "expiresInSeconds": OUTPUT_LINK_SECONDS}
+
+
+def _outputs(event, claims_and_roles, database_id, asset_id, job_id):
+    """The job's report (kind, bag, caps, parameters, statistics, promotions) and a page of its outputs. The core
+    ``GET /jobs/{jobId}`` carries the framework view; this route carries what only the add-on holds."""
+    asset_row = _read_asset(event, claims_and_roles, database_id, asset_id, "GET")
+    row = reconcile(_job_for_change(event, claims_and_roles, asset_row, database_id, asset_id, job_id))
     page, next_start = _outputs_page(row, event)
     body = _public(row)
     body["outputs"] = page
     if next_start is not None:
         body["outputsNextStart"] = next_start
-    log_action(event, "dataCatalogRos2JobGet", entity_id=job_id, database_id=database_id, asset_id=asset_id)
+    log_action(event, "dataCatalogJobOutputs", entity_id=job_id, database_id=database_id, asset_id=asset_id)
     return success(body=body)
 
 
@@ -649,17 +718,15 @@ def _job_for_change(event, claims_and_roles, asset_row, database_id, asset_id, j
     return job
 
 
-def _cancel(event, claims_and_roles, database_id, asset_id, job_id):
-    asset_row = _read_asset(event, claims_and_roles, database_id, asset_id, "POST")
-    row = reconcile(_job_for_change(event, claims_and_roles, asset_row, database_id, asset_id, job_id))
+def _cancel(job: Dict[str, Any]) -> str:
+    """The ``cancel`` call: terminate the Batch job of an active job. The framework checked the owner."""
+    row = reconcile(job)
     if row.get("state") not in ACTIVE_STATES:
-        return general_error(status_code=409, body={"message": MESSAGE_NOT_CANCELLABLE}, event=event)
+        return CANCEL_NOT_CANCELLABLE
     if row.get("batchJobId"):
         batch_client.terminate_job(jobId=row["batchJobId"], reason="Cancelled by a VAMS user")
     row = _write_update(row, {"state": STATE_CANCELLED, "reason": "cancelledByUser"}, _now())
-    log_action(event, "dataCatalogRos2JobCancel", entity_id=job_id, database_id=database_id, asset_id=asset_id,
-               changes={"state": row.get("state")}, details={"jobId": job_id})
-    return success(body=_public(row))
+    return CANCEL_CANCELLED if row.get("state") == STATE_CANCELLED else CANCEL_NOT_CANCELLABLE
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -667,7 +734,8 @@ def _cancel(event, claims_and_roles, database_id, asset_id, job_id):
 # --------------------------------------------------------------------------------------------------------------
 
 def default_destination(relative_file_key: str, kind: str, job_id: str) -> str:
-    """A folder beside the bag: ``<bag folder>/<bag stem>-<kind>-<first 8 of the job id>/``."""
+    """A folder beside the bag: ``<bag folder>/<bag stem>-<kind>-<last 8 of the job id, lower case>/`` (the random
+    end of the time-sortable id, so two jobs started the same second differ)."""
     folder, _, name = relative_file_key.rpartition("/")
     lowered = name.lower()
     for suffix in (".db3.zstd", ".db3", ".mcap"):
@@ -675,7 +743,7 @@ def default_destination(relative_file_key: str, kind: str, job_id: str) -> str:
             name = name[:-len(suffix)]
             break
     stem = re.sub(r"[^A-Za-z0-9._-]+", "_", name).strip("._") or "bag"
-    return f"{folder}/{stem[:64]}-{kind}-{job_id[:8]}/"
+    return f"{folder}/{stem[:64]}-{kind}-{job_id[-8:].lower()}/"
 
 
 def _folder_is_empty(s3, bucket: str, prefix: str) -> bool:
@@ -817,8 +885,77 @@ def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested,
 # Entrypoint
 # --------------------------------------------------------------------------------------------------------------
 
+INTERNAL_KEY = "jobKindCall"
+_INTERNAL_OPS = ("launch", "reconcile", "cancel", "outputUrl")
+
+
+def _refusal_of(response: APIGatewayProxyResponseV2) -> Dict[str, Any]:
+    """A route response as the refusal a launch answers: its status, message and code."""
+    try:
+        body = json.loads(response.get("body") or "{}")
+    except ValueError:
+        body = {}
+    refusal = {"status": int(response.get("statusCode") or 500),
+               "message": body.get("message") if isinstance(body.get("message"), str) else "Internal Server Error"}
+    if isinstance(body.get("code"), str):
+        refusal["code"] = body["code"]
+    return refusal
+
+
+def _internal_job(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    database_id, asset_id, job_id = call.get("databaseId"), call.get("assetId"), call.get("jobId")
+    valid, _ = validate({"databaseId": {"value": database_id, "validator": "ID"},
+                         "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
+    if not valid or not is_valid_job_id(job_id):
+        return None
+    return catalog_state_table.get_item(Key=_job_key(database_id, asset_id, job_id), ConsistentRead=True).get("Item")
+
+
+def _internal(call: Dict[str, Any]) -> Dict[str, Any]:
+    """One call of the core jobs service (``dataCatalogJobKinds.py``). The stack grants invoke on this function to
+    API Gateway (for the two routes) and to the jobs service's role only; an API Gateway event always carries
+    ``requestContext`` and never reaches this branch. Answers are small objects with no AWS error text."""
+    op = call.get("op")
+    if op == "launch":
+        event: Dict[str, Any] = {}
+        try:
+            response = _launch(event, call)
+        except _Refusal as refusal:
+            response = refusal.response
+        except ValidationError as error:
+            response = validation_error(body={"message": validation_error_message(error)})
+        except BucketNotConnectedError as error:
+            response = bucket_not_connected_error(error, event)
+        if response.get("statusCode") == 202:
+            return json.loads(response["body"])
+        return _refusal_of(response)
+    if op in ("reconcile", "cancel", "outputUrl"):
+        row = _internal_job(call)
+        if op == "outputUrl":
+            # Brought to what Batch says first: a link is for an ended job's outputs only.
+            return {} if row is None else output_link(reconcile(row), call.get("outputId"))
+        if row is None:
+            # The framework row outlived the job row (or the ids do not match): the job cannot be followed.
+            return {"state": "FAILED", "stateReason": "jobRecordGone"} if op == "reconcile" else {
+                "outcome": CANCEL_NOT_CANCELLABLE}
+        if op == "cancel":
+            return {"outcome": _cancel(row)}
+        row = reconcile(row)
+        answer: Dict[str, Any] = {"state": FRAMEWORK_STATE.get(row.get("state"), "FAILED"),
+                                  "progress": {"outputCount": int(row.get("outputCount") or 0),
+                                               "outputBytes": int(row.get("outputBytes") or 0)}}
+        reason = "capped" if row.get("state") == STATE_CAPPED else row.get("reason")
+        if isinstance(reason, str) and REASON_CODE.match(reason):
+            answer["stateReason"] = reason
+        if answer["state"] != FRAMEWORK_STATE[STATE_SUBMITTED] and answer["state"] != FRAMEWORK_STATE[STATE_RUNNING]:
+            # Ended: the framework row keeps the first output references (one result read, once).
+            answer["outputs"] = output_refs(row)
+        return answer
+    return {"status": 400, "message": "Unknown job kind call"}
+
+
 @audited_handler
-def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayProxyResponseV2:
+def _api_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayProxyResponseV2:
     normalize_event(event)
     logger.info(event_log_summary(event))
     try:
@@ -837,16 +974,10 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayP
                                    "assetId": {"value": asset_id, "validator": "ASSET_ID"}})
         if not valid:
             return validation_error(body={"message": message}, event=event)
-        if API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE.matches(path) and method == "POST":
+        if API_ADDON_DATA_CATALOG_JOB_PROMOTE.matches(path) and method == "POST":
             return _promote(event, claims_and_roles, database_id, asset_id, job_id)
-        if API_ADDON_DATA_CATALOG_ROS2_JOB.matches(path) and method == "GET":
-            return _get(event, claims_and_roles, database_id, asset_id, job_id)
-        if API_ADDON_DATA_CATALOG_ROS2_JOB.matches(path) and method == "DELETE":
-            return _cancel(event, claims_and_roles, database_id, asset_id, job_id)
-        if API_ADDON_DATA_CATALOG_ROS2_JOBS.matches(path) and method == "POST":
-            return _start(event, claims_and_roles, database_id, asset_id)
-        if API_ADDON_DATA_CATALOG_ROS2_JOBS.matches(path) and method == "GET":
-            return _list(event, claims_and_roles, database_id, asset_id)
+        if API_ADDON_DATA_CATALOG_JOB_OUTPUTS.matches(path) and method == "GET":
+            return _outputs(event, claims_and_roles, database_id, asset_id, job_id)
         return general_error(status_code=404, body={"message": "Not Found"}, event=event)
     except _Refusal as refusal:
         return refusal.response
@@ -865,3 +996,18 @@ def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> APIGatewayP
     except Exception as error:
         logger.error("ROS 2 job request failed", extra={"errorType": type(error).__name__})
         return internal_error(event=event)
+
+
+@audited_handler
+def lambda_handler(event: Dict[str, Any], context: LambdaContext) -> Any:
+    """API Gateway events go to the routes; a ``jobKindCall`` without ``requestContext`` is the core jobs service."""
+    if isinstance(event, dict) and "requestContext" not in event and isinstance(event.get(INTERNAL_KEY), dict):
+        call = event[INTERNAL_KEY]
+        if call.get("op") not in _INTERNAL_OPS:
+            return {"status": 400, "message": "Unknown job kind call"}
+        try:
+            return _internal(call)
+        except Exception as error:
+            logger.error("ROS 2 job kind call failed", extra={"op": call.get("op"), "errorType": type(error).__name__})
+            raise RuntimeError("The job kind call failed") from None
+    return _api_handler(event, context)

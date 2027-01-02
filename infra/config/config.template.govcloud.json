@@ -143,17 +143,29 @@
                         "memoryGiB": 120
                     }
                 },
-                "largeTierThresholdGiB": 2
+                "largeTierThresholdGiB": 2,
+                "launchRate": {
+                    "perAssetPerMinute": 0,
+                    "perWorkflowPerMinute": 0
+                }
             },
             "useMediaPreviews": {
                 "enabled": false,
                 "autoRegisterAutoTriggerOnFileUpload": false,
-                "downscaleSelfPreviewableImages": false
+                "downscaleSelfPreviewableImages": false,
+                "launchRate": {
+                    "perAssetPerMinute": 0,
+                    "perWorkflowPerMinute": 0
+                }
             },
             "useSystemGenAiMetadata": {
                 "enabled": false,
                 "autoRegisterWithVAMS": true,
                 "autoRegisterAutoTriggerOnFileUpload": true,
+                "launchRate": {
+                    "perAssetPerMinute": 0,
+                    "perWorkflowPerMinute": 0
+                },
                 "useFargateRenderer": false,
                 "useGenAiAnalysis": true,
                 "bedrockModels": {
@@ -558,7 +570,11 @@
                 "enabled": false,
                 "launcher": {
                     "maxConcurrency": 5,
-                    "batchingWindowSeconds": 60
+                    "batchingWindowSeconds": 60,
+                    "launchRate": {
+                        "perAssetPerMinute": 6,
+                        "perWorkflowPerMinute": 60
+                    }
                 },
                 "catalog": {
                     "distributedMapMaxConcurrency": 10,
@@ -575,7 +591,8 @@
                     "resultReuseMaxAgeMinutes": 0,
                     "resultsRetentionDays": 7,
                     "maxAssetsPerDatabaseQuery": 5000,
-                    "maxBytesScannedPerUserPerHour": 107374182400
+                    "maxBytesScannedPerUserPerHour": 107374182400,
+                    "scopedCredentials": "enforce"
                 },
                 "ros2": {
                     "healthStats": {
@@ -602,8 +619,8 @@
                     },
                     "rangeReads": {
                         "enabled": false,
-                        "maxBagBytes": 1099511627776,
-                        "maxSecondsPerRun": 7200
+                        "maxBagBytes": 274877906944,
+                        "maxSecondsPerRun": 6000
                     }
                 }
             }

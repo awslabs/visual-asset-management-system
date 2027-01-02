@@ -25,7 +25,6 @@ import backend.backend.handlers.authz as authz_module
 from backend.backend.common.addonApiRoutes import (
     ADDON_ASSET_DATA_CATALOG_ROUTES,
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
-    API_ADDON_DATA_CATALOG_QUERY,
 )
 from tests.handlers.authz import shipped_constraints
 
@@ -104,7 +103,6 @@ def _allowed(enforcer, route):
 
 READ_ONLY_DENIED = {
     API_ADDON_DATA_CATALOG_ASSET_REPROCESS.path: {"POST"},
-    API_ADDON_DATA_CATALOG_QUERY.path: {"DELETE"},
 }
 
 

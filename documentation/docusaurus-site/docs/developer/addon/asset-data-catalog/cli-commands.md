@@ -15,10 +15,10 @@ An AI agent can run the same operations through the VAMS MCP server; see [MCP to
 
 The feature switch is read from the deployment at `vamscli auth login` and stored in the profile, so an add-on enabled after you logged in becomes visible only after another `vamscli auth login`. Check with `vamscli features check ASSET_DATA_CATALOG_ADDON`.
 
-| Feature                        | Description                                                             |
-| ------------------------------ | ----------------------------------------------------------------------- |
-| `ASSET_DATA_CATALOG_ADDON`     | Asset Data Catalog add-on (catalog status, schemas, queries, reprocess) |
-| `ASSET_DATA_CATALOG_ROS2_JOBS` | ROS 2 jobs (`data-catalog ros2 ...`): a ROS 2 compute sub-switch is on  |
+| Feature                        | Description                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `ASSET_DATA_CATALOG_ADDON`     | Asset Data Catalog add-on (catalog status, schemas, queries, reprocess)      |
+| `ASSET_DATA_CATALOG_ROS2_JOBS` | ROS 2 job actions (`data-catalog job ...`): a ROS 2 compute sub-switch is on |
 
 ---
 
@@ -42,6 +42,8 @@ vamscli data-catalog status -d my-db -a my-asset
 ### data-catalog schema
 
 Show the tables and columns a query can use. With `-a` the command shows one asset's schema. Without it, it shows the combined schema of the database's cataloged assets.
+
+Without `-a`, the output also lists the database's logical tables, the tables a query across assets can name, each with the number of readable assets that hold it (`held by 42 assets`; `at least` when the count was cut by time). A note follows when more tables may exist.
 
 | Option                | Description            |
 | --------------------- | ---------------------- |
@@ -69,28 +71,46 @@ vamscli data-catalog reprocess -d my-db -a my-asset --file /runs/a.csv
 
 ### data-catalog query start
 
-Start a query on one asset (`-a`) or across the database's cataloged assets. A query is billed for the data it scans. The command returns at once with the `queryId` unless `--wait` is given.
+Start a query on one asset (`-a`) or across the database's cataloged assets. A query is billed for the data it scans. The command returns at once with the `queryId` unless `--wait` is given. A query is a core job of kind `addon.assetDataCatalog.query` and the query id is its job id, so `vamscli job list` and `vamscli job get` show it too; `query start` calls the add-on's query route (the core jobs service serves it), `status` and `cancel` call the job routes, and all three print the query fields.
 
 A query is a JSON document in the query DSL, never SQL. The DSL is described in the add-on's [user guide](user-guide.md). Give it with `--json-input` (a JSON string or a file path), or build a simple one with `--table`, `--select` and `--where`.
 
-| Option                | Description                                                                                    |
-| --------------------- | ---------------------------------------------------------------------------------------------- |
-| `-d`, `--database-id` | Database ID (required)                                                                         |
-| `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                           |
-| `--json-input`        | The query as a JSON string or the path of a JSON file. Not combined with the shorthand options |
-| `--table`             | Table to query: lowercase letters, digits and underscores, starting with a letter              |
-| `--select`            | Comma-separated lowercase column names (1 to 64)                                               |
-| `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)             |
-| `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`         |
-| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500          |
-| `--wait`              | Poll until the query ends and show its final status                                            |
-| `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running          |
+| Option                | Description                                                                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--database-id` | Database ID (required)                                                                                                                                                             |
+| `-a`, `--asset-id`    | Asset ID. Without it the query reads the database's cataloged assets                                                                                                               |
+| `--json-input`        | The query as a JSON string or the path of a JSON file. Not combined with the shorthand options                                                                                     |
+| `--table`             | Table to query: lowercase letters, digits and underscores, starting with a letter. Without `-a`, a table other than `file_index` is read across every readable asset that holds it |
+| `--select`            | Comma-separated lowercase column names (1 to 64)                                                                                                                                   |
+| `--where`             | A clause `<column> <op> <value>`. Repeat it to combine clauses with AND (up to 20)                                                                                                 |
+| `--mode`              | `rows`, `aggregate` or `files`. `files` lists matching asset files for `query resolve`                                                                                             |
+| `--limit`             | Most rows to return (1 to 10000). With `--mode files` the API refuses more than 1,500                                                                                              |
+| `--bucket`            | One row per time bucket: `<column>:<width>` for an integer time column, `<column>:<unit>` for a timestamp column                                                                   |
+| `--agg`               | With `--bucket`: `<function>:<column>`, function `count`, `countDistinct`, `sum`, `min`, `max` or `avg`. Repeat it                                                                 |
+| `--wait`              | Poll until the query ends and show its final status                                                                                                                                |
+| `--timeout`           | Seconds `--wait` polls before it stops waiting (default 900). The query keeps running                                                                                              |
 
 The `--where` shorthand supports `=`, `!=`, `<`, `<=`, `>`, `>=`. The column name is lowercase. The value is a number, `true`, `false` or a double-quoted string, so write strings as `name = "abc"`. `null`, lists, objects, `NaN`, `Infinity` and numbers too large to be finite (such as `1e400`) are refused. Integers keep every digit. Anything else (`in`, `between`, `or`, text matching) goes through `--json-input`.
 
 ```bash
 vamscli data-catalog query start -d my-db -a my-asset --table imu --select t,x --where "x > 1" --wait
 vamscli data-catalog query start -d my-db --json-input ./query.json --json-output
+```
+
+**Time buckets.** `--bucket` builds an `aggregate` query with one row per time bucket. For an integer time column give the width in the column's own unit: `log_time_ns:1000000000` is one second for a nanosecond column. For a timestamp column give a unit: `second`, `minute`, `hour` or `day` (for example `ts:hour`). Each `--agg` adds one summary per bucket, named `<function>_<column>` (`avg:ax` gives `avg_ax`, `countDistinct:id` gives `count_distinct_id`, `count:*` counts rows as `count_rows`). The bucket start comes back as `bucket_start`, and the rows are ordered by it. `--select` names the series columns (for example `topic`, or `asset_id` for a table across assets): each gets its own rows and is grouped; the bucket groups itself. `--where` and `--limit` work as above; `--mode` may be left out or be `aggregate`. When a `timeRange` on the bucket column spans more buckets than `--limit` returns, the start answer warns `buckets:overLimit` and the text output says to choose a wider bucket or a shorter range. Anything else goes through `--json-input`; the projection is described in the [user guide](user-guide.md).
+
+```bash
+vamscli data-catalog query start -d my-db -a my-asset --table imu --select topic \
+  --bucket log_time_ns:1000000000 --agg avg:ax --agg min:ax --agg max:ax \
+  --where "log_time_ns >= 1700000000000000000" --where "log_time_ns < 1700086400000000000" --wait
+vamscli data-catalog query start -d my-db --table events --bucket ts:hour --agg count:* --json-output
+```
+
+Without `-a`, `--table imu` reads the `imu` table of every readable asset that holds one (see [Querying one table across assets](user-guide.md#querying-one-table-across-assets)); the output adds `Assets: N of M read`, with the assets left out counted by reason (assets that do not hold the table are not left out and are never shown), and `--json-output` carries `assetsIncluded`, `assetsReadable` and `assetsExcluded` (kept in the final body with `--wait`). The rows carry `asset_id` and `asset_name`. Assets left out as `unsupportedSource` hold the table as one that reads its files in place, and the output says to query those with `--asset-id`. When every readable asset that holds the table reads it in place, nothing runs and the command reports "This table reads files in place and cannot be queried across assets. Query it from its asset."; `--json-output` carries `"reason": "tableNotJoinable"` beside the code.
+
+```bash
+vamscli data-catalog query start -d my-db --table imu --select ax,log_time_ns --where "log_time_ns >= 1700000000000000000" --wait
 ```
 
 With `--wait` the command polls with a back-off of 1, 2, 4 and 8 seconds, then every 10 seconds. With `--json-output` it prints the final status body, and its `warnings` hold the start response's warnings followed by the final ones, without repeats.
@@ -149,48 +169,26 @@ The resolved `files` are downloaded through the asset download route, which take
 
 ---
 
-### data-catalog ros2 start
+### ROS 2 jobs
 
-Start a ROS 2 job on one bag of an asset: camera topics to images (`camera`), PointCloud2 topics to LAS point clouds (`pointCloud`), or a conversion, split or merge to MCAP (`conversion`). The job runs on the add-on's isolated batch compute, is billed for the compute it uses, and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. Needs `ASSET_DATA_CATALOG_ROS2_JOBS` as well as `ASSET_DATA_CATALOG_ADDON`.
-
-| Option                | Description                                                                                |
-| --------------------- | ------------------------------------------------------------------------------------------ |
-| `-d`, `--database-id` | Database ID (required)                                                                     |
-| `-a`, `--asset-id`    | Asset ID (required)                                                                        |
-| `--kind`              | `camera`, `pointCloud` or `conversion` (required unless `--json-input`)                    |
-| `--file`              | The bag's path in the asset (`.mcap`, `.db3`, `.db3.zstd`; required unless `--json-input`) |
-| `--version-id`        | The bag's S3 version (default: its current version)                                        |
-| `--topic`             | A topic to process (repeatable; default every topic)                                       |
-| `--operation`         | Conversion only: `convert`, `split` or `merge` (required for a conversion)                 |
-| `--merge-with`        | Merge only: another bag of the same asset (repeatable, 1 to 15)                            |
-| `--start-ns`          | Split only: the first log time, in nanoseconds                                             |
-| `--end-ns`            | Split only: the end log time (exclusive), in nanoseconds                                   |
-| `--segment-seconds`   | Split only: one file per window of this many seconds                                       |
-| `--interval-seconds`  | Point cloud only: one cloud per interval (0: one per message)                              |
-| `--cap`               | Lower one of the deployment's caps for this job, `NAME=NUMBER` (repeatable)                |
-| `--json-input`        | The whole request body as JSON or a JSON file path (not combined with the options above)   |
-| `--wait`              | Poll until the job ends; exits 1 for a failed or cancelled job                             |
-| `--timeout`           | Seconds `--wait` polls before it gives up (default 3600; the job keeps running)            |
+A ROS 2 job turns camera topics of one bag into images (`camera`), PointCloud2 topics into LAS point clouds (`pointCloud`), or converts, splits or merges bags to MCAP (`conversion`). It runs on the add-on's isolated batch compute, is billed for the compute it uses, and writes only under the asset's `.vams-catalog/ros2/<jobId>/` folder. ROS 2 jobs are job kinds of the core Jobs framework: start, list, follow and cancel them with [`vamscli job`](../../../cli/commands/jobs.md), using the kinds `addon.assetDataCatalog.ros2.camera`, `addon.assetDataCatalog.ros2.pointCloud` and `addon.assetDataCatalog.ros2.conversion`. A kind is offered while its sub-switch is on (`vamscli job kinds` lists it with its parameters).
 
 ```bash
-vamscli data-catalog ros2 start -d my-db -a my-asset --kind camera --file /recordings/run_0.mcap --topic /camera/front --wait
-vamscli data-catalog ros2 start -d my-db -a my-asset --kind conversion --file /recordings/run_0.db3 --operation convert
-vamscli data-catalog ros2 start -d my-db -a my-asset --kind conversion --file /recordings/a.mcap --operation merge --merge-with /recordings/b.mcap
+vamscli job create --kind addon.assetDataCatalog.ros2.camera --param databaseId=my-db --param assetId=my-asset \
+    --param relativeFileKey=/recordings/run_0.mcap
+vamscli job create --kind addon.assetDataCatalog.ros2.conversion --params-file split.json
+vamscli job list -d my-db -a my-asset
+vamscli job get JOB_ID
+vamscli job cancel JOB_ID
 ```
 
-A kind whose sub-switch is off is refused with `ROS2_KIND_NOT_ENABLED`; an asset with 4 active jobs is refused with `ROS2_ACTIVE_JOB_LIMIT` (wait for one to end, the CLI does not retry it).
+`split.json` holds the whole params object, for example `{"databaseId": "my-db", "assetId": "my-asset", "relativeFileKey": "/recordings/run_0.db3", "params": {"operation": "split", "topics": ["/imu"], "segmentSeconds": 60}, "caps": {"maxSecondsPerRun": 1800}}`. The inner `params`: camera takes `topics`; pointCloud takes `topics` and `intervalSeconds`; conversion needs `operation` (`convert`, `split` or `merge`), split takes `topics`, `startNs`, `endNs` and `segmentSeconds`, merge takes `mergeWith`. `caps` can only lower the deployment's caps. An asset with 4 active jobs is refused with `ROS2_ACTIVE_JOB_LIMIT` (wait for one to end; the CLI does not retry it).
 
-### data-catalog ros2 list
+The two commands below are the add-on's own job actions. They need `ASSET_DATA_CATALOG_ROS2_JOBS` as well as `ASSET_DATA_CATALOG_ADDON`, and only the user who started the job, or a user who may also update the asset, reaches it; for anyone else the job is not found (exit 1).
 
-List an asset's ROS 2 jobs, newest first.
+### data-catalog job outputs
 
-```bash
-vamscli data-catalog ros2 list -d my-db -a my-asset
-```
-
-### data-catalog ros2 status
-
-Show a job, its reason code, its counters and a page of its outputs. Exits 1 for a `failed` or `cancelled` job; a `capped` job (a cap stopped it, its files so far are kept) exits 0.
+Show a job's report (kind, bag, reason code, counters, statistics, promotions) and a page of its outputs. Exits 1 for a `failed` or `cancelled` job; a `capped` job (a cap stopped it, its files so far are kept) exits 0.
 
 | Option                | Description                               |
 | --------------------- | ----------------------------------------- |
@@ -198,34 +196,24 @@ Show a job, its reason code, its counters and a page of its outputs. Exits 1 for
 | `-a`, `--asset-id`    | Asset ID (required)                       |
 | `--outputs-start`     | The first output of the page              |
 | `--outputs-page-size` | Outputs per page (1 to 1000, default 100) |
-| `--wait`              | Poll until the job ends                   |
-| `--timeout`           | Seconds `--wait` polls (default 3600)     |
 
 ```bash
-vamscli data-catalog ros2 status -d my-db -a my-asset JOB_ID --wait
+vamscli data-catalog job outputs -d my-db -a my-asset JOB_ID
 ```
 
-### data-catalog ros2 cancel
+### data-catalog job promote
 
-Cancel an active job. What it wrote stays in its output folder and cannot be promoted. Only the user who started the job, or a user who may also update the asset, can cancel it; for anyone else the job is not found (exit 1).
+Copy a succeeded or capped job's outputs into a folder of the asset as ordinary file copies, so they get versions and file indexing like any copied file. The default folder is beside the bag. The API copies up to 200 files a call; the command repeats until every output is copied. A folder that already holds a file is refused before anything is copied; an output skipped for its name, size or a clash is listed with its reason, and the command then exits 1.
 
-```bash
-vamscli data-catalog ros2 cancel -d my-db -a my-asset JOB_ID
-```
-
-### data-catalog ros2 promote
-
-Copy a succeeded or capped job's outputs into a folder of the asset as ordinary file copies, so they get versions and file indexing like any copied file. The default folder is beside the bag. The API copies up to 200 files a call; the command repeats until every output is copied. A folder that already holds a file is refused before anything is copied; an output skipped for its name, size or a clash is listed with its reason, and the command then exits 1. Only the user who started the job, or a user who may also update the asset, can promote it; for anyone else the job is not found.
-
-| Option                 | Description                                                 |
-| ---------------------- | ----------------------------------------------------------- |
-| `-d`, `--database-id`  | Database ID (required)                                      |
-| `-a`, `--asset-id`     | Asset ID (required)                                         |
-| `--destination-folder` | A folder of the asset, starting and ending with `/`         |
-| `--key`                | Promote only this output, as `status` lists it (repeatable) |
+| Option                 | Description                                                  |
+| ---------------------- | ------------------------------------------------------------ |
+| `-d`, `--database-id`  | Database ID (required)                                       |
+| `-a`, `--asset-id`     | Asset ID (required)                                          |
+| `--destination-folder` | A folder of the asset, starting and ending with `/`          |
+| `--key`                | Promote only this output, as `outputs` lists it (repeatable) |
 
 ```bash
-vamscli data-catalog ros2 promote -d my-db -a my-asset JOB_ID --destination-folder /recordings/run_0-images/
+vamscli data-catalog job promote -d my-db -a my-asset JOB_ID --destination-folder /recordings/run_0-images/
 ```
 
 ## Scripting a query

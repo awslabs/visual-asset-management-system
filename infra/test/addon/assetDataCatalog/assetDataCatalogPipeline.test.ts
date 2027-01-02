@@ -1492,6 +1492,20 @@ describe("registration wiring", () => {
         expect(props.triggerEnabled).toBeUndefined();
     });
 
+    test("the registration stores the launcher's launch limits, set again on every deploy", () => {
+        const registration = inAddon(
+            commercial.ofType("AWS::CloudFormation::CustomResource")
+        ).filter((r) => JSON.stringify(r.properties).includes("bundleS3Keys"))[0];
+        expect(JSON.parse(registration.properties.launchRateOverride)).toEqual({
+            perAssetPerMinute: 6,
+            perWorkflowPerMinute: 60,
+        });
+        // The bundle itself declares none: a bundle value could not be switched off by the configuration
+        // (a limit of 0 sends no override), so the default lives in the add-on's configuration.
+        const workflow = JSON.parse(fs.readFileSync(path.join(BUNDLE, "workflow.json"), "utf-8"));
+        expect(workflow.systemConfig).not.toHaveProperty("launchRate");
+    });
+
     test("the bundle carries no secret, no account and no Region", () => {
         for (const file of [
             "pipeline.json",

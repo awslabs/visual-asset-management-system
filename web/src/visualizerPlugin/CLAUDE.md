@@ -240,6 +240,15 @@ Dataset mode opens many files of one type as one dataset (CORE-22). It is generi
 
 ---
 
+## Shared Playhead (`core/playheadClock.ts`, `core/playheadContext.tsx`, #3274)
+
+One clock, keyed on epoch nanoseconds, that the panes of a page follow and publish to. It is a plain in-memory object: no network, no storage, no permission, no data.
+
+-   `EpochNs` is a `bigint` (epoch nanoseconds do not fit in a double). `createPlayheadClock({ scheduler?, minTickMs?, initialRange? })` returns `{ getState, subscribe, seek, setRange, setRangeIfUnset, play, pause, setSpeed, dispose }`. State: `time`, `range` (null until set), `playing`, `speed` (clamped 0.25 to 8, `SPEED_STEPS`). `seek` clamps into the range and a move to the same time publishes nothing; `play` does nothing without a range and restarts from the start at the end; one tick advances at most 250 ms of wall time; a listener that throws does not stop the others. Every publisher passes a `source` id so a pane can ignore its own echo.
+-   Helpers: `msToNs`, `nsToMs`, `secondsToNs`, `nsToSeconds` (drawing only), `parseEpochNs` (integer or ISO text with up to nine fraction digits), `formatEpochNs`, `indexAtOrBefore(sortedTimes, t)` (the frame nearest at or before the playhead; keep sorted `EpochNs[]`, never look up through a double).
+-   `PlayheadProvider` puts a clock in context (its own, or the host's `clock` prop). `usePlayhead()` returns the clock or null; `usePlayheadState(clock?)` re-renders on each change. A viewer that never calls them is unaffected, and so is a page without a provider.
+-   A pane loads data only through the existing authorized routes for the time it is told, shows an empty line when it has none for that time, and never derives a permission from the clock. The Data Catalog time-series plot is the first pane: it draws a cursor line (redraw only, no React state per tick), a click or the arrow keys, Shift for larger steps, Home and End move the playhead, and its first plot sets the clock range when none is set.
+
 ## TIFF/TGA Viewer (`RasterImageViewerPlugin/`)
 
 `tiff-tga-viewer` opens `.tga`, `.tif` and `.tiff`, which no browser draws. It downloads the file, decodes it with `utif2` (TIFF) and `tga-js` (TGA), pure JavaScript with no `eval` and no CSP change, and draws to a `<canvas>`. `RasterImageDependencyManager` loads the decoders (and `pako`) with a dynamic `import()` so they stay out of the base bundle.
@@ -451,6 +460,14 @@ The viewer reads the main file and every referenced file from a presigned S3 URL
 -   The bundle (`web/customInstalls/threejs/threejsInstall.js`) exports `DRACOLoader`, `USDLoader`, `USDCParser`, `MTLLoader` and `fflate` (`zipSync`, `unzipSync`) for these modules.
 
 ---
+
+## Trajectory Overlay (`overlays/`)
+
+A recorded path (one frame, at most 5,000 points, nanosecond times, metres) that a 3D viewer MAY draw over its scene (#3190). `trajectoryOverlay.ts` is the contract and the one published path (`setTrajectory` validates and refuses a bad path, a second publish replaces the first); `trajectoryPlayhead.ts` is the only file that connects a time cursor (the shared playhead of #3274 through `setSharedPlayhead`, else the overlay's own cursor); `trajectoryScene.ts` draws into a three.js scene and returns a disposable handle; `TrajectoryOverlayControl.tsx` is the switch, text summary and cursor slider (renders nothing without a path).
+
+-   Only `ThreeJSViewerComponent.tsx` uses it (one effect after the material library, one control). Other viewers stay unchanged; a test pins that the control renders nothing without a path.
+-   Overlay nodes carry `userData.vamsOverlay`; the viewer's material library and scene statistics skip them. Keep that mark on anything the overlay adds.
+-   The publisher derives no permission and has no network access here: the Data Catalog add-on reads the path through the authorized query routes.
 
 ## Stacking Over the Scene
 

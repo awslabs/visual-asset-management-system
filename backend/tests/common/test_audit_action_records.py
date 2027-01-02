@@ -1219,3 +1219,32 @@ class TestInternalCalls:
 
     def test_no_marker_outside_a_request(self):
         assert auditLogging.internal_call_marker() == {}
+
+
+@pytest.mark.unit
+class TestJobKindAuditDetail:
+    """A job kind's audit detail (common/jobs JobKind.audit_detail) is the details section of the core jobCreate
+    and jobCancel records: the writer redacts each value by key and cuts one over the value cap to its hash and
+    a preview, so a kind's search literals stay findable by their start and the record stays bounded."""
+
+    def test_a_kind_detail_is_redacted_and_cut(self, clients):
+        literals = "needle-" + "x" * (auditLogging.AUDIT_VALUE_MAX_BYTES + 100)
+        auditLogging.log_action(api_event(path="/jobs", method="POST"), "jobCreate", jobId="job-1",
+                                changes={"kind": "core.Test", "params": {}},
+                                details={"literals": literals, "secretAccessKey": "AKIA", "n": 1})  # pragma: allowlist secret - test fixture, a field name, not a credential
+        message = clients.module.messages()[0]
+        assert "AKIA" not in message
+        _, payload, _ = parse(message)
+        assert payload["action"] == "jobCreate" and payload["details"]["n"] == 1
+        cut = payload["details"]["literals"]
+        assert cut["truncated"] is True and cut["preview"].startswith("needle-")
+        assert cut["sha256"] == hashlib.sha256(literals.encode("utf-8")).hexdigest()
+
+    def test_the_largest_detail_the_framework_admits_stays_inside_the_record_cap(self, clients):
+        # 16 keys (common/jobs/kinds.py MAX_AUDIT_DETAIL_KEYS), each over the value cap.
+        detail = {f"k{i}": "v" * (auditLogging.AUDIT_VALUE_MAX_BYTES * 2) for i in range(16)}
+        auditLogging.log_action(api_event(path="/jobs/job-1/cancel", method="POST"), "jobCancel", jobId="job-1",
+                                changes={"cancelRequested": True}, details=detail)
+        _, payload, _ = parse(clients.module.messages()[0])
+        assert len(json.dumps(payload)) <= auditLogging.AUDIT_RECORD_MAX_BYTES
+        assert payload["action"] == "jobCancel"

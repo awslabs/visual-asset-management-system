@@ -35,6 +35,8 @@ export interface CatalogLauncherEnvironment {
     /** Comma-separated asset capability ids the asset must carry; empty for none. */
     LAUNCHER_REQUIRED_ASSET_CAPABILITIES: string;
     LAUNCHER_SLOT_COUNT: string;
+    LAUNCHER_LAUNCH_RATE_PER_ASSET: string;
+    LAUNCHER_LAUNCH_RATE_PER_WORKFLOW: string;
     LAUNCHER_QUEUE_URL: string;
     LAUNCHER_DLQ_URL: string;
 }

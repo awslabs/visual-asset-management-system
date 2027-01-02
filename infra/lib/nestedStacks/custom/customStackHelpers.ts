@@ -18,6 +18,7 @@ import * as Config from "../../../config/config";
 import { publishLaneResourceName } from "../resourceNames/laneResourceNames";
 import { RouteRegistry } from "../apiLambda/apiRouteRegistry";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
+import type { JobKindResources } from "../../../common/jobKinds";
 
 /** What the core stack hands the fork's buildCustomResources(). */
 export interface CustomResourcesProps {
@@ -29,6 +30,11 @@ export interface CustomResourcesProps {
     privateSubnets: ec2.ISubnet[];
     /** The shared route registry; register custom routes through attachFunctionToApi(). */
     registry: RouteRegistry;
+    /**
+     * Where the fork publishes the resources its job kinds grant on (customJobKinds.ts), by a key the fork
+     * owns. Optional, so an older fork file still compiles.
+     */
+    jobKindResources?: JobKindResources;
 }
 
 /** What buildCustomResources() returns to the core stack. */

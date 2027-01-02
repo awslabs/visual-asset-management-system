@@ -25,18 +25,15 @@ EXPECTED = {
     ("API_ADDON_DATA_CATALOG_ASSET_QUERIES", "POST"): (("asset", "GET"),),
     ("API_ADDON_DATA_CATALOG_DATABASE_SCHEMA", "GET"): (("database", "GET"),),
     ("API_ADDON_DATA_CATALOG_DATABASE_QUERIES", "POST"): (("database", "GET"),),
-    # The ROS 2 job routes (#3195): GET to list and read, POST to start, cancel and promote, each on the asset.
-    ("API_ADDON_DATA_CATALOG_ROS2_JOBS", "GET"): (("asset", "GET"),),
-    ("API_ADDON_DATA_CATALOG_ROS2_JOBS", "POST"): (("asset", "POST"),),
-    ("API_ADDON_DATA_CATALOG_ROS2_JOB", "GET"): (("asset", "GET"),),
-    ("API_ADDON_DATA_CATALOG_ROS2_JOB", "DELETE"): (("asset", "POST"),),
-    ("API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE", "POST"): (("asset", "POST"),),
+    # The ROS 2 job actions (#3195, #3340): GET for the outputs, POST to promote, each on the asset.
+    ("API_ADDON_DATA_CATALOG_JOB_OUTPUTS", "GET"): (("asset", "GET"),),
+    ("API_ADDON_DATA_CATALOG_JOB_PROMOTE", "POST"): (("asset", "POST"),),
 }
 
 
 def test_the_table_is_the_designs_tier_two_column():
     expected = {(getattr(routes, name).path, method): checks for (name, method), checks in EXPECTED.items()}
-    assert len(expected) == 11
+    assert len(expected) == 8
     assert ADDON_SCOPED_TIER_TWO_CHECKS == expected
 
 

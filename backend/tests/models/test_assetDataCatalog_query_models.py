@@ -473,6 +473,9 @@ def test_error_messages_match_spec():
     assert m.DATA_CATALOG_QUERY_FAILED_MESSAGE == "The query failed."
     assert m.RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE == "relativeFileKey names no file in this asset"
     assert RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE == "path has an empty folder name (emptySegment)"
+    assert m.TABLE_NOT_JOINABLE_REASON == "tableNotJoinable"
+    assert m.TABLE_NOT_JOINABLE_MESSAGE == (
+        "This table reads files in place and cannot be queried across assets. Query it from its asset.")
 
 
 # ---- audit shape ------------------------------------------------------------------------------------------
@@ -598,10 +601,7 @@ def test_reprocess_request_refuses_an_empty_segment_path(value):
 
 def test_response_lists_bounded():
     from models.addon.assetDataCatalog import (
-        DataCatalogQueryResultsResponseModel, DataCatalogQueryStartResponseModel, DataCatalogResolveResponseModel)
-    with pytest.raises(ValidationError):
-        DataCatalogQueryStartResponseModel(queryId="q", status="QUEUED", warnings=["w"] * 21)
-    DataCatalogQueryStartResponseModel(queryId="q", status="QUEUED", warnings=["w"] * 20)
+        DataCatalogQueryResultsResponseModel, DataCatalogResolveResponseModel)
     with pytest.raises(ValidationError):
         DataCatalogQueryResultsResponseModel(columns=[], rows=[[1]] * 1001)
     DataCatalogQueryResultsResponseModel(columns=[], rows=[[1]] * 1000)
