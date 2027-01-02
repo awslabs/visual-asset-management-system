@@ -12,17 +12,17 @@ VAMS supports the **Cosmos-Reason2** model family with 2B and 8B parameter varia
 
 ## Overview
 
-| Property                    | Value                                                                      |
-| --------------------------- | -------------------------------------------------------------------------- |
-| **Model Family**            | Cosmos-Reason2 (Vision Language Model)                                     |
-| **Pipeline ID (2B)**        | `nvidia-cosmos-reason2-2b`                                                 |
-| **Pipeline ID (8B)**        | `nvidia-cosmos-reason2-8b`                                                 |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsReason.reason2B.enabled`              |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.modelsReason.reason8B.enabled`              |
-| **Execution type**          | Lambda (asynchronous with callback)                                        |
-| **Supported input formats** | `.mp4`, `.mov` (video)                                                     |
-| **Output**                  | JSON file with structured text analysis stored at `outputS3AssetFilesPath` |
-| **Timeout**                 | 8 hours (AWS Batch job), 8 hours (VAMS workflow task token)                |
+| Property                    | Value                                                                                                     |
+| --------------------------- | --------------------------------------------------------------------------------------------------------- |
+| **Model Family**            | Cosmos-Reason2 (Vision Language Model)                                                                    |
+| **Pipeline ID (2B)**        | `nvidia-cosmos-reason2-2b`                                                                                |
+| **Pipeline ID (8B)**        | `nvidia-cosmos-reason2-8b`                                                                                |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled` and `app.pipelines.useNvidiaCosmos.modelsReason.reason2B.enabled` |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos.enabled` and `app.pipelines.useNvidiaCosmos.modelsReason.reason8B.enabled` |
+| **Execution type**          | Lambda (asynchronous with callback)                                                                       |
+| **Supported input formats** | `.mp4`, `.mov` (video)                                                                                    |
+| **Output**                  | JSON file with structured text analysis stored at `outputS3AssetFilesPath`                                |
+| **Timeout**                 | 8 hours (AWS Batch job), 8 hours (VAMS workflow task token)                                               |
 
 ### Approximate Run Times
 
