@@ -60,3 +60,12 @@ export function sortedCapabilityIds(value: unknown): string[] {
 export function sameCapabilityIds(a: unknown, b: unknown): boolean {
     return JSON.stringify(sortedCapabilityIds(a)) === JSON.stringify(sortedCapabilityIds(b));
 }
+
+/**
+ * The labels of capability ids for display, in the given order: the label the API reports for each id (retired and
+ * switched-off entries included, so a stale holder still reads as a name), and the raw id for one it does not report.
+ */
+export function capabilityLabels(ids: unknown, registry: SecureConfigAssetCapability[]): string[] {
+    const byId = new Map(registry.map((entry) => [entry.id, entry.label || entry.id]));
+    return stringList(ids).map((id) => byId.get(id) ?? id);
+}

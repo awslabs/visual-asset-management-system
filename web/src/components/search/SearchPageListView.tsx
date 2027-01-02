@@ -34,6 +34,7 @@ import { SearchPageViewProps } from "./SearchPageTypes";
 import Synonyms from "../../synonyms";
 import { EmptyState } from "../../common/common-components";
 import { useNavigate } from "react-router-dom";
+import CapabilitiesCell from "./CapabilitiesCell";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { fetchtagTypes } from "../../services/APIService";
 import { formatFileSizeForDisplay } from "../../common/utils/fileSize";
@@ -584,6 +585,9 @@ function columnRender(
                 </span>
             </Box>
         );
+    } else if (name === "list_assetcapabilities") {
+        // The asset's capabilities, by the label the API reports; a column the user turns on, hidden by default
+        return <CapabilitiesCell value={value} />;
     } else if (name.startsWith("bool_")) {
         // Display all boolean fields as checkboxes, each named after its column header and value
         // ("Archived: yes") so a screen reader can tell what the box states
@@ -690,6 +694,7 @@ const COLUMN_WIDTHS: Record<string, { width: number; minWidth: number }> = {
     str_databaseid: { width: 150, minWidth: 100 },
     str_assettype: { width: 120, minWidth: 80 },
     list_tags: { width: 150, minWidth: 100 },
+    list_assetcapabilities: { width: 180, minWidth: 100 },
     // Description wraps rather than truncating, so it is given room for a couple of lines.
     str_description: { width: 230, minWidth: 120 },
     str_asset_version_id: { width: 180, minWidth: 130 },
@@ -892,6 +897,16 @@ function SearchPageListView({
                     header: isFileMode ? `${Synonyms.Asset} Tags` : "Tags",
                     cell: (e: any) => columnRender(e, name, e[name], navigate, isFileMode),
                     sortingField: name,
+                    isRowHeader: false,
+                    ...columnWidthFor(name),
+                };
+            }
+            if (name === "list_assetcapabilities") {
+                // A list of text: it has no sort order, so the header offers none
+                return {
+                    id: name,
+                    header: "Capabilities",
+                    cell: (e: any) => columnRender(e, name, e[name], navigate, isFileMode),
                     isRowHeader: false,
                     ...columnWidthFor(name),
                 };

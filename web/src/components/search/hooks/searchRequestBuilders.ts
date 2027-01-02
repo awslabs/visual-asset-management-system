@@ -20,6 +20,7 @@ const NON_CLAUSE_FILTER_KEYS = new Set([
     "date_lastmodified_filter",
     "num_filesize_filter",
     "geo_filter",
+    "assetCapabilities",
 ]);
 
 /**
@@ -235,6 +236,11 @@ export function buildKeywordSearchRequest(
         metadataOperator
     );
     const entityTypes = entityTypesFor(searchQuery);
+    // Asset search only: the capability list is indexed on assets, so a files-only search ignores it
+    const capabilityIds =
+        entityTypes.includes("file") && !entityTypes.includes("asset")
+            ? []
+            : searchQuery.filters.assetCapabilities?.values ?? [];
 
     return {
         query: searchQuery.query || undefined,
@@ -251,6 +257,7 @@ export function buildKeywordSearchRequest(
         explainResults: searchQuery.filters.showResultExplanation || false,
         includeArchived: !!searchQuery.filters.bool_archived,
         geoSearch: searchQuery.filters.geo_filter || undefined,
+        assetCapabilities: capabilityIds.length > 0 ? capabilityIds : undefined,
     };
 }
 

@@ -28,6 +28,10 @@ export interface SearchFilters {
         value: string;
         values?: string[]; // Support multi-select
     };
+    /** Capability ids (asset search, #3001): keep assets that carry at least one. A request field, not a clause. */
+    assetCapabilities?: {
+        values: string[];
+    } | null;
     includeMetadataInKeywordSearch?: boolean;
     showResultExplanation?: boolean;
     includeSegments?: boolean; // `Search inside files` (NLP mode); false only when cleared
@@ -378,6 +382,13 @@ export const FIELD_MAPPINGS: FieldMapping = {
         sortable: false,
         filterable: true,
         searchable: true,
+    },
+    list_assetcapabilities: {
+        label: "Capabilities",
+        type: "array",
+        sortable: false,
+        filterable: false,
+        searchable: false,
     },
     str_asset_version_id: {
         label: "Asset Version ID",
