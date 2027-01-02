@@ -1162,5 +1162,229 @@ class TestBOMAssembleTempFiles:
         assert inside_wrong_prefix.is_dir()
 
 
+class TestBOMAssembleLeftOutParts:
+    """Every part and root the assembly leaves out is listed once, with its reason (#3234)."""
+
+    # Two roots, each with a good part and the same failing part below it.
+    TWO_ROOTS = {
+        "sources": [
+            {"source": "engine_block", "storage": "VAMS"},
+            {"source": "piston_assembly", "storage": "VAMS"},
+            {"source": "engine_complete", "storage": "no"},
+            {"source": "gearbox_complete", "storage": "no"},
+        ],
+        "scene": {"nodes": [
+            {"node": "1", "source": "engine_complete"},
+            {"node": "2", "source": "engine_block", "parent_node": "1"},
+            {"node": "3", "source": "piston_assembly", "parent_node": "1"},
+            {"node": "4", "source": "gearbox_complete"},
+            {"node": "5", "source": "engine_block", "parent_node": "4"},
+            {"node": "6", "source": "piston_assembly", "parent_node": "4"},
+        ]},
+    }
+
+    ONE_ROOT = {
+        "sources": [
+            {"source": "engine_block", "storage": "VAMS"},
+            {"source": "piston_assembly", "storage": "VAMS"},
+            {"source": "engine_complete", "storage": "no"},
+        ],
+        "scene": {"nodes": [
+            {"node": "1", "source": "engine_complete"},
+            {"node": "2", "source": "engine_block", "parent_node": "1"},
+            {"node": "3", "source": "piston_assembly", "parent_node": "1"},
+        ]},
+    }
+
+    @staticmethod
+    def _export(good_assets):
+        """An `assets export` callback that writes a GLB only for the assets in good_assets."""
+        from tests.test_glb_combiner_scene_graph import _write_test_glb
+
+        def export(asset_id, local_path, **kwargs):
+            files = []
+            if asset_id in good_assets:
+                folder = Path(local_path) / asset_id
+                folder.mkdir(exist_ok=True)
+                _write_test_glb(folder / 'part.glb', [(1, 2, 3)])
+                files = [{'fileName': 'part.glb', 'relativePath': '/part.glb',
+                          'key': f'{asset_id}/part.glb'}]
+            return {'assets': [{'assetid': asset_id, 'assetname': asset_id,
+                                'is_root_lookup_asset': True, 'files': files}], 'relationships': []}
+        return export
+
+    @staticmethod
+    def _found(*names):
+        """A search that finds the assets named in names (asset ID = name) and no other."""
+        def search(query):
+            name = query['assetName']
+            hits = [{'_source': {'str_assetid': name}}] if name in names else []
+            return {'hits': {'hits': hits}}
+        return search
+
+    def _run(self, cli_runner, bom_command_mocks, tmp_path, bom, search, good_assets,
+             extra_args=(), uploads=None):
+        from vamscli.commands.industry.spatial.glb import export_command
+        from vamscli.commands.assets import create as create_command
+        from vamscli.commands.file import upload as upload_command
+
+        bom_file = tmp_path / 'bom.json'
+        bom_file.write_text(json.dumps(bom))
+
+        def upload(files_or_directory, **kwargs):
+            if uploads is not None:
+                uploads.extend(os.path.basename(f) for f in files_or_directory)
+            return {'overall_success': True}
+
+        with (bom_command_mocks as mocks,
+              patch('vamscli.commands.industry.spatial.glb.get_profile_manager_from_context',
+                    return_value=mocks['profile_manager']),
+              patch.object(export_command, 'callback', side_effect=self._export(good_assets)),
+              patch.object(create_command, 'callback', return_value={'assetId': 'new-asset-123'}),
+              patch.object(upload_command, 'callback', side_effect=upload)):
+            mocks['api_client'].search_simple.side_effect = search
+            return cli_runner.invoke(cli, [
+                'industry', 'engineering', 'bom', 'bomassemble', '-j', str(bom_file),
+                '-d', 'test-db', '--local-path', str(tmp_path / 'work')] + list(extra_args))
+
+    def test_a_part_failing_under_two_roots_is_listed_once(self, cli_runner, bom_command_mocks,
+                                                            tmp_path):
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.TWO_ROOTS,
+                           self._found('engine_block', 'piston_assembly'), {'engine_block'},
+                           ['--json-output'])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)
+        assert len(data['assemblies']) == 2
+        skipped, = data['skipped_parts']
+        assert skipped['source'] == 'piston_assembly'
+        assert skipped['error_type'] == 'InvalidAssetDataError'
+        assert 'skipped_roots' not in data
+
+    def test_text_summary_lists_a_left_out_part_once(self, cli_runner, bom_command_mocks, tmp_path):
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.TWO_ROOTS,
+                           self._found('engine_block', 'piston_assembly'), {'engine_block'})
+
+        assert result.exit_code == 0, result.output
+        summary = result.output.split('Left Out Parts:', 1)[1]
+        assert summary.count('piston_assembly:') == 1
+
+    def test_a_part_not_found_by_name_is_listed(self, cli_runner, bom_command_mocks, tmp_path):
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.ONE_ROOT,
+                           self._found('engine_block'), {'engine_block'}, ['--json-output'])
+
+        assert result.exit_code == 0, result.output
+        skipped, = json.loads(result.stdout)['skipped_parts']
+        assert skipped == {'source': 'piston_assembly', 'error': 'Asset not found: piston_assembly',
+                           'error_type': 'AssetNotFoundError'}
+
+    def test_a_failed_search_is_listed_with_its_error_type(self, cli_runner, bom_command_mocks,
+                                                           tmp_path):
+        from vamscli.utils.exceptions import APIError
+
+        def search(query):
+            if query['assetName'] == 'piston_assembly':
+                raise APIError('Search failed: 500')
+            return {'hits': {'hits': [{'_source': {'str_assetid': query['assetName']}}]}}
+
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.ONE_ROOT, search,
+                           {'engine_block'}, ['--json-output'])
+
+        assert result.exit_code == 0, result.output
+        skipped, = json.loads(result.stdout)['skipped_parts']
+        assert skipped['source'] == 'piston_assembly'
+        assert 'Search failed: 500' in skipped['error']
+        assert skipped['error_type'] == 'APIError'
+
+    def test_a_root_left_out_of_a_partial_assembly_is_listed(self, cli_runner, bom_command_mocks,
+                                                             tmp_path):
+        from vamscli.commands.industry.engineering.bom import Dynamic_BOM
+
+        real_write = Dynamic_BOM.write_combined_glb
+
+        def write(output_path, *args):
+            if '_root_4_' in os.path.basename(output_path):
+                raise OSError('No space left on device')
+            return real_write(output_path, *args)
+
+        with patch.object(Dynamic_BOM, 'write_combined_glb', side_effect=write):
+            result = self._run(cli_runner, bom_command_mocks, tmp_path, self.TWO_ROOTS,
+                               self._found('engine_block', 'piston_assembly'), {'engine_block'},
+                               ['--json-output'])
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)
+        assert [a['root_node_id'] for a in data['assemblies']] == ['1']
+        root, = data['skipped_roots']
+        assert root == {'root_node_id': '4', 'source': 'gearbox_complete',
+                        'error': 'Error in optimized BOM combining: No space left on device',
+                        'error_type': 'OSError'}
+        assert [p['source'] for p in data['skipped_parts']] == ['piston_assembly']
+
+    def test_text_summary_lists_a_left_out_root(self, cli_runner, bom_command_mocks, tmp_path):
+        from vamscli.commands.industry.engineering.bom import Dynamic_BOM
+
+        real_write = Dynamic_BOM.write_combined_glb
+
+        def write(output_path, *args):
+            if '_root_4_' in os.path.basename(output_path):
+                raise OSError('No space left on device')
+            return real_write(output_path, *args)
+
+        with patch.object(Dynamic_BOM, 'write_combined_glb', side_effect=write):
+            result = self._run(cli_runner, bom_command_mocks, tmp_path, self.TWO_ROOTS,
+                               self._found('engine_block', 'piston_assembly'), {'engine_block'})
+
+        assert result.exit_code == 0, result.output
+        assert 'Left Out Root Nodes:' in result.output
+        assert 'Node 4 (gearbox_complete): Error in optimized BOM combining' in result.output
+
+    def test_no_root_assembled_keeps_the_reasons_in_the_error_document(
+            self, cli_runner, bom_command_mocks, tmp_path):
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.ONE_ROOT,
+                           self._found(), set(), ['--json-output'])
+
+        assert result.exit_code == 1, result.output
+        data = json.loads(result.stdout)
+        assert data['error'] == 'Failed to assemble any root nodes'
+        assert data['error_type'] == 'GLBCombineError'
+        assert sorted(p['source'] for p in data['skipped_parts']) == ['engine_block', 'piston_assembly']
+        assert all(p['error_type'] == 'AssetNotFoundError' for p in data['skipped_parts'])
+        root, = data['skipped_roots']
+        assert root['root_node_id'] == '1'
+        assert root['source'] == 'engine_complete'
+
+    def test_asset_creation_with_a_left_out_part(self, cli_runner, bom_command_mocks, tmp_path):
+        uploads = []
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.ONE_ROOT,
+                           self._found('engine_block', 'piston_assembly'), {'engine_block'},
+                           ['--asset-create-name', 'Engine', '--json-output'], uploads=uploads)
+
+        assert result.exit_code == 0, result.output
+        data = json.loads(result.stdout)
+        assert data['new_asset']['asset_id'] == 'new-asset-123'
+        skipped, = data['skipped_parts']
+        assert skipped['source'] == 'piston_assembly'
+        assert 'bom.json' in uploads
+        assert any(name.endswith('_root_1_combined.glb') for name in uploads)
+        assert not any('piston_assembly' in name for name in uploads), uploads
+        assert data['new_asset']['files_uploaded'] == uploads
+
+    def test_a_permission_denial_is_not_listed_as_a_left_out_part(
+            self, cli_runner, bom_command_mocks, tmp_path):
+        def search(query):
+            if query['assetName'] == 'piston_assembly':
+                raise PermissionDeniedError('Access forbidden.')
+            return {'hits': {'hits': [{'_source': {'str_assetid': query['assetName']}}]}}
+
+        result = self._run(cli_runner, bom_command_mocks, tmp_path, self.ONE_ROOT, search,
+                           {'engine_block'}, ['--json-output'])
+
+        # main() turns the denial into its global error document; here it surfaces as the exception
+        assert result.exit_code == 1
+        assert isinstance(result.exception, PermissionDeniedError)
+        assert result.stdout == ''
+
+
 if __name__ == '__main__':
     pytest.main([__file__])
