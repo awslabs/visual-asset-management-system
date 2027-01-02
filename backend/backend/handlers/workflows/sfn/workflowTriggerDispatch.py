@@ -37,6 +37,7 @@ from common.batchItemFailures import batch_item_identifier, with_batch_item_fail
 from common.fileAttribution import RegistrationUnavailableError, attribute_object, binding_of
 from common.indexerEvents import UnreadableMessages, stamped_bucket_id
 from common.s3PathPatterns import RESERVED_S3_PREFIX_FOLDERS, EXCLUDED_FILE_PATH_PATTERNS
+from common.systemFolders import SYSTEM_OWNED_FOLDERS
 from common.workflows import triggerMatching as tm
 from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
@@ -121,7 +122,7 @@ def _is_refused_envelope(record):
         return False
     return isinstance(body, dict) and "detail" in body and not _is_trusted_envelope(body, log=False)
 
-_excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS
+_excluded_prefixes = RESERVED_S3_PREFIX_FOLDERS | SYSTEM_OWNED_FOLDERS
 _excluded_patterns = EXCLUDED_FILE_PATH_PATTERNS
 
 # AWS error codes of a read a later attempt can complete: throttling, capacity and service-side faults.
