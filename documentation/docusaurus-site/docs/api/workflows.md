@@ -1208,6 +1208,11 @@ line giving the number of earlier events left out when the stored log is longer.
 One request lists the asset's most recent executions across both directions. `pageSize` is honoured and is capped at 200, because each listed execution costs a record read and a permission check — ask for fewer and you get fewer; ask for more and you get 200. `NextToken` is present when that cap was reached with older executions still available — page with `startingToken` until the token is absent. A run that only wrote into the asset carries no input file, so its `inputAssetFileKey` is empty.
 
 :::note
+
+### The `QUEUED` status
+
+With `app.workflows.executionQueue.enabled` on, a launch over the run limit is accepted (`200`) and the execution is recorded with `executionStatus` `QUEUED`. A queued execution has an empty `workflow_execution_arn`, a `queuedAt` time and no pipeline running; `executionStartDate` is the time it was queued, and `runStartDate` is set when it starts and the status becomes `RUNNING`. `QUEUED` is not a final status: do not stop polling on it. A queued execution still holds the concurrency lock its launch took, so a conflicting launch is refused as before. Abort removes a queued execution from the queue and ends it `ABORTED`; it never starts. A queued execution older than `maxQueueWaitHours` ends `TIMED_OUT`. When a lane's queue is full, a launch answers `429` with the body `{"message": "The workflow execution queue is full. Try again later.", "code": "WORKFLOW_EXECUTION_QUEUE_FULL"}`, and nothing is recorded. The error code is stable: a client tells a full queue from throttling by it and should not retry at once. When many launches race for the same queue and none gets through within about 12 seconds, a launch answers `503` with `{"message": "The workflow execution queue is busy. Try again.", "code": "WORKFLOW_EXECUTION_QUEUE_BUSY"}` and nothing is recorded; the queue has room, so retry the launch. While an execution is `QUEUED`, the details view shows every pipeline execution `NEW` with no start date (also for a run queued by an earlier release, which stored its first step `RUNNING`); the first one becomes `RUNNING` when the run starts. With the queue off, a launch is never queued, but an execution queued before the queue was turned off stays `QUEUED` (nothing starts it) until it is aborted, or until the queue is turned on again. A `QUEUED` execution cannot be permanently deleted: abort it first (`400`).
+
 All executions are returned, both completed and running. Completed executions use the stored `startDate`, `stopDate`, and `executionStatus`; executions without a stored stop date are refreshed from AWS Step Functions, and once found to have stopped their status and dates are persisted.
 :::
 
@@ -1371,13 +1376,19 @@ Aborting a single execution returns:
 }
 ```
 
+Aborting a `QUEUED` execution removes it from the queue, so it never starts, and answers `Execution aborted`. When the abort arrives while the queue is starting that execution, the abort is recorded and the execution is stopped as soon as it has started, and the call still answers `Execution aborted`.
+
 The message is `Execution aborted` when the call stopped a running execution, also when another writer, such as the AWS Step Functions status change for the call's own stop, recorded `ABORTED` first. An execution that was not running keeps its status, and the call still returns `200` with a message that names that status. This covers an execution that had already finished (`SUCCEEDED`, `FAILED`, `ABORTED`, or `TIMED_OUT`) and one that finished on its own (`SUCCEEDED`, `FAILED`, or `TIMED_OUT`) while the abort ran. The status is `unknown` when the execution's record is gone:
 
 ```json
 {
-    "message": "Execution was not running (status SUCCEEDED), so it was not aborted."
+    "message": "Execution was not running (status SUCCEEDED), so it was not aborted.",
+    "aborted": false,
+    "status": "SUCCEEDED"
 }
 ```
+
+The body also carries `aborted`: `true` when the call stopped the execution (or removed it from the queue), `false` when it was not running, in which case `status` names the status it kept. A client reads `aborted` rather than the message text. Older releases answered only `message`.
 
 When the abort of an execution that was not running still sent a stop request to a sub-process of a pipeline that did not finish on its own, as described above, the message adds `The sub-processes of its pipelines that did not finish on their own were sent a stop request.` The sentence is absent when no stop request went out, for example when those pipelines registered no sub-process or only ones VAMS cannot stop.
 
@@ -1400,18 +1411,18 @@ A single-execution abort may include a `warnings` array when a best-effort inner
 }
 ```
 
-When `groupId` is supplied, every active execution in the group is aborted and the response reports each member's outcome. If a member's sub-process abort is incomplete, the group abort response also includes a top-level `warnings` array; each warning is prefixed with that member's execution id (issue #445). When a member registered a sub-process of a type VAMS cannot stop, the response also includes a top-level `notAbortable` array: that member's own `notAbortable` entries, each with an added `executionId` naming the member. Both arrays are absent when every member stopped cleanly:
+When `groupId` is supplied, every active execution in the group is aborted and the response reports the outcome of each member this call acted on. If a member's sub-process abort is incomplete, the group abort response also includes a top-level `warnings` array; each warning is prefixed with that member's execution id (issue #445). When a member registered a sub-process of a type VAMS cannot stop, the response also includes a top-level `notAbortable` array: that member's own `notAbortable` entries, each with an added `executionId` naming the member. Both arrays are absent when every member stopped cleanly:
 
 ```json
 {
     "message": {
         "groupId": "nightly-batch-2026-07",
-        "results": [
-            { "executionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "status": "aborted" },
-            { "executionId": "b2c3d4e5f6a789011a2b3c4d5e6f7081", "status": "skipped-terminal" }
-        ],
+        "results": [{ "executionId": "a1b2c3d4e5f60718293a4b5c6d7e8f90", "status": "aborted" }],
+        "abortedThisCall": 1,
+        "alreadyTerminalCount": 1,
         "skippedInaccessibleCount": 1,
-        "moreRemaining": true
+        "moreRemaining": true,
+        "remainingCount": 240
     },
     "warnings": [
         "a1b2c3d4e5f60718293a4b5c6d7e8f90: Sub-process of type 'slurmJob' (slurm-00042) could not be aborted: VAMS cannot stop this resource type; it may still be running."
@@ -1428,7 +1439,7 @@ When `groupId` is supplied, every active execution in the group is aborted and t
 }
 ```
 
-`skippedInaccessibleCount` (members the caller is not authorized on, counted but not identified) and `moreRemaining` (more active authorized members remain beyond this request's cap — re-invoke to continue) are present only when non-zero/applicable.
+`results` lists only the members this call aborted (`aborted`) or failed to abort (`error`, with the member's reason in `message`); `abortedThisCall` counts the aborted ones. A member that was not running when the call reached it (it finished on its own, or was started and finished after the group was read) is not aborted, so it is not listed and not counted in `abortedThisCall`. `alreadyTerminalCount` counts the members already finished (an earlier call's aborts, completed or `SKIPPED` runs, and members found finished by this call), which are not listed, so repeating the call while `moreRemaining` is true answers in bounded size and does not read the finished rows again. Like `skippedInaccessibleCount`, it is a count of group members whatever the caller may read, and names none. `skippedInaccessibleCount` (active members the caller is not authorized on, counted but not identified) and `moreRemaining` with `remainingCount` (active members this call did not reach, beyond its cap of 200 runs or about 18 seconds, whichever comes first — re-invoke to continue) are present only when non-zero/applicable. Releases before 2.8.0 also listed every finished member as `skipped-terminal` on every call.
 
 :::note[Authorization]
 Aborting an execution requires `GET` permission on the execution's workflow, `POST` permission on every asset the run read **and** on the asset it wrote to whenever the run wrote to one, and `GET` on every database whose metadata the run captured. Because the abort does not modify the workflow definition, only read access to the workflow is required; because it changes the run's effect on the processed assets, write (`POST`) access to those assets is required — the output asset included, since aborting the run changes what ends up written into it.

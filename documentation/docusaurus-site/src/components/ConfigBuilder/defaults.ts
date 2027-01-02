@@ -156,6 +156,27 @@ const COSMOS3_DEFAULT = {
             instanceTypes: ["p5.48xlarge", "p5e.48xlarge", "p4de.24xlarge"],
             maxVCpus: 192,
         },
+        edge4B: {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6e.2xlarge", "g6e.4xlarge", "g5.4xlarge", "g5.8xlarge"],
+            maxVCpus: 64,
+        },
+        edgeReason4B: {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6e.2xlarge", "g6e.4xlarge", "g5.4xlarge", "g5.8xlarge"],
+            maxVCpus: 64,
+        },
+        nanoReason16B: {
+            enabled: false,
+            autoRegisterWithVAMS: true,
+            autoTriggerOnFileExtensionsUpload: "",
+            instanceTypes: ["g6e.12xlarge", "g6e.24xlarge", "g6e.48xlarge"],
+            maxVCpus: 192,
+        },
     },
 };
 
@@ -599,6 +620,16 @@ const COMMERCIAL: ConfigShape = {
             autoLoadDefaultSchema: true,
             quarantineBlocksDownload: false,
         },
+        workflows: {
+            executionQueue: {
+                enabled: true,
+                maxInFlight: 100,
+                systemMaxInFlight: 25,
+                maxQueued: 5000,
+                maxQueueWaitHours: 24,
+                fairness: "perAsset",
+            },
+        },
     },
 };
 
@@ -610,6 +641,8 @@ const COMMERCIAL: ConfigShape = {
 function buildGovCloud(): ConfigShape {
     const cfg = cloneConfig(COMMERCIAL);
     cfg.app.useFips = true;
+    // Off until the service availability of the queue's parts is confirmed in the restricted partitions.
+    cfg.app.workflows.executionQueue.enabled = false;
     cfg.app.useKmsCmkEncryption.enabled = true;
     cfg.app.govCloud.enabled = true;
     cfg.app.useGlobalVpc.enabled = true;

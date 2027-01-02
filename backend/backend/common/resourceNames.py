@@ -164,6 +164,9 @@ class ResourceKeys:
     WORKFLOW_STORAGE_TABLE_V2 = ResourceParamKey("dynamoTables/workflowStorageV2", ("WORKFLOW_STORAGE_TABLE_V2_NAME",))
     WORKFLOW_TRIGGERS_STORAGE_TABLE = ResourceParamKey("dynamoTables/workflowTriggersStorage", ("WORKFLOW_TRIGGERS_STORAGE_TABLE_NAME",))
     WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE = ResourceParamKey("dynamoTables/workflowExecutionLocksStorage", ("WORKFLOW_EXECUTION_LOCKS_STORAGE_TABLE_NAME",))
+    # Created in every deployment. Read while app.workflows.executionQueue.enabled is on, and with it off
+    # still read to abort a run left QUEUED from when it was on.
+    WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE = ResourceParamKey("dynamoTables/workflowExecutionQueueStorage", ("WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE_NAME",))
     # Vector search tables
     VECTOR_EMBEDDINGS_STORAGE_TABLE = ResourceParamKey("dynamoTables/vectorEmbeddingsStorage", ("VECTOR_EMBEDDINGS_STORAGE_TABLE_NAME",))
     # Large object copy engine: one row per copy job, plus one per workflow ingestion batch

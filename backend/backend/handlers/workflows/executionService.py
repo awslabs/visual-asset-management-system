@@ -28,6 +28,7 @@ from common.logRedaction import redact_log_text, redact_log_events
 from common.workflows import executionRecords as er
 from common.workflows import executionOutputs as eo
 from common.workflows import executionLocks as el
+from common.workflows import executionQueue as eqm
 from common.workflows import subExecutionStages as ses
 from common.workflows import availableLogs as al
 from common.workflows import executionAccess as ea
@@ -888,7 +889,8 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
         # min sync interval. This favors the table (and the stop date the process-output
         # lambda writes) over direct SFN calls, while still catching out-of-band aborts.
         last_sync = main_item.get('lastSfnSyncCheckDate', '')
-        if not stop_date and er.iso_seconds_since(last_sync) >= SFN_SYNC_MIN_INTERVAL_SECONDS:
+        if (not stop_date and status != eqm.EXECUTION_STATUS_QUEUED
+                and er.iso_seconds_since(last_sync) >= SFN_SYNC_MIN_INTERVAL_SECONDS):
             execution = describe_execution(main_item.get('workflow_execution_arn', ''))
             # Stamp the sync check time on every poll so a burst of list calls does not
             # each re-hit SFN; persist even when nothing else changed.
@@ -910,8 +912,10 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
                 if sfn_stop:
                     stop_date = sfn_stop.strftime("%Y-%m-%dT%H:%M:%SZ") if hasattr(sfn_stop, "strftime") else str(sfn_stop)
                     sfn_start = execution.get('startDate')
-                    if sfn_start and hasattr(sfn_start, "strftime"):
+                    if sfn_start and hasattr(sfn_start, "strftime") and not main_item.get('queuedAt'):
                         start_date = sfn_start.strftime("%Y-%m-%dT%H:%M:%SZ")
+                    # A run that waited in the execution queue keeps its queue time as executionStartDate,
+                    # the attribute the lists sort and page on; runStartDate holds when it ran.
                     main_item['executionStartDate'] = start_date
                     main_item['executionStopDate'] = stop_date
                     main_item['executionStatus'] = status
@@ -962,6 +966,9 @@ def build_execution_items(input_items, fetch_main_row, describe_execution,
             # Stopped, Duration columns and sort) renders them on the asset Workflows tab too.
             'executionStartDate': start_date,
             'executionStopDate': stop_date,
+            # Set only on a run that waited in the workflow execution queue.
+            'queuedAt': main_item.get('queuedAt', ''),
+            'runStartDate': main_item.get('runStartDate', ''),
             'inputAssetFileKey': input_item.get('inputAssetFileKey', ''),
             'databaseId': input_item.get('databaseId', ''),
             'assetId': input_item.get('assetId', ''),
@@ -1632,6 +1639,61 @@ MAIN_EXECUTION_STOP_UNCONFIRMED_WARNING = (
     "lock it holds is kept until it ends. Repeat the abort to retry the stop.")
 
 
+QUEUED_ABORT_REMOVED = "removed"
+QUEUED_ABORT_REQUESTED = "requested"
+QUEUED_ABORT_STARTED = "started"
+
+
+def _present_queued_pipeline_rows(main_item, rows):
+    """A run waiting in the workflow execution queue has started no step: present every step of a QUEUED run
+    with no execution ARN as NEW with no start date. A run queued before the launch wrote its first step NEW
+    stored that step RUNNING; the details view (and the CLI, MCP and web, which show it) must not report a
+    step running while the run waits. The stored rows are not changed; the promoter sets step 1 RUNNING when
+    the run starts."""
+    if (main_item.get('executionStatus') != eqm.EXECUTION_STATUS_QUEUED
+            or main_item.get('workflow_execution_arn')):
+        return rows
+    presented = []
+    for row in rows:
+        if row.get('executionStatus') == 'RUNNING':
+            row = dict(row, executionStatus='NEW', executionStartDate='')
+        presented.append(row)
+    return presented
+
+
+def _remove_queued_run(execution_id, main_item):
+    """Take a QUEUED run out of the queue for an abort.
+
+    The queued row is the one thing the abort and the promoter both want, so a conditional delete of it
+    decides who wins. REMOVED: this call won, the run never starts. Otherwise the promoter claimed the run:
+    with no execution ARN recorded yet the abort sets ``abortRequested`` (guarded on the ARN still being
+    empty), and the promoter stops the run it starts; REQUESTED. If the ARN is there by then the run
+    started first: STARTED, and the caller aborts it as a running execution."""
+    lane = main_item.get('queueLane', '')
+    queue_key = main_item.get('queueKey', '')
+    # The table is deployed and named whatever the switch says, so a run queued before the queue was turned
+    # off is still taken out of it here.
+    queue_table = dynamodb.Table(get_table_name(ResourceKeys.WORKFLOW_EXECUTION_QUEUE_STORAGE_TABLE))
+    if lane and queue_key and eqm.abort_queued(queue_table, lane, queue_key):
+        return QUEUED_ABORT_REMOVED
+    if not eqm.config_from_env().enabled and not main_item.get('workflow_execution_arn'):
+        # No promoter is deployed with the queue off, so nothing can have claimed the run: end it here.
+        return QUEUED_ABORT_REMOVED
+    try:
+        dynamodb.Table(workflow_execution_database_v2).update_item(
+            Key={'workflowExecutionId': execution_id,
+                 'workflowDatabaseId:workflowId': main_item.get('workflowDatabaseId:workflowId', '')},
+            UpdateExpression='SET abortRequested = :t',
+            ConditionExpression='executionStatus = :q AND (attribute_not_exists(workflow_execution_arn) '
+                                'OR workflow_execution_arn = :empty)',
+            ExpressionAttributeValues={':t': True, ':q': eqm.EXECUTION_STATUS_QUEUED, ':empty': ''})
+        return QUEUED_ABORT_REQUESTED
+    except botocore.exceptions.ClientError as e:
+        if e.response.get('Error', {}).get('Code') != 'ConditionalCheckFailedException':
+            raise
+        return QUEUED_ABORT_STARTED
+
+
 def _stop_sfn_execution(execution_arn):
     """Best-effort Step Functions StopExecution for the abort. Returns True when the execution runs no
     further: the stop succeeded, there is no execution to stop, or the stop failed and DescribeExecution
@@ -2185,6 +2247,17 @@ def abort_execution(event, execution_id):
     if er.is_skip_record(main_item):
         return validation_error(body={'message': SKIPPED_EXECUTION_ABORT_MESSAGE}, event=event)
 
+    if main_item.get('executionStatus', '') == eqm.EXECUTION_STATUS_QUEUED:
+        outcome = _remove_queued_run(execution_id, main_item)
+        if outcome == QUEUED_ABORT_REQUESTED:
+            logger.info(f"Abort of execution {execution_id} recorded while it was being started")
+            return success(body={'message': EXECUTION_ABORTED_MESSAGE, 'aborted': True})
+        if outcome == QUEUED_ABORT_STARTED:
+            # It started before the abort could take it out of the queue: abort the running execution.
+            main_item = get_execution_main_row(execution_id) or main_item
+        # QUEUED_ABORT_REMOVED continues below: no state machine to stop, so the same steps mark the
+        # pipeline rows, write ABORTED, release the locks and the slot, and announce the end.
+
     now = er.iso_now()
     main_table = dynamodb.Table(workflow_execution_database_v2)
     # Non-fatal warnings surfaced to the caller alongside the success response, and the registered
@@ -2354,6 +2427,7 @@ def abort_execution(event, execution_id):
             workflow_execution_id=execution_id,
             workflow_database_id=main_item.get('workflowDatabaseId', ''),
             workflow_id=main_item.get('workflowId', ''))
+        eqm.release_slot_if_enabled(dynamodb, execution_id)
 
     # Announced once the locks are free, so a consumer that relaunches on the event (the compliance
     # callback's waiting pipeline rules) is not refused again by the run it was told had ended.
@@ -2364,6 +2438,9 @@ def abort_execution(event, execution_id):
             completed_at=main_item['executionStopDate'],
             execution_group_id=main_item.get('executionGroupId', ''))
 
+    # `stopped` says whether this call ended the run (or removed it from the queue); a group abort reads it
+    # instead of the message text, so a run that finished on its own is never reported as aborted.
+    stopped = True
     if aborted_here:
         message = EXECUTION_ABORTED_MESSAGE
         logger.info(f"Aborted execution {execution_id}")
@@ -2383,6 +2460,8 @@ def abort_execution(event, execution_id):
             message = EXECUTION_ABORTED_MESSAGE
             logger.info(f"Aborted execution {execution_id}; another writer recorded ABORTED first")
         else:
+            stopped = False
+            not_running_status = final_status
             message = EXECUTION_NOT_RUNNING_ABORT_MESSAGE.format(status=final_status)
             if stop_requests:
                 message += EXECUTION_NOT_RUNNING_RESWEPT_SUFFIX
@@ -2396,7 +2475,9 @@ def abort_execution(event, execution_id):
     })
     # Include a "warnings" list only when a best-effort sub-process abort failed, and a "notAbortable"
     # list only when a registered sub-process is of a type VAMS cannot stop.
-    body = {'message': message}
+    body = {'message': message, 'aborted': stopped}
+    if not stopped:
+        body['status'] = not_running_status
     if warnings:
         body['warnings'] = warnings
     if not_abortable_subs:
@@ -2619,6 +2700,10 @@ DETAIL_METADATA_COLLECTIONS = (
 # very large group is processed in bounded passes: the response flags moreRemaining=true and the
 # caller re-invokes to continue (no silent partial abort, and no 15-min Lambda timeout at scale).
 MAX_GROUP_ABORT_PER_REQUEST = 200
+# Time bound on the same pass. About 0.15 s per member put 200 members past API Gateway's 29 second
+# limit (a 504 although the abort completed), so the pass also stops after this many seconds and answers
+# moreRemaining=true with what it aborted so far.
+GROUP_ABORT_TIME_BUDGET_SECONDS = 18.0
 
 
 def _query_all(table_name, key_condition):
@@ -3336,7 +3421,7 @@ def assemble_execution_details(execution_id, main_item, config_row=None, include
     workflow_version = _workflow_version_fields(main_item, workflow_def)
 
     # Per-pipeline rows, with name/description cross-fetched (cache by pipeline key).
-    pipeline_rows = get_pipeline_execution_rows(execution_id)
+    pipeline_rows = _present_queued_pipeline_rows(main_item, get_pipeline_execution_rows(execution_id))
     pipeline_def_cache = {}
     pipelines = []
     output_files = []
@@ -3659,6 +3744,9 @@ def assemble_execution_details(execution_id, main_item, config_row=None, include
         "executionStatus": main_item.get('executionStatus', ''),
         "executionStartDate": main_item.get('executionStartDate', ''),
         "executionStopDate": main_item.get('executionStopDate', ''),
+        # Set only on a run that waited in the workflow execution queue.
+        "queuedAt": main_item.get('queuedAt', ''),
+        "runStartDate": main_item.get('runStartDate', ''),
         "triggerType": main_item.get('triggerType', ''),
         "triggeredByUserId": main_item.get('triggeredByUserId', ''),
         "executionError": redact_log_text(main_item.get('executionError', '')),
@@ -4634,6 +4722,7 @@ def _release_locks_for_reconciled_terminal(execution_id, main_item, status):
     if released:
         logger.info(f"Released {released} lock row(s) of execution {execution_id} observed {status} "
                     f"outside VAMS")
+    eqm.release_slot_if_enabled(dynamodb, execution_id)
 
 
 def _log_search_window_start(main_item):
@@ -6222,6 +6311,9 @@ def _global_list_row(main_item, config_row=None):
         "executionStatus": main_item.get("executionStatus", ""),
         "executionStartDate": main_item.get("executionStartDate", ""),
         "executionStopDate": main_item.get("executionStopDate", ""),
+        # Set only on a run that waited in the workflow execution queue.
+        "queuedAt": main_item.get("queuedAt", ""),
+        "runStartDate": main_item.get("runStartDate", ""),
         "triggerType": main_item.get("triggerType", ""),
         "triggeredByUserId": main_item.get("triggeredByUserId", ""),
         "executionGroupId": main_item.get("executionGroupId", ""),
@@ -6819,6 +6911,11 @@ def permanent_delete_execution(event, execution_id):
         # Its outputs are still being copied into the asset, whatever its state machine reports.
         return validation_error(body={
             "message": "Execution is in progress; abort it before permanent delete."}, event=event)
+    if not main_item.get("executionStopDate") and status == eqm.EXECUTION_STATUS_QUEUED:
+        # Waiting in the workflow execution queue: it has no state machine yet, but it holds its queued row,
+        # its concurrency locks and a share of the queue counter, which only an abort gives back.
+        return validation_error(body={
+            "message": "Execution is in progress; abort it before permanent delete."}, event=event)
     if not main_item.get("executionStopDate") and status not in TERMINAL_STATUSES:
         arn = main_item.get("workflow_execution_arn", "")
         if arn:
@@ -6913,8 +7010,26 @@ def permanent_delete_execution(event, execution_id):
 # Abort-by-group
 # ---------------------------------------------------------------------------
 
-def _executions_in_group(group_id):
-    """All execution main rows in a group, via the sparse WorkflowExecutionsByGroupGSI (paginated)."""
+def _active_execution_filter():
+    """DynamoDB filter for a main row that has not finished: its status is not terminal, and its stop date
+    is blank. The status is the field every writer sets; a launched row (RUNNING or QUEUED) is written
+    with ``executionStopDate`` as the EMPTY STRING, so the attribute exists and ``attribute_not_exists``
+    alone would match no active row. A missing, null or empty stop date all count as not stopped; a real
+    timestamp counts as stopped. Matches the in-memory test used for each row (``not stop date and status
+    not in TERMINAL_STATUSES``)."""
+    stop_blank = (Attr("executionStopDate").not_exists()
+                  | Attr("executionStopDate").eq("")
+                  | Attr("executionStopDate").attribute_type("NULL"))
+    return ~Attr("executionStatus").is_in(list(TERMINAL_STATUSES)) & stop_blank
+
+
+def _executions_in_group(group_id, counts=None):
+    """Execution main rows in a group, via the sparse WorkflowExecutionsByGroupGSI (paginated).
+
+    With ``counts`` (a dict), the query leaves out finished rows (a stop date, or a terminal status; see
+    ``_active_execution_filter``) on the
+    DynamoDB side and adds how many it left out to ``counts["terminal"]``, so a repeated group abort does
+    not carry every row an earlier call finished back into the function. Without it, every row is returned."""
     main_table = dynamodb.Table(workflow_execution_database_v2)
     items = []
     kwargs = {
@@ -6922,9 +7037,14 @@ def _executions_in_group(group_id):
         "KeyConditionExpression": Key("executionGroupId").eq(group_id),
         "ScanIndexForward": False,
     }
+    if counts is not None:
+        kwargs["FilterExpression"] = _active_execution_filter()
+        counts.setdefault("terminal", 0)
     resp = main_table.query(**kwargs)
     while True:
         items.extend(resp.get("Items", []))
+        if counts is not None:
+            counts["terminal"] += max(0, int(resp.get("ScannedCount", 0)) - int(resp.get("Count", 0)))
         if "LastEvaluatedKey" not in resp:
             break
         kwargs["ExclusiveStartKey"] = resp["LastEvaluatedKey"]
@@ -6942,52 +7062,82 @@ def abort_group(event, group_id):
     (annotated with its `executionId`) are collected into top-level arrays of the same names, each
     present only when non-empty, so a group abort reports what it left running exactly as a single
     abort does."""
-    executions = _executions_in_group(group_id)
-    if not executions:
+    started_at = time.monotonic()
+    counts = {"terminal": 0}
+    executions = _executions_in_group(group_id, counts=counts)
+    if not executions and not counts.get("terminal"):
         return validation_error(status_code=404, body={"message": "No executions found for group"}, event=event)
 
     results = []
+    already_terminal = int(counts.get("terminal") or 0)
+    remaining = 0
     warnings = []
     not_abortable = []
     skipped_inaccessible = 0
     aborted_this_pass = 0
+    attempted = 0  # members an abort was tried on; the per-request cap counts these, not only the aborted
     more_remaining = False
-    for main_item in executions:
+    for index, main_item in enumerate(executions):
         execution_id = main_item.get("workflowExecutionId", "")
         if not execution_id:
+            continue
+        # A finished member (SKIPPED included) is counted, never listed and never aborted: a repeated call
+        # would otherwise list every member an earlier call finished again. The query already leaves most
+        # out; this check covers a row that finished while the query read it.
+        if main_item.get("executionStopDate") or main_item.get("executionStatus", "") in TERMINAL_STATUSES:
+            already_terminal += 1
             continue
         # Authorize BEFORE anything else so an inaccessible member never surfaces its id/status.
         allowed, _reason = authorize_abort(execution_id, main_item)
         if not allowed:
             skipped_inaccessible += 1
             continue
-        # Authorized: terminal members are reported (the caller can already see them via details). A
-        # SKIPPED member is terminal, so it is reported as skipped-terminal and never aborted, and the
-        # group call does not fail on it.
-        if main_item.get("executionStopDate") or main_item.get("executionStatus", "") in TERMINAL_STATUSES:
-            results.append({"executionId": execution_id, "status": "skipped-terminal"})
-            continue
         # Bound the number of (expensive, multi-round-trip) aborts per request. Once the cap is hit,
         # stop and signal moreRemaining so the caller re-invokes to continue — rather than risk a
         # 15-min Lambda timeout mid-group with no way to resume.
-        if aborted_this_pass >= MAX_GROUP_ABORT_PER_REQUEST:
+        if (attempted >= MAX_GROUP_ABORT_PER_REQUEST
+                or time.monotonic() - started_at >= GROUP_ABORT_TIME_BUDGET_SECONDS):
             more_remaining = True
+            # Active members this call did not reach, counted as the query returned them (access not
+            # checked), so the caller sees how far the group is from done.
+            remaining = len(executions) - index
             break
         resp = abort_execution(event, execution_id)
+        attempted += 1
+        member_body = {}
+        if resp.get("body"):
+            try:
+                member_body = json.loads(resp["body"])
+            except (TypeError, ValueError):
+                member_body = {}
+        if resp.get("statusCode") != 200:
+            # The member's abort failed: say so, with the reason it gave.
+            entry = {"executionId": execution_id, "status": "error"}
+            reason = member_body.get("message") if isinstance(member_body, dict) else None
+            if isinstance(reason, str) and reason:
+                entry["message"] = reason
+            results.append(entry)
+            continue
+        warnings.extend(f"{execution_id}: {warning}" for warning in member_body.get("warnings", []))
+        not_abortable.extend({"executionId": execution_id, **entry}
+                             for entry in member_body.get("notAbortable", []) if isinstance(entry, dict))
+        if member_body.get("aborted") is False:
+            # Not running when the abort reached it (finished on its own, or promoted and finished): nothing
+            # was aborted, so it is counted with the finished members and not listed.
+            already_terminal += 1
+            continue
         aborted_this_pass += 1
-        if resp.get("statusCode") == 200 and resp.get("body"):
-            member_body = json.loads(resp["body"])
-            warnings.extend(f"{execution_id}: {warning}" for warning in member_body.get("warnings", []))
-            not_abortable.extend({"executionId": execution_id, **entry}
-                                 for entry in member_body.get("notAbortable", []) if isinstance(entry, dict))
-        results.append({"executionId": execution_id,
-                        "status": "aborted" if resp.get("statusCode") == 200 else "error"})
-    message = {"groupId": group_id, "results": results}
+        results.append({"executionId": execution_id, "status": "aborted"})
+    # `results` lists only the members this call acted on (aborted or error), so a repeated call answers
+    # in bounded size; the counts say how the rest of the group stands.
+    message = {"groupId": group_id, "results": results, "abortedThisCall": aborted_this_pass,
+               "alreadyTerminalCount": already_terminal}
     if skipped_inaccessible:
         message["skippedInaccessibleCount"] = skipped_inaccessible
     if more_remaining:
         # More active, authorized members remain beyond this request's cap; re-invoke to continue.
         message["moreRemaining"] = True
+        message["remainingCount"] = remaining
     # AUDIT LOG: group abort — one call stops many runs. Each member's own abort is audited by
     # abort_execution, so this entry records the GROUP action: how many this pass stopped, how many were
     # withheld for access, and whether more remain beyond the per-request cap.

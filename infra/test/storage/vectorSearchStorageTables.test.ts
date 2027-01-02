@@ -233,7 +233,10 @@ describe("ResourceNamesBuilder publishes the vector table name", () => {
                 .reduce((n, [, keys]) => n + Object.keys(keys).length, 0);
             // The audit log queries table is built, and published, only when audit log search is
             // enabled; the EU Sovereign template turns it off.
-            const expected = name === "eusovereign" ? registered - 1 : registered;
+            // The workflow execution queue table's name is published whatever the queue switch says
+            // (a run still QUEUED when the queue is turned off is aborted through it).
+            const auditOff = name === "eusovereign" ? 1 : 0;
+            const expected = registered - auditOff;
             expect(published).toHaveLength(expected);
         }
     );

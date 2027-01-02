@@ -86,6 +86,14 @@ export const SECTIONS: Section[] = [
         order: 10,
     },
     {
+        id: "workflows",
+        label: "Workflow execution queue",
+        description:
+            "A run cap with a fair queue for workflow executions. Runs over the cap wait as QUEUED and start when a slot frees.",
+        advanced: true,
+        order: 10.5,
+    },
+    {
         id: "metadata",
         label: "Metadata schema auto-load",
         advanced: true,
@@ -128,7 +136,7 @@ const systemGenAi = (c: ConfigShape) =>
 function makeModelFields(
     basePath: string,
     label: string,
-    opts: { hasAutoTrigger: boolean }
+    opts: { hasAutoTrigger: boolean; help?: string }
 ): FieldMeta[] {
     const fields: FieldMeta[] = [
         {
@@ -137,6 +145,7 @@ function makeModelFields(
             input: "boolean",
             section: "pipelines-gpu",
             advanced: true,
+            ...(opts.help ? { help: opts.help } : {}),
         },
         {
             path: `${basePath}.autoRegisterWithVAMS`,
@@ -182,27 +191,46 @@ const GR00T = "app.pipelines.useNvidiaGr00t";
 const FOUNDATIONFLOW = "app.pipelines.useNvidiaFoundationFlow";
 const IMAGETO3D = "app.pipelines.useImageTo3d";
 
+/** The enable-field help of a Cosmos 2.x model deprecated in v2.8.0, naming its replacement. */
+function cosmos2Deprecated(replacement: string): string {
+    return (
+        "Deprecated in v2.8.0, planned for removal in v2.9.0; still deploys and runs. " +
+        `Use ${replacement} instead (see Migrating from Cosmos 2.x to Cosmos 3).`
+    );
+}
+
 const cosmosModelFields: FieldMeta[] = [
     ...makeModelFields(`${COSMOS}.modelsPredict.text2world2B_v2`, "Cosmos Text2World 2B", {
         hasAutoTrigger: false,
+        help: cosmos2Deprecated("Cosmos 3 Edge 4B (or Nano 16B)"),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.video2world2B_v2`, "Cosmos Video2World 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated(
+            "the Image-to-Video template of Cosmos 3 Edge 4B or the Video-to-Video template of Nano 16B"
+        ),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.text2world14B_v2`, "Cosmos Text2World 14B", {
         hasAutoTrigger: false,
+        help: cosmos2Deprecated("Cosmos 3 Nano 16B (or Super 64B)"),
     }),
     ...makeModelFields(`${COSMOS}.modelsPredict.video2world14B_v2`, "Cosmos Video2World 14B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated(
+            "the Video-to-Video template of Cosmos 3 Nano 16B (or Super Image2Video 64B)"
+        ),
     }),
     ...makeModelFields(`${COSMOS}.modelsTransfer.transfer2B`, "Cosmos Transfer 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("the Control-Signal Transfer template of Cosmos 3 Nano 16B"),
     }),
     ...makeModelFields(`${COSMOS}.modelsReason.reason2B`, "Cosmos Reason 2B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("Cosmos 3 Edge Reason 4B"),
     }),
     ...makeModelFields(`${COSMOS}.modelsReason.reason8B`, "Cosmos Reason 8B", {
         hasAutoTrigger: true,
+        help: cosmos2Deprecated("Cosmos 3 Nano Reason 16B"),
     }),
 ];
 
@@ -227,6 +255,18 @@ const cosmos3ModelFields: FieldMeta[] = [
             hasAutoTrigger: true,
         }
     ),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.edge4B`, "Cosmos 3 Edge 4B", {
+        hasAutoTrigger: true,
+        help: "One-GPU Cosmos 3 tier (L40S or A10G): text-to-video, text-to-image, image-to-video and reasoning.",
+    }),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.edgeReason4B`, "Cosmos 3 Edge Reason 4B", {
+        hasAutoTrigger: true,
+        help: "Reasoning (video or image in, text out) on one GPU, with a built-in workflow that takes one file. Shares the Edge 4B compute environment.",
+    }),
+    ...makeModelFields(`${COSMOS3}.modelsOmni.nanoReason16B`, "Cosmos 3 Nano Reason 16B", {
+        hasAutoTrigger: true,
+        help: "Reasoning (video or image in, text out) on four GPUs, with a built-in workflow that takes one file. Shares the Nano 16B compute environment.",
+    }),
 ];
 
 /**
@@ -2455,7 +2495,7 @@ const CORE_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "pipelines-gpu",
         advanced: true,
-        help: "Omnimodal world-model generation (Nano 16B, Super 64B). Requires VPC + GPU + internet.",
+        help: "Omnimodal world-model generation and reasoning (Edge 4B on one GPU, Nano 16B, Super 64B). Requires VPC + GPU + internet.",
     },
     {
         path: `${COSMOS3}.huggingFaceToken`,
@@ -2828,6 +2868,64 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "api-webui",
         advanced: true,
         help: "Registers http://localhost:3001 as a Cognito callback and logout URL so a locally run web front can complete a federated sign-in. The callback URLs are read only when Cognito SAML or OIDC federation is enabled. In every authentication mode it also admits http://localhost:3001 as a referer for the Amazon Location Service map key. Leave off for a deployment that serves real users.",
+    },
+
+    // ===== Workflow execution queue =====
+    {
+        path: "app.workflows.executionQueue.enabled",
+        label: "Workflow execution queue",
+        input: "boolean",
+        section: "workflows",
+        advanced: true,
+        help: "Caps the workflow runs in flight and queues the rest, fairly across assets. On by default in the commercial template; off in GovCloud and EU Sovereign until service availability is confirmed. Turning it on later counts only runs started afterwards.",
+    },
+    {
+        path: "app.workflows.executionQueue.maxInFlight",
+        label: "Queue: runs in flight (user runs)",
+        input: "number",
+        section: "workflows",
+        advanced: true,
+        min: 0,
+        help: "Most user runs in flight at once. 0 is unlimited. The default is a conservative placeholder; set it from a load measurement of your deployment.",
+    },
+    {
+        path: "app.workflows.executionQueue.systemMaxInFlight",
+        label: "Queue: runs in flight (system runs)",
+        input: "number",
+        section: "workflows",
+        advanced: true,
+        min: 0,
+        help: "Most system runs (shipped workflows that VAMS launches itself) in flight at once. 0 is unlimited.",
+    },
+    {
+        path: "app.workflows.executionQueue.maxQueued",
+        label: "Queue: most waiting runs per lane",
+        input: "number",
+        section: "workflows",
+        advanced: true,
+        min: 1,
+        help: "A launch past this answers 429 and the file-upload dispatcher tries again later.",
+    },
+    {
+        path: "app.workflows.executionQueue.maxQueueWaitHours",
+        label: "Queue: longest wait (hours)",
+        input: "number",
+        section: "workflows",
+        advanced: true,
+        min: 1,
+        help: "A run still queued after this long ends TIMED_OUT. Up to 168 (7 days).",
+    },
+    {
+        path: "app.workflows.executionQueue.fairness",
+        label: "Queue: fairness group",
+        input: "select",
+        section: "workflows",
+        advanced: true,
+        options: [
+            { value: "perAsset", label: "perAsset: one asset cannot starve the others" },
+            { value: "perWorkflow", label: "perWorkflow" },
+            { value: "none", label: "none: first in, first out" },
+        ],
     },
 
     // ===== Metadata schema auto-load =====

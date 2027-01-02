@@ -1231,6 +1231,7 @@ constant is a gate no command can name, and an extra one names a gate no deploym
 | `FEATURE_PHYSNA_ADDON` (`addon_constants.py`)     | `"PHYSNA_ADDON"`                  | Physna add-on features       |
 | `FEATURE_DEADLINECLOUD_PIPELINES`                 | `"DEADLINECLOUD_PIPELINES"`       | Deadline Cloud exec type     |
 | `FEATURE_ZIPDOWNLOADS`                            | `"ZIPDOWNLOADS"`                  | Download as Zip              |
+| `FEATURE_WORKFLOWQUEUE`                           | `"WORKFLOWQUEUE"`                 | Workflow execution queue     |
 | `FEATURE_AUDITLOGSEARCH`                          | `"AUDITLOGSEARCH"`                | Audit Log Search             |
 | `FEATURE_RUNTIMEBUCKETS`                          | `"RUNTIMEBUCKETS"`                | Run-time bucket registration |
 | `FEATURE_EDH_WORKSTATIONS` (`addon_constants.py`) | `"EDH_WORKSTATIONS"`              | EDH Workstations add-on      |

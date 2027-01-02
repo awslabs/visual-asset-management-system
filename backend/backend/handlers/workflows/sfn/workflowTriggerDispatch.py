@@ -44,6 +44,7 @@ from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
 from common.workflows import dispatchMetrics as dm
 from common.workflows import launchThrottle as lt
+from common.workflows import executionQueue as eq
 from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
@@ -333,7 +334,7 @@ def _lock_conflict_message(inner):
     return message if isinstance(message, str) and message in known else ""
 
 
-def _invoke_execute(workflow_database_id, workflow_id, body):
+def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0):
     """Invoke executeWorkflowV2 as SYSTEM_USER for one fired trigger. Returns True on a 200 launch.
     Best-effort: logs and returns False on any error (one workflow must not break the others); a
     connection that failed before delivery is sent again first (at most twice).
@@ -366,6 +367,12 @@ def _invoke_execute(workflow_database_id, workflow_id, body):
             logger.info(f"fileUpload trigger launched workflow {workflow_database_id}:{workflow_id}")
             _counters.add(dm.LAUNCHES_STARTED)
             return True
+        if status_code in (429, 503) and _is_queue_full(inner):
+            # The workflow execution queue is full: the launch is sent back to the dispatch queue with a
+            # delay, as a launch over its rate limit is, so an upload burst is not lost.
+            _defer_launch(workflow_database_id, workflow_id, body, defer_count, QUEUE_FULL_DEFER_REASON,
+                          dm.LAUNCHES_QUEUE_FULL_DEFERRED)
+            return False
         conflict = _lock_conflict_message(inner)
         if conflict:
             logger.info(
@@ -421,6 +428,47 @@ def _send_deferred_launch(queue_url, workflow_database_id, workflow_id, body, de
     if reason:
         kwargs["MessageAttributes"] = {"reason": {"DataType": "String", "StringValue": reason}}
     sqs_client.send_message(**kwargs)
+
+
+QUEUE_FULL_MESSAGE = "The workflow execution queue is full. Try again later."
+QUEUE_FULL_DEFER_REASON = "The workflow execution queue stayed full through every deferral."
+
+
+def _is_queue_full(inner):
+    """Whether an execute answer is the execution queue's 429 full or 503 busy answer (both are waits, not
+    failures). Matches on the answer's `code` field; a system-slot 429 carries neither code."""
+    try:
+        code = json.loads(inner.get("body") or "{}").get("code")
+    except (TypeError, ValueError, AttributeError):
+        return False
+    return code in (eq.QUEUE_FULL_ERROR_CODE, eq.QUEUE_BUSY_ERROR_CODE)
+
+
+def _defer_launch(workflow_database_id, workflow_id, body, defer_count, dead_letter_reason, counter):
+    """Send a launch back to the dispatch queue with a delay, or to the dead-letter queue once it has been
+    deferred MAX_RATE_DEFERS times. Best-effort: a failure is logged and the launch counted failed."""
+    workflow_key = f"{workflow_database_id}:{workflow_id}"
+    try:
+        if defer_count >= lt.MAX_RATE_DEFERS:
+            if not _dispatch_dlq_url:
+                raise RuntimeError("no dead-letter queue URL")
+            _send_deferred_launch(_dispatch_dlq_url, workflow_database_id, workflow_id, body, defer_count,
+                                  reason=dead_letter_reason)
+            _counters.add(dm.LAUNCHES_RATE_DEAD_LETTERED)
+            logger.warning(f"Launch of workflow {workflow_key} moved to the dead-letter queue after "
+                           f"{defer_count} deferrals")
+            return
+        if not _dispatch_queue_url:
+            raise RuntimeError("no dispatch queue URL")
+        delay = lt.defer_delay_seconds(defer_count, random.random)
+        _send_deferred_launch(_dispatch_queue_url, workflow_database_id, workflow_id, body, defer_count + 1,
+                              delay_seconds=delay)
+        _counters.add(counter)
+        logger.info(f"Launch of workflow {workflow_key} deferred {delay} s (deferral {defer_count + 1} of "
+                    f"{lt.MAX_RATE_DEFERS})")
+    except Exception as e:
+        logger.error(f"Could not defer the launch of workflow {workflow_key}: {e}")
+        _counters.add(dm.LAUNCHES_FAILED)
 
 
 def _admit_launch(workflow_database_id, workflow_id, body, defer_count=0):
@@ -525,11 +573,11 @@ def _replay_deferred_launch(descriptor, trigger_rows):
     # back here with the count it had; it starts again with a full budget, so one redrive launches the
     # backlog subject only to the caps (a backlog larger than the caps allow over the whole budget, about
     # an hour, goes to the dead-letter queue again and a further redrive continues it).
-    if descriptor.get("reason") == lt.RATE_DEFER_LIMIT_REASON:
+    if descriptor.get("reason"):
         defer_count = 0
     if not _admit_launch(workflow_database_id, workflow_id, body, defer_count):
         return 0
-    return 1 if _invoke_execute(workflow_database_id, workflow_id, body) else 0
+    return 1 if _invoke_execute(workflow_database_id, workflow_id, body, defer_count) else 0
 
 
 def _launch_matching_triggers(trigger_rows, resolved, version_id=""):

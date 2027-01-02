@@ -428,6 +428,7 @@ Output includes total count, list of enabled feature names, and last updated tim
 | `AUTHPROVIDER_EXTERNALOAUTHIDP` | External OAuth identity provider                                                  |
 | `DEADLINECLOUD_PIPELINES`       | AWS Deadline Cloud pipeline execution type                                        |
 | `ZIPDOWNLOADS`                  | Download as Zip (`vamscli zip-download` commands)                                 |
+| `WORKFLOWQUEUE`                 | Workflow execution queue: runs over the limit show `QUEUED`                       |
 | `AUDITLOGSEARCH`                | Audit Log Search (`vamscli audit` commands)                                       |
 | `RUNTIMEBUCKETS`                | Asset buckets registered at run time (`/buckets/register`, `/buckets/{bucketId}`) |
 
