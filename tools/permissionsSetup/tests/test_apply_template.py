@@ -79,3 +79,41 @@ def test_a_failed_deletion_is_incomplete_and_exits_1(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Status: Incomplete (failed: role deletion)" in out
     assert "Deletion complete." not in out
+
+
+# --- every shipped template loads and imports, with the usage metrics and favorites constraints ------
+
+TEMPLATES_DIR = TEMPLATE.parent
+# Constraint names (unsubstituted) each template must carry for usage metrics and favorites.
+FAVORITES_CONSTRAINTS = {
+    "database-admin.json": {"{{ROLE_NAME}}-api-routes-favorites"},
+    "database-user.json": {"{{ROLE_NAME}}-api-routes-favorites", "{{ROLE_NAME}}-api-routes-favorite"},
+    "database-readonly.json": {"{{ROLE_NAME}}-api-routes-favorites", "{{ROLE_NAME}}-api-routes-favorite"},
+    "global-readonly.json": {"{{ROLE_NAME}}-api-routes-favorites", "{{ROLE_NAME}}-api-routes-favorite"},
+}
+
+
+@pytest.mark.parametrize("template_name", sorted(p.name for p in TEMPLATES_DIR.glob("*.json")))
+def test_every_shipped_template_is_sent_whole_to_the_import(monkeypatch, template_name):
+    import json
+    sent = []
+
+    def run(cmd, **kwargs):
+        if cmd[1:5] == ["role", "constraint", "template", "import"]:
+            sent.append(json.loads(cmd[cmd.index("-j") + 1]))
+        return subprocess.CompletedProcess(cmd, 0, stdout='{"constraintsCreated": 1}', stderr="")
+
+    monkeypatch.setattr(apply_template.subprocess, "run", run)
+    variables = {"ROLE_NAME": "r1", "DATABASE_ID": "db1", "TAG_VALUE": "locked"}
+    apply_template.apply_template(
+        template_path=str(TEMPLATES_DIR / template_name), var_values=variables, profile=None, dry_run=False,
+        delete=False, assign_user=None, role_description=None, mfa_required=False)
+    assert len(sent) == 1
+    document = json.loads((TEMPLATES_DIR / template_name).read_text(encoding="utf-8"))
+    assert sent[0]["constraints"] == document["constraints"]
+    assert sent[0]["variableValues"] == variables
+    names = {c["name"] for c in sent[0]["constraints"]}
+    expected = FAVORITES_CONSTRAINTS.get(template_name, set())
+    assert expected <= names
+    if not expected:
+        assert not any("favorite" in name for name in names)

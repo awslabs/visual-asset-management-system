@@ -298,6 +298,14 @@ Searches by meaning. The query is embedded with the deployment's embedding model
 | `geoSearch`          | object        | --         | OpenSearch-only: [geospatial filter](#geospatial-search).                                                                                                                                                                                                                                            |
 | `tags`               | array[string] | --         | OpenSearch-only: keep hits carrying any of these tags (at most 500, each at most 256 characters).                                                                                                                                                                                                    |
 | `enrich`             | boolean       | `true`     | When an OpenSearch mode is enabled, merge the file index document (metadata fields, preview key) into a file hit's `_source`; an asset hit gets its asset's location from the asset index.                                                                                                           |
+| `favoritesOnly`      | boolean       | `false`    | Keep only hits of your own favorite assets. Read from the favorites table (at most the per-user limit, 5,000 by default) after the per-hit permission check; works without OpenSearch. `404` when usage metrics are turned off, `500` when the favorites could not be read.                          |
+| `includeMetrics`     | boolean       | `false`    | Add `isFavorite` (the asset's star; `null` when unreadable) and the usage counters (`num_um_*`, `date_um_*`; `null` when unreadable) to each hit of the returned page, read from the usage tables. Keys are absent when usage metrics are turned off.                                                |
+| `totalDownloadsMin`  | integer       | --         | Keep hits with at least this many downloads (no downloads reads as 0). `totalDownloadsMax` is the upper bound.                                                                                                                                                                                       |
+| `lastUploadFrom`     | string        | --         | Assets only (`entityTypes: ["asset"]`, else `400`): keep assets last uploaded on or after this ISO 8601 date or date-time. `lastUploadTo` is the upper bound (a date alone runs to the end of that day). An asset with no upload is left out.                                                        |
+
+The four usage fields are answered from the favorites and usage metrics tables, never from the index, so they work with or without OpenSearch. Cost per request: `favoritesOnly` is one query of your favorites per 1,000 (at most 5); a download or last-upload range is one batched read per 100 hits of the ranked answer (bounded by the search window); `includeMetrics` is one batched read per 100 hits of the returned page plus one favorites read per 100 distinct assets of the page. A failed counter or favorites read for a range or `favoritesOnly` is a `500`, never an unfiltered answer. Every field is optional and a request without them is answered as before.
+
+`favoritesOnly` and the usage ranges narrow the semantic matches the search already found; they do not search the whole catalog. Each searched database contributes its closest matches, `min(100, 2 × size)` files (50 with the default `size` of 25, and 100 in a database you may open only in part), and the filters keep those that qualify. So a filter can return fewer than `size` hits, or none, while more assets or files in the catalog meet it; use keyword search for a complete filtered list.
 
 The OpenSearch-only fields are applied, and hits enriched, only when an OpenSearch mode is enabled. They are applied to the index of `entityTypes`, as in [Advanced Search](#advanced-search): the file index for `file`, whose documents hold each file's own metadata and attributes, and the asset index for `asset`, whose documents hold the asset's own metadata, tags and location; an asset metadata filter therefore finds assets in asset mode and matches no file in file mode. In asset mode an enriched hit also carries its asset's location from the asset index, the fields the web app's Map view plots: `geo_MD_location`, and in `MD_` only the `location`, `latitude`, `lat`, `longitude`, `lon` and `long` keys (in any letter case). A file hit carries its own file's location with the rest of the file index document. Without OpenSearch they are ignored and the response carries an `opensearch:fields_ignored` warning. The hits still carry their location, read after the per-hit permission check from the asset's or file's own metadata records: `geo_MD_location` and, in `MD_`, only the `location`, `latitude`, `lat`, `longitude`, `lon` and `long` keys, for the first `size` hits of the answer (one read each, at most 100). A read that fails leaves its hit without a location and adds one `location:unavailable` warning; the geospatial filter (`geoSearch`) stays unavailable. They are validated like the [Advanced Search](#advanced-search) fields, so a malformed value is refused with `400`. When an OpenSearch mode is enabled and the request carries an OpenSearch-only constraint that the index cannot apply (the index cannot be reached, does not answer in time, or the query fails), the request fails with `503` instead of returning hits the constraint was not applied to. The OpenSearch reads are bounded by the same deadline as keyword search, 26.5 seconds after Amazon API Gateway received the request: none starts later than 26 seconds after that, each waits at most the time left for its connection and for its answer, and none is retried. A slow index (the first search after idle time can take 10 to 30 seconds) therefore costs the file details, with the `opensearch:enrichment_failed` warning, or fails a constrained request with `503`, instead of ending the request with API Gateway's `504`.
 
@@ -619,6 +627,12 @@ The `sort` field accepts an array of sort specifications. Each item can be a str
 When sorting by indexed fields, use the prefixed field names (e.g., `str_assetname`, `date_lastmodified`, `num_filesize`). Sorting on non-prefixed or text-analyzed fields may produce unexpected results.
 :::
 
+**Sort by usage:** the usage counter fields (see [Usage counters](#usage-counters)) sort like any numeric or date field. An asset or file with no recorded activity has no value and sorts last in both directions, and a field one index lacks (`num_um_fav_count` on the file index) sorts that index as if every record lacked it.
+
+```json
+"sort": [{"num_um_dl_count": {"order": "desc"}}]
+```
+
 Records equal on every sort key you give are ordered by their database ID, asset ID, archive state and, for files, file path, all ascending. The search adds these keys after your sort (a key your sort already names keeps your direction), so every record has one place in the order: following `from`/`size` pages lists each record once, also when records are re-indexed between pages without a change to the values they are sorted by. `POST /search/simple` sorts by `_score` with the same keys after it.
 
 ---
@@ -733,6 +747,30 @@ Fields typed `text + keyword` are analyzed text with a `.keyword` subfield that 
 | `str_s3_version_id` | text + keyword | S3 version ID.                                                                    |
 | `date_lastmodified` | date           | Last modification date.                                                           |
 | `geo_MD_location`   | geo_shape      | GeoJSON shape derived from metadata. See [Geospatial Search](#geospatial-search). |
+
+### Usage counters
+
+Both indexes carry the usage counters of each asset and file (`app.usageMetrics.enabled`). The values come from the usage metrics table and reach the index within about a minute of the change (the index sync collects changes for 60 seconds, then updates the documents); under a large burst they can lag further. The asset details page, the file manager and the list APIs read the table directly and are always current. Who acted last is never indexed. The v2.8.0 migration backfills each asset's and database's upload count and last upload from the file version history and then reindexes the search indexes (step `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/usage_search_reindex.py`), so search carries those upload fields and every counter held at that time. Download and viewer counts and dates are not backfilled: they start at the upgrade. A deployment that skips the migration reindex shows a counter in search from its first change after the upgrade, or after the next reindex. The counters of a file with a very long path (over about 1,000 bytes) reach search only at the next reindex.
+
+| Field                       | Index       | Type | Description                         |
+| --------------------------- | ----------- | ---- | ----------------------------------- |
+| `num_um_dl_count`           | asset, file | long | Standard downloads.                 |
+| `num_um_dl_filecount`       | asset       | long | Files delivered by those downloads. |
+| `date_um_dl_last`           | asset, file | date | Last standard download.             |
+| `num_um_dlviewer_count`     | asset, file | long | Viewer loads.                       |
+| `num_um_dlviewer_filecount` | asset       | long | Files delivered to viewers.         |
+| `date_um_dlviewer_last`     | asset, file | date | Last viewer load.                   |
+| `num_um_ul_count`           | asset       | long | Completed uploads.                  |
+| `date_um_ul_last`           | asset       | date | Last completed upload.              |
+| `num_um_wf_count`           | asset       | long | Workflow runs.                      |
+| `date_um_wf_last`           | asset       | date | Last workflow run.                  |
+| `num_um_fav_count`          | asset       | long | Users who starred the asset.        |
+
+A record with no activity has none of these fields. Filter with a range in a `filters` entry, for example `{"query_string": {"query": "num_um_fav_count:>=3"}}`.
+
+**Your favorites:** `"favoritesOnly": true` limits both indexes to your own favorite assets and their files. Your favorites are read when the search runs (never stored per user in the index), up to the per-user favorites limit. Your permissions still apply. With usage metrics turned off, a `favoritesOnly` search answers `404`. `"includeMetrics": true` adds `isFavorite` to each asset hit and, as the star of the file's parent asset, to each file hit (from the same per-page favorites read, no extra read per hit).
+
+**Total Downloads and Last Upload Date:** filter and sort on `num_um_dl_count` (assets and files) and `date_um_ul_last` (assets only), for example `{"query_string": {"query": "num_um_dl_count:[5 TO *]"}}` or `{"query_string": {"query": "date_um_ul_last:[\"2026-12-01\" TO \"2026-12-30\"]"}}`. An asset or file without downloads has no counter field and reads as zero: add `OR (*:* AND NOT _exists_:num_um_dl_count)` to a range that includes zero (`(num_um_dl_count:[* TO 5] OR (*:* AND NOT _exists_:num_um_dl_count))`) to keep those records. A search that mixes assets and files with a `date_um_ul_last` filter returns no files, so send `entityTypes: ["asset"]`. No new request field is needed.
 
 ### Metadata Fields
 

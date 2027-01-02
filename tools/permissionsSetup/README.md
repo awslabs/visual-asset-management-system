@@ -29,6 +29,8 @@ Pre-built JSON templates are located in `documentation/permissionsTemplates/`. F
 | `edh-user.json`                | —                               | EDH Workstations add-on: launch and manage your own workstations; no capacity reservation                                             |
 | `edh-admin.json`               | —                               | EDH Workstations add-on: everything in `edh-user.json` plus images, session oversight, capacity and the capacity reservation registry |
 
+**Existing roles and usage metrics and favorites.** Applying a template creates a new role with the current constraints; it does not change a role that already exists, and applying it again to an existing role adds a second copy of every constraint. The seeded `admin` and `basicReadOnly` roles get the favorites grants at the next deployment. A role built from an older Database Admin, Database User, Database Read-Only or Global Read-Only template needs the two favorites constraints added with `vamscli role constraint create`; the commands are in the upgrade guide section "v2.8.0 and later: permissions for usage metrics and favorites".
+
 `ROLE_NAME` is set from `--role-name`.
 
 ## Prerequisites
