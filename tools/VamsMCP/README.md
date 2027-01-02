@@ -186,17 +186,17 @@ write and destructive gates still apply inside a set. Each named set holds at mo
 30,000 characters of descriptions with every gate and add-on on, so it fits a client that lists at
 most 100 tools per connection.
 
-| Set          | Tools                                                                                                                                         |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs |
-| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, and running workflows                        |
-| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                     |
-| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                        |
-| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                        |
-| `edh`        | EDH Workstations add-on: workstations, catalog and container jobs                                                                             |
-| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                      |
-| `custom`     | The tools a fork adds in `custom_tools.py`                                                                                                    |
-| `all`        | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                      |
+| Set          | Tools                                                                                                                                                    |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `consumer`   | Read-only: databases, assets, files, metadata, versions, links, search, download links, workflows and runs, tags, comments, zip download jobs, core jobs |
+| `operator`   | `consumer` plus the writes and deletes of asset content, comments, subscriptions, zip downloads, core jobs, and running workflows                        |
+| `admin`      | Databases, tags, metadata schemas, pipelines, templates, workflows, triggers, executions, the subscription list, API keys                                |
+| `compliance` | Compliance: schemas, bindings, evaluations and sweeps, quarantine and exceptions, cascades, the compliance audit trail                                   |
+| `audit`      | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop`. Opt-in, see below                                   |
+| `edh`        | EDH Workstations add-on: workstations, catalog and container jobs                                                                                        |
+| `edh-admin`  | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances, settings                                                                 |
+| `custom`     | The tools a fork adds in `custom_tools.py`                                                                                                               |
+| `all`        | Every tool the gates allow, except the `audit` tools (the stdio default)                                                                                 |
 
 The `audit` set is opt-in on both transports: name it (`VAMS_MCP_TOOLSETS=consumer,audit`) and the four
 audit tools register. It is not part of `consumer`, `operator`, `admin` or `all`, because a search starts a
@@ -276,6 +276,9 @@ secrets** — just the command:
                 "check_subscription",
                 "list_zip_downloads",
                 "get_zip_download",
+                "list_job_kinds",
+                "list_jobs",
+                "get_job",
                 "list_compliance_schemas",
                 "get_compliance_schema",
                 "get_compliance_bindings",
@@ -394,6 +397,17 @@ CANCELLED), `progress` and, on failure, `errorMessage`. On a deployment without
 zip downloads (no `ZIPDOWNLOADS` feature switch in the vamscli profile, or the
 API's 404) every zip tool returns `error_type` `ZipDownloadDisabledError` with
 "Zip downloads are not available for this deployment".
+
+Jobs (the core Jobs API): `list_job_kinds`, `list_jobs`, `get_job`. A job is one unit of
+asynchronous work of a registered kind, with one state (QUEUED, RUNNING, SUCCEEDED, FAILED,
+CANCELLED, EXPIRED). `list_job_kinds` returns each kind the caller may use with its `paramsSchema`
+(empty until a kind is registered). `list_jobs` lists the caller's own jobs, newest first, and takes
+`kind`, `state`, `database_id` (alone, or with `asset_id`) as filters; it is paginated like every other
+list. With `all_users=True` (`database_id` required) it lists every user's jobs for that database or asset, each with
+`ownerUserId`; the API allows it only to a role granted that route that may also read the asset, and
+the tool never decides that itself. `get_job` reads one of the caller's own jobs; another user's job,
+an unknown id and a hidden kind all answer "Job not found". The zip download tools above keep their
+own routes.
 
 Audit log search (the opt-in `audit` set): `vams_audit_groups`, `vams_audit_search`,
 `vams_audit_results`, `vams_audit_stop`. `vams_audit_groups` lists the log groups the caller may search,
@@ -855,6 +869,17 @@ in both directions (the API Gateway authorizer cache for 30 seconds and the
 authorizer's API key record cache for 15 seconds): a disabled key can keep working
 for up to about 45 seconds, and a re-enabled key can stay refused for as long.
 
+Jobs: `create_job`, `get_job_output_url`. `create_job` takes a `kind` and the kind's `params` (the kind sets the size limit),
+creates a job owned by the caller and returns it (usually QUEUED or RUNNING); follow it with
+`get_job`. A refusal names up to five `field: reason` pairs. `JobLimitError` ("Too many open jobs")
+means the caller already holds the most open jobs of that kind, which retrying does not clear. A job
+can start billed compute, so keep `create_job` out of `autoApprove`.
+`get_job_output_url` takes a `job_id` and an `output_id` (an `id` in the job's `outputs`, read with
+`get_job`) and returns a presigned `url` with `expiresInSeconds`. The URL is a bearer credential and
+lands in the transcript, so the tool is write tier and stays out of `autoApprove`. The API decides
+who may ask (the job's owner, or a reader with the shared view), and the job's kind checks the output
+again; an unknown job, an unreadable job and an unknown output all answer "Job output not found".
+
 Zip downloads: `create_zip_download`, `get_zip_download_url`.
 
 `create_zip_download` selects with `files` (asset-relative paths; `PATH@VERSIONID`
@@ -1014,6 +1039,11 @@ listing tools never return deleted comments and the routes' `showDeleted` flag
 is ignored, so it is unrecoverable from an agent's position. `delete_metadata_schema` is not
 reversible and has no archived state; metadata already stored against the schema
 is left in place, unvalidated.
+
+Jobs: `cancel_job` stops one of the caller's own open jobs and is not reversible. A kind that
+cancels at once ends CANCELLED; for the others the job stays open with `cancelRequestedAt` set until
+the backend confirms, so poll `get_job`. "Job cannot be cancelled" means it already ended or its
+kind cannot be cancelled.
 
 Zip downloads: `cancel_zip_download`, `delete_zip_download`. Both use the one
 DELETE route, which cancels an active job and deletes a finished one, so each tool

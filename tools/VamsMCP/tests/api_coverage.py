@@ -70,6 +70,12 @@ TOOLS = {
     "get_zip_download_url": ("get_zip_download_url",),
     "cancel_zip_download": ("cancel_zip_download",),
     "delete_zip_download": ("delete_zip_download",),
+    "list_job_kinds": ("list_job_kinds",),
+    "list_jobs": ("list_jobs",),
+    "get_job": ("get_job",),
+    "create_job": ("create_job",),
+    "cancel_job": ("cancel_job",),
+    "get_job_output_url": ("get_job_output_url",),
     "download_asset_files_bulk": ("generate_download_urls_bulk",),
     # --- Asset versions ---
     "get_asset_versions": ("find_and_summarize", "list_asset_versions"),
@@ -293,12 +299,6 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
-    # Core jobs (#3343 CLI); the tools arrive in #3344 and move these entries to TOOLS.
-    "list_job_kinds": "the job kinds the caller may use, with each params schema (list_jobs / create_job tools follow)",
-    "list_jobs": "the caller's jobs, or one asset's jobs of every user with all_users",
-    "get_job": "one of the caller's own jobs",
-    "create_job": "create a job of a registered kind",
-    "cancel_job": "stop one of the caller's own jobs",
     "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",
