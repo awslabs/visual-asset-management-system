@@ -758,7 +758,7 @@ export class AssetDataCatalogConstruct extends Construct {
         addIamNagSuppressions(jobRole, [
             {
                 id: "AwsSolutions-IAM5",
-                reason: "The deployment key's data-key and re-encrypt actions, only through Amazon S3 and Amazon DynamoDB.",
+                reason: "The deployment key's data-key and re-encrypt actions, only through Amazon S3 (the job role has no DynamoDB access).",
                 appliesTo: [{ regex: "/^Action::kms:(.*)\\*$/g" }],
             },
         ]);
