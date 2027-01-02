@@ -103,7 +103,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Key fixes:**
 
--   **Pipelines** NVIDIA Cosmos Predict 2.5 Video-to-World converts `.mov` inputs to MP4 and normalizes upper-case input extensions on the local copy before inference, preserving the original S3 key. If conversion fails, the error asks for an MP4 input. (issue #3367)
+-   **Cosmos Predict 2.5 `.mov` and upper-case inputs** — NVIDIA Cosmos Predict 2.5 Video-to-World converts `.mov` inputs to MP4 and normalizes upper-case input extensions on the local copy before inference, preserving the original S3 key. If conversion fails, the error asks for an MP4 input (issue #3367)
 -   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration (issue #3018)
 -   **Many bucket registrations in one deployment** — A deployment that retires, adopts or reports many asset bucket registrations at once no longer fails on CloudFormation's 4,096-byte custom resource response limit; a shortened report says how many entries it left out, and the function log names each (issue #3036)
 -   **Disabled NVIDIA Cosmos family deploys nothing** — With `useNvidiaCosmos.enabled` off and Cosmos 3 on, a Cosmos Transfer, Reason or Predict model flag left on no longer deploys its pipeline or image build (issue #3171)
