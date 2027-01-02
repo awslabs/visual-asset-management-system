@@ -1878,18 +1878,26 @@ class TestReconcile:
         assert len(seen) == RECONCILE_MAX_PER_LIST == 3
 
     def test_a_slow_kind_is_cut_off_at_its_timeout(self, table):
+        import threading
         clock = Clock()
+        release = threading.Event()
+        finished = []
 
         def slow(job):
-            time.sleep(2)
+            # Blocks until the test lets it go, so the call returning first proves the cut-off without a
+            # wall-clock bound that a loaded host could break.
+            release.wait(30)
+            finished.append(1)
             return {"state": states.SUCCEEDED}
         service = make_service(table, [make_kind(reconcile=slow, reconcile_timeout_seconds=0.2)], clock)
         job = create(service)
         clock.now += 100
-        started = time.monotonic()
-        view = service.get_job(ctx(), job["jobId"])
-        assert time.monotonic() - started < 1.5
-        assert view["state"] == states.QUEUED
+        try:
+            view = service.get_job(ctx(), job["jobId"])
+            assert finished == []  # the kind was still running when the call answered
+            assert view["state"] == states.QUEUED
+        finally:
+            release.set()
 
     def test_the_time_budget_stops_reconciling_the_rest_of_the_page(self, table):
         clock = Clock()
