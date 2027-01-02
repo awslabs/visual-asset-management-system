@@ -18,9 +18,11 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 import click
 
 from ...addon_constants import (
-    DATA_CATALOG_ADDON_DISABLED_MESSAGE, DATA_CATALOG_IDENT_PATTERN, DATA_CATALOG_MAX_PAGE_SIZE,
-    DATA_CATALOG_MAX_QUERY_LIMIT, DATA_CATALOG_MAX_SELECT_COLUMNS, DATA_CATALOG_MAX_WHERE_ARGS,
-    DATA_CATALOG_TABLE_PATTERN, FEATURE_ASSET_DATA_CATALOG_ADDON,
+    DATA_CATALOG_ADDON_DISABLED_MESSAGE, DATA_CATALOG_AGGREGATE_FUNCTIONS, DATA_CATALOG_ALIAS_PATTERN,
+    DATA_CATALOG_BUCKET_UNITS, DATA_CATALOG_BUCKETS_OVER_LIMIT_WARNING, DATA_CATALOG_IDENT_PATTERN,
+    DATA_CATALOG_MAX_BUCKET_WIDTH, DATA_CATALOG_MAX_PAGE_SIZE, DATA_CATALOG_MAX_QUERY_LIMIT,
+    DATA_CATALOG_MAX_SELECT_COLUMNS, DATA_CATALOG_MAX_WHERE_ARGS, DATA_CATALOG_TABLE_PATTERN,
+    FEATURE_ASSET_DATA_CATALOG_ADDON,
 )
 from ...utils.addon.data_catalog_exceptions import (
     DataCatalogAPIError, DataCatalogBytesBudgetExceededError, DataCatalogConcurrencyLimitError,
@@ -50,6 +52,11 @@ MAX_QUERY_LIMIT = DATA_CATALOG_MAX_QUERY_LIMIT
 MAX_PAGE_SIZE = DATA_CATALOG_MAX_PAGE_SIZE
 
 _IDENT = re.compile(DATA_CATALOG_IDENT_PATTERN)
+_ALIAS = re.compile(DATA_CATALOG_ALIAS_PATTERN)
+_INTEGER_TEXT = re.compile(r"^[1-9][0-9]*$")
+
+# The alias the `--bucket` shorthand gives the bucket start column.
+BUCKET_ALIAS = "bucket_start"
 _TABLE = re.compile(DATA_CATALOG_TABLE_PATTERN)
 _CLAUSE = re.compile(
     r"^\s*(" + DATA_CATALOG_IDENT_PATTERN.strip("^$") + r")\s*(<=|>=|!=|=|<|>)\s*(.+?)\s*$")
@@ -117,6 +124,67 @@ def compile_where(clauses: List[str]) -> Dict[str, Any]:
         raise click.BadParameter(f"--where takes at most {MAX_WHERE_CLAUSES} clauses; use --json-input for more")
     compiled = [_clause(text) for text in clauses]
     return compiled[0] if len(compiled) == 1 else {"kind": "and", "args": compiled}
+
+
+def _bucket_projection(text: str) -> Dict[str, Any]:
+    """`--bucket <column>:<size>`: a width (an integer in the column's own unit, for example nanoseconds for
+    `log_time_ns`) for an integer column, or one of second, minute, hour, day for a timestamp column."""
+    column, _, size = (text or "").partition(":")
+    column, size = column.strip(), size.strip()
+    units = ", ".join(DATA_CATALOG_BUCKET_UNITS)
+    if not _IDENT.match(column) or not size:
+        raise click.BadParameter(
+            f"--bucket takes <column>:<width> for an integer time column or <column>:<unit> ({units}) for a "
+            "timestamp column, for example log_time_ns:1000000000 or ts:hour")
+    if size in DATA_CATALOG_BUCKET_UNITS:
+        return {"kind": "bucket", "ref": {"column": column}, "unit": size, "as": BUCKET_ALIAS}
+    if not _INTEGER_TEXT.match(size) or int(size) > DATA_CATALOG_MAX_BUCKET_WIDTH:
+        raise click.BadParameter(
+            f"The --bucket width must be a whole number from 1 to {DATA_CATALOG_MAX_BUCKET_WIDTH} in the column's "
+            f"own unit, or one of {units} for a timestamp column")
+    return {"kind": "bucket", "ref": {"column": column}, "width": int(size), "as": BUCKET_ALIAS}
+
+
+def _alias_part(name: str) -> str:
+    return re.sub(r"([A-Z])", lambda m: "_" + m.group(1).lower(), name)
+
+
+def _aggregate_projection(text: str) -> Dict[str, Any]:
+    """`--agg <function>:<column>`, named `<function>_<column>` (for example avg_ax); `count:*` counts rows."""
+    fn, _, column = (text or "").partition(":")
+    fn, column = fn.strip(), column.strip()
+    names = ", ".join(DATA_CATALOG_AGGREGATE_FUNCTIONS)
+    if fn not in DATA_CATALOG_AGGREGATE_FUNCTIONS or not (column == "*" or _IDENT.match(column)):
+        raise click.BadParameter(f"--agg takes <function>:<column> with function one of {names}, for example avg:ax")
+    if column == "*":
+        if fn != "count":
+            raise click.BadParameter("Only count takes * (count:*); every other function names a column")
+        return {"kind": "aggregate", "fn": "count", "as": "count_rows"}
+    alias = f"{_alias_part(fn)}_{column}".replace("__", "_")
+    if not _ALIAS.match(alias):
+        raise click.BadParameter(f"The column name in --agg {text!r} is too long for a result name; use --json-input")
+    return {"kind": "aggregate", "fn": fn, "ref": {"column": column}, "as": alias}
+
+
+def build_bucket_query(table: str, bucket: str, aggregates: List[str], select: Optional[str], where: List[str],
+                       limit: Optional[int]) -> Dict[str, Any]:
+    """The aggregate query for `--bucket`: one row per time bucket (and per value of each `--select` column),
+    each `--agg` per bucket, ordered by the bucket. The bucket groups itself; the `--select` columns are grouped."""
+    if not aggregates:
+        raise click.BadParameter("--bucket needs at least one --agg, for example --agg avg:ax")
+    query = build_shorthand_query(table, select, where, "aggregate", limit)
+    series = query.pop("select", [])
+    projections = [*series, _bucket_projection(bucket), *(_aggregate_projection(text) for text in aggregates)]
+    if len(projections) > MAX_SELECT_COLUMNS:
+        raise click.BadParameter(f"A query has at most {MAX_SELECT_COLUMNS} columns; use --json-input")
+    names = [item["as"] for item in projections if "as" in item]
+    if len(names) != len(set(names)):
+        raise click.BadParameter("Two --agg options give the same result name; give each function and column once")
+    query["select"] = projections
+    if series:
+        query["groupBy"] = [item["ref"] for item in series]
+    query["orderBy"] = [{"alias": BUCKET_ALIAS, "direction": "asc"}]
+    return query
 
 
 def build_shorthand_query(table: str, select: Optional[str], where: List[str],
@@ -290,6 +358,9 @@ def _format_query_status(body: Dict[str, Any]) -> str:
         lines.append(f"Message: {body['message']}")
     for warning in body.get("warnings") or []:
         lines.append(f"Warning: {warning}")
+        if warning == DATA_CATALOG_BUCKETS_OVER_LIMIT_WARNING:
+            lines.append("  The time range holds more buckets than the limit returns, so the last ones are cut. "
+                         "Choose a wider --bucket or a shorter range.")
     return "\n".join(lines)
 
 
@@ -420,6 +491,14 @@ def _finish_query(body: Dict[str, Any], json_output: bool) -> None:
 @click.option("--mode", type=click.Choice(["rows", "aggregate", "files"]), default=None,
               help="Query mode; `files` lists matching asset files for `query resolve`")
 @click.option("--limit", type=click.IntRange(1, MAX_QUERY_LIMIT), default=None, help="Most rows to return")
+@click.option("--bucket", default=None,
+              help="One row per time bucket: <column>:<width> for an integer time column (the width in the "
+                   "column's own unit, for example log_time_ns:1000000000 for one second) or <column>:<unit> "
+                   "(second, minute, hour or day) for a timestamp column. Needs --agg; --select names the series "
+                   "columns")
+@click.option("--agg", "aggregates", multiple=True,
+              help="With --bucket: <function>:<column>, function one of count, countDistinct, sum, min, max, avg "
+                   "(count:* counts rows). Repeat it; each result is named <function>_<column>")
 @click.option("--json-input", default=None, help="The query as a JSON string or the path of a JSON file")
 @click.option("--wait", is_flag=True, help="Poll until the query ends, then show its final status")
 @click.option("--timeout", type=click.IntRange(1), default=DEFAULT_WAIT_TIMEOUT_SECONDS, show_default=True,
@@ -427,17 +506,26 @@ def _finish_query(body: Dict[str, Any], json_output: bool) -> None:
 @_add_on_command
 def start(ctx: click.Context, database_id: str, asset_id: Optional[str], table: Optional[str],
           select: Optional[str], where: Tuple[str, ...], mode: Optional[str], limit: Optional[int],
-          json_input: Optional[str], wait: bool, timeout: int, json_output: bool):
+          bucket: Optional[str], aggregates: Tuple[str, ...], json_input: Optional[str], wait: bool, timeout: int,
+          json_output: bool):
     """Start a catalog query on one asset, or on a database's cataloged assets.
 
     Give the query as --json-input (the query DSL) or build a simple one with --table, --select
     and --where. No command sends SQL. A query is billed for the data it scans.
     """
-    shorthand = table is not None or select is not None or bool(where) or mode is not None or limit is not None
+    shorthand = (table is not None or select is not None or bool(where) or mode is not None or limit is not None
+                 or bucket is not None or bool(aggregates))
     if json_input is not None and shorthand:
-        raise click.BadParameter("Use either --json-input or --table with --select, --where, --mode and --limit")
+        raise click.BadParameter(
+            "Use either --json-input or --table with --select, --where, --mode, --limit, --bucket and --agg")
+    if aggregates and bucket is None:
+        raise click.BadParameter("--agg goes with --bucket; for other summaries use --json-input")
+    if bucket is not None and mode not in (None, "aggregate"):
+        raise click.BadParameter("--bucket makes an aggregate query; leave out --mode or give --mode aggregate")
     if json_input is not None:
         document = parse_json_input(json_input)
+    elif table is not None and bucket is not None:
+        document = build_bucket_query(table, bucket, list(aggregates), select, list(where), limit)
     elif table is not None:
         document = build_shorthand_query(table, select, list(where), mode, limit)
     else:

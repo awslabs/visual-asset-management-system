@@ -101,6 +101,14 @@ DATA_CATALOG_MAX_QUERY_LIMIT = 10000  # MAX_QUERY_LIMIT
 DATA_CATALOG_MAX_PAGE_SIZE = 1000  # MAX_RESULTS_PAGE_SIZE
 DATA_CATALOG_IDENT_PATTERN = r"^[a-z_][a-z0-9_]{0,127}$"  # _DSL_IDENT, with `$` for `\Z`
 DATA_CATALOG_TABLE_PATTERN = r"^[a-z][a-z0-9_]{0,62}$"  # _DSL_TABLE, with `$` for `\Z`
+DATA_CATALOG_ALIAS_PATTERN = r"^[a-z][a-z0-9_]{0,62}$"  # the projection alias (`as`), with `$` for `\Z`
+# The time-bucket projection (DataCatalogBucketProjectionModel): a width on an integer column, at most
+# MAX_BUCKET_WIDTH, or one of BUCKET_UNITS on a timestamp column; at most MAX_BUCKET_PROJECTIONS per query.
+DATA_CATALOG_MAX_BUCKET_WIDTH = 2 ** 53  # MAX_BUCKET_WIDTH
+DATA_CATALOG_BUCKET_UNITS = ("second", "minute", "hour", "day")  # BUCKET_UNITS
+DATA_CATALOG_AGGREGATE_FUNCTIONS = ("count", "countDistinct", "sum", "min", "max", "avg")
+# The start answer's warning when a timeRange on the bucket column spans more buckets than the limit returns.
+DATA_CATALOG_BUCKETS_OVER_LIMIT_WARNING = "buckets:overLimit"  # BUCKETS_OVER_LIMIT_WARNING
 
 # The refusal a data-catalog command or MCP tool answers when its switch is absent from the profile's
 # login-time snapshot. Shared so both surfaces say the same thing.
