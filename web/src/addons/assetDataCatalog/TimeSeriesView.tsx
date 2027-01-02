@@ -46,6 +46,8 @@ import {
 } from "./constants";
 import type { DataCatalogScope } from "./DataCatalogPanel";
 import TimeSeriesPlot, { type PlotHandle } from "./TimeSeriesPlot";
+import type { PlayheadClock } from "../../visualizerPlugin/core/playheadClock";
+import { usePlayhead } from "../../visualizerPlugin/core/playheadContext";
 import {
     defaultTimeAxisColumn,
     groupColumns,
@@ -146,6 +148,11 @@ export interface TimeSeriesViewProps {
     /** Names of the assets of a database query's lines; an id without a name shows as the id. */
     assetNames?: Record<string, { name?: string }>;
     requestAssetNames?: (assetIds: string[]) => void;
+    /**
+     * The page's shared playhead (#3274). Defaults to the clock of an enclosing PlayheadProvider;
+     * pass null to opt out. With no clock the view is unchanged.
+     */
+    clock?: PlayheadClock | null;
 }
 
 /**
@@ -160,7 +167,10 @@ export default function TimeSeriesView({
     initial,
     assetNames,
     requestAssetNames,
+    clock: clockProp,
 }: TimeSeriesViewProps): JSX.Element {
+    const contextClock = usePlayhead();
+    const clock = clockProp === undefined ? contextClock : clockProp;
     const assetId = scope.kind === "asset" ? scope.assetId : undefined;
     const queryScope = { databaseId: scope.databaseId, assetId };
     const { loading, failed, can, userId } = useAllowedRoutes(queryScope);
@@ -949,6 +959,7 @@ export default function TimeSeriesView({
                                     view={view}
                                     onZoom={(from, to) => moveView(from, to)}
                                     ariaLabel={summaryText(model, visible, unit)}
+                                    clock={clock}
                                 />
                                 <Box color="text-body-secondary" data-testid="timeseries-caption">
                                     {`Showing ${model.bucketCount.toLocaleString(

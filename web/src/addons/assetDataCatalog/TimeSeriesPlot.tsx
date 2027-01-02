@@ -33,6 +33,12 @@ import {
     resolveColor,
 } from "../../visualizerPlugin/viewers/TimeseriesChartViewerPlugin/chartTheme";
 import { formatValue, type PlotSeries, type SeriesModel } from "./timeSeriesModel";
+import {
+    nsToSeconds,
+    secondsToNs,
+    type PlayheadClock,
+    type PlayheadState,
+} from "../../visualizerPlugin/core/playheadClock";
 
 export const SERIES_PALETTE = [
     colorChartsPaletteCategorical1,
@@ -81,12 +87,20 @@ interface Props {
     /** The user selected a span on the plot (a drag), wheel-zoomed or used a key. */
     onZoom(fromMs: number, toMs: number): void;
     ariaLabel: string;
+    /**
+     * The page's shared playhead (#3274). The plot draws its time as a cursor line, and a click
+     * on the plot or the arrow keys move it. Absent: the plot is unchanged.
+     */
+    clock?: PlayheadClock | null;
 }
+
+/** The id the plot publishes under, so it can ignore its own echo. */
+export const PLAYHEAD_SOURCE = "timeseries";
 
 const formatTime = (seconds: number): string => new Date(seconds * 1000).toISOString();
 
 const TimeSeriesPlot = forwardRef<PlotHandle, Props>(function TimeSeriesPlot(
-    { model, visibleKeys, view, onZoom, ariaLabel },
+    { model, visibleKeys, view, onZoom, ariaLabel, clock },
     ref
 ) {
     const host = useRef<HTMLDivElement>(null);
@@ -96,6 +110,42 @@ const TimeSeriesPlot = forwardRef<PlotHandle, Props>(function TimeSeriesPlot(
     const [themeVersion, setThemeVersion] = useState(0);
     const [hover, setHover] = useState<{ index: number; left: number; top: number } | null>(null);
     const colorsRef = useRef<string[]>([]);
+    const playheadRef = useRef<number | null>(null);
+    const seekRef = useRef<((seconds: number) => void) | undefined>(undefined);
+    seekRef.current = clock
+        ? (seconds: number) => clock.seek(secondsToNs(seconds), PLAYHEAD_SOURCE)
+        : undefined;
+    const viewRef = useRef(view);
+    viewRef.current = view;
+
+    // Moving the playhead redraws the line only: no React state, the plot is not rebuilt.
+    useEffect(() => {
+        if (!clock) {
+            playheadRef.current = null;
+            return undefined;
+        }
+        const read = (state: PlayheadState) => {
+            playheadRef.current = state.range ? nsToSeconds(state.time) : null;
+        };
+        read(clock.getState());
+        plotRef.current?.redraw(false, false);
+        return clock.subscribe((state) => {
+            read(state);
+            plotRef.current?.redraw(false, false);
+        });
+    }, [clock]);
+
+    // The first plot on a page with a clock tells the clock the extent of its data.
+    useEffect(() => {
+        if (!clock || model.x.length === 0) return;
+        const first = model.x[0];
+        const last = model.x[model.x.length - 1];
+        if (Number.isFinite(first) && Number.isFinite(last) && last >= first)
+            clock.setRangeIfUnset(
+                { start: secondsToNs(first), end: secondsToNs(last) },
+                PLAYHEAD_SOURCE
+            );
+    }, [clock, model]);
 
     useEffect(() => {
         const observer = new MutationObserver(() => setThemeVersion((v) => v + 1));
@@ -171,6 +221,24 @@ const TimeSeriesPlot = forwardRef<PlotHandle, Props>(function TimeSeriesPlot(
                 bands,
                 cursor: { drag: { x: true, y: false, setScale: false } },
                 hooks: {
+                    draw: [
+                        (u) => {
+                            const at = playheadRef.current;
+                            if (at === null || !Number.isFinite(at)) return;
+                            const x = u.valToPos(at, "x", true);
+                            if (x < u.bbox.left || x > u.bbox.left + u.bbox.width) return;
+                            const ctx = u.ctx;
+                            ctx.save();
+                            ctx.strokeStyle = text;
+                            ctx.lineWidth = 2 * (window.devicePixelRatio || 1);
+                            ctx.setLineDash([]);
+                            ctx.beginPath();
+                            ctx.moveTo(x, u.bbox.top);
+                            ctx.lineTo(x, u.bbox.top + u.bbox.height);
+                            ctx.stroke();
+                            ctx.restore();
+                        },
+                    ],
                     setCursor: [
                         (u) => {
                             const index = u.cursor.idx;
@@ -221,7 +289,22 @@ const TimeSeriesPlot = forwardRef<PlotHandle, Props>(function TimeSeriesPlot(
             );
         };
         element.addEventListener("wheel", onWheel, { passive: false });
+        // A click (not a drag) moves the shared playhead.
+        let downX: number | null = null;
+        const over = plot.over ?? element;
+        const onDown = (event: MouseEvent) => {
+            downX = event.clientX;
+        };
+        const onClick = (event: MouseEvent) => {
+            if (!seekRef.current || downX === null || Math.abs(event.clientX - downX) >= 4) return;
+            const rect = over.getBoundingClientRect();
+            seekRef.current(plot.posToVal(event.clientX - rect.left, "x"));
+        };
+        over.addEventListener("mousedown", onDown);
+        over.addEventListener("click", onClick);
         return () => {
+            over.removeEventListener("mousedown", onDown);
+            over.removeEventListener("click", onClick);
             element.removeEventListener("wheel", onWheel);
             observer?.disconnect();
             plot.destroy();
@@ -229,11 +312,35 @@ const TimeSeriesPlot = forwardRef<PlotHandle, Props>(function TimeSeriesPlot(
         };
     }, [model, shown, view.from, view.to, themeVersion]);
 
+    const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+        const seek = seekRef.current;
+        if (!seek) return;
+        const from = viewRef.current.from / 1000;
+        const to = viewRef.current.to / 1000;
+        const at = playheadRef.current ?? from;
+        const step = (to - from) * (event.shiftKey ? 0.1 : 0.01);
+        let next: number | null = null;
+        if (event.key === "ArrowLeft") next = at - step;
+        else if (event.key === "ArrowRight") next = at + step;
+        else if (event.key === "Home") next = from;
+        else if (event.key === "End") next = to;
+        if (next === null) return;
+        event.preventDefault();
+        seek(Math.min(to, Math.max(from, next)));
+    };
     const tip = hover && model.x[hover.index] !== undefined ? hover : null;
     return (
         <div
             style={{ ...CHART_SURFACE_STYLE, position: "relative", minHeight: 240 }}
             data-testid="timeseries-view-plot"
+            tabIndex={clock ? 0 : undefined}
+            role={clock ? "group" : undefined}
+            aria-label={
+                clock
+                    ? "Chart with a shared playhead. Left and right arrow keys move it, Shift for larger steps, Home and End go to the window edges."
+                    : undefined
+            }
+            onKeyDown={clock ? onKeyDown : undefined}
         >
             <div ref={host} role="img" aria-label={ariaLabel} style={{ minHeight: 240 }} />
             {tip && (
