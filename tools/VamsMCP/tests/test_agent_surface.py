@@ -28,6 +28,7 @@ ALL_SWITCHES = [
     "AUTHPROVIDER_COGNITO",
     addon_constants.FEATURE_EDH_WORKSTATIONS,
     addon_constants.FEATURE_ASSET_DATA_CATALOG_ADDON,
+    addon_constants.FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS,
     "AUDITLOGSEARCH",
 ]
 
@@ -82,6 +83,7 @@ COMPUTE_TOOLS = {
     "stop_edh_admin_instance", "submit_edh_container_job", "start_edh_ami_recipe_build",
     "deactivate_edh_admin_instance", "kill_edh_container_job",
     "reprocess_asset_data_catalog", "cancel_data_catalog_query",
+    "start_data_catalog_ros2_job", "cancel_data_catalog_ros2_job",
     "create_zip_download", "cancel_zip_download",
     # A compliance evaluation runs the schema's pipeline rules as workflow executions; a binding
     # change under automatic evaluation queues the evaluations of the assets it reaches.

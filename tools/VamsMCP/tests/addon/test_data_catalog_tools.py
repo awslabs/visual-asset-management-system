@@ -53,6 +53,10 @@ WRITE_TOOLS = ("reprocess_asset_data_catalog", "cancel_data_catalog_query")
 ALL_TOOLS = READ_TOOLS + WRITE_TOOLS
 QUERY_TOOLS = ("query_asset_data_catalog", "query_database_data_catalog")
 PLAIN_READS = tuple(name for name in READ_TOOLS if name not in QUERY_TOOLS)
+# The ROS 2 job tools (tests/addon/test_data_catalog_ros2_tools.py holds their own switch and requests).
+ROS2_READ_TOOLS = ("list_data_catalog_ros2_jobs", "get_data_catalog_ros2_job")
+ROS2_WRITE_TOOLS = ("start_data_catalog_ros2_job", "cancel_data_catalog_ros2_job", "promote_data_catalog_ros2_job")
+ROS2_TOOLS = ROS2_READ_TOOLS + ROS2_WRITE_TOOLS
 
 TITLES = {
     "get_asset_data_catalog_status": "Get an asset's data catalog status",
@@ -65,6 +69,11 @@ TITLES = {
     "resolve_data_catalog_query_files": "Resolve a data catalog query's files",
     "reprocess_asset_data_catalog": "Reprocess an asset's data catalog",
     "cancel_data_catalog_query": "Cancel a data catalog query",
+    "list_data_catalog_ros2_jobs": "List an asset's ROS 2 jobs",
+    "get_data_catalog_ros2_job": "Get a ROS 2 job",
+    "start_data_catalog_ros2_job": "Start a ROS 2 job",
+    "cancel_data_catalog_ros2_job": "Cancel a ROS 2 job",
+    "promote_data_catalog_ros2_job": "Promote a ROS 2 job's outputs",
 }
 
 MAX_DESCRIPTION_CHARS = 1200
@@ -133,9 +142,9 @@ def tools(client):
 
 
 def test_the_gates(client):
-    assert sorted(_register(client)) == sorted(READ_TOOLS)
-    assert sorted(_register(client, enable_writes=True)) == sorted(ALL_TOOLS)
-    assert sorted(_register(client, enable_destructive=True)) == sorted(READ_TOOLS)
+    assert sorted(_register(client)) == sorted(READ_TOOLS + ROS2_READ_TOOLS)
+    assert sorted(_register(client, enable_writes=True)) == sorted(ALL_TOOLS + ROS2_TOOLS)
+    assert sorted(_register(client, enable_destructive=True)) == sorted(READ_TOOLS + ROS2_READ_TOOLS)
 
 
 def test_titles_and_tiers(client):
@@ -156,11 +165,12 @@ def test_the_module_declares_its_switch_and_outcome_checks():
         ("query_database_data_catalog", "get_data_catalog_query"),
         ("data_catalog_query", "get_data_catalog_query"),
         ("asset_data_catalog", "get_asset_data_catalog_status"),
+        ("data_catalog_ros2_job", "get_data_catalog_ros2_job"),
     )
 
 
-def test_the_set_holds_exactly_the_ten_tools():
-    assert toolsets.DATA_CATALOG == frozenset(ALL_TOOLS)
+def test_the_set_holds_exactly_the_fifteen_tools():
+    assert toolsets.DATA_CATALOG == frozenset(ALL_TOOLS + ROS2_TOOLS)
     assert toolsets.TOOLSETS["data-catalog"] is toolsets.DATA_CATALOG
     assert toolsets.ADDON_TOOLSETS["data_catalog"] == ("data-catalog",)
 
@@ -350,7 +360,7 @@ def _readme_section():
 
 def test_the_readme_section_names_every_tool_and_the_module():
     section = _readme_section()
-    for name in ALL_TOOLS:
+    for name in ALL_TOOLS + ROS2_TOOLS:
         assert f"`{name}`" in section, name
     assert "vams_mcp/addon_tools/data_catalog.py" in section
 
@@ -359,7 +369,7 @@ def test_the_readme_auto_approve_addition_is_the_plain_reads():
     read = _section(_readme_section(), "#### Read (always available)", ("\n#### ",))
     block = re.search(r"```json\n(\[.*?\])\n```", read, re.S)
     assert block, "the section's autoApprove addition was not found"
-    assert sorted(json.loads(block.group(1))) == sorted(PLAIN_READS)
+    assert sorted(json.loads(block.group(1))) == sorted(PLAIN_READS + ROS2_READ_TOOLS)
 
 
 def test_the_readme_names_the_billed_query_tools_in_a_paragraph():
@@ -396,12 +406,18 @@ def _docs_rows(text):
 
 def _check_docs_page(text, registered):
     rows = _docs_rows(text)
-    assert sorted(rows) == sorted(f"`{name}`" for name in ALL_TOOLS)
+    assert sorted(rows) == sorted(f"`{name}`" for name in ALL_TOOLS + ROS2_TOOLS)
     assert all(len(found) == 1 for found in rows.values())
     for name, fn in registered.items():
         _, tier, _, parameters = rows[f"`{name}`"][0]
         if name in QUERY_TOOLS:
             assert tier == "Read (billed query)", name
+        elif name in ("start_data_catalog_ros2_job",):
+            assert tier == "Write (starts compute)", name
+        elif name == "cancel_data_catalog_ros2_job":
+            assert tier == "Write (cancels a job)", name
+        elif name == "promote_data_catalog_ros2_job":
+            assert tier == "Write (copies files)", name
         elif name == "cancel_data_catalog_query":
             assert tier == "Write (cancels a query)", name
         elif name in WRITE_TOOLS:

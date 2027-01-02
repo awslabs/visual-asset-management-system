@@ -248,7 +248,7 @@ The `VAMS_MCP_TRANSPORT`, `VAMS_MCP_AUTH_CONFIG`, `VAMS_MCP_HOST`, `VAMS_MCP_POR
 | `audit`        | Audit log search: `vams_audit_groups`, `vams_audit_search`, `vams_audit_results`, `vams_audit_stop` (opt-in, see below)                                  |
 | `edh`          | EDH Workstations add-on: workstations, the catalog and container jobs                                                                                    |
 | `edh-admin`    | EDH Workstations add-on: images, AMI recipes, capacity reservations, instances and settings                                                              |
-| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results and file resolution                                                                         |
+| `data-catalog` | Asset Data Catalog add-on: status, schemas, queries, results, file resolution and ROS 2 jobs                                                             |
 | `custom`       | The tools a fork adds                                                                                                                                    |
 | `all`          | Every tool (the default)                                                                                                                                 |
 

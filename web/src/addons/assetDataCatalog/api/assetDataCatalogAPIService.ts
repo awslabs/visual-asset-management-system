@@ -244,3 +244,174 @@ export const resolveDataCatalogQueryFiles = (
             signal: options?.signal,
         })
     );
+
+// ROS 2 jobs ---------------------------------------------------------------------------------------
+
+export type Ros2JobState =
+    | "submitted"
+    | "running"
+    | "succeeded"
+    | "capped"
+    | "failed"
+    | "cancelled";
+export interface Ros2JobOutput {
+    key: string;
+    bytes: number;
+}
+export interface Ros2Job {
+    jobId: string;
+    databaseId: string;
+    assetId: string;
+    kind: string;
+    state: Ros2JobState | string;
+    relativeFileKey: string;
+    versionId: string;
+    createdBy: string;
+    createdAt: string;
+    updatedAt: string;
+    reason?: string;
+    detail?: unknown;
+    stats?: Record<string, unknown>;
+    outputs?: Ros2JobOutput[];
+    outputsNextStart?: number;
+    outputCount?: number;
+    outputBytes?: number;
+    outputsTruncated?: boolean;
+    params?: Record<string, unknown>;
+    caps?: Record<string, number>;
+    promotions?: Record<string, unknown>[];
+}
+export interface Ros2JobStartBody {
+    kind: string;
+    relativeFileKey: string;
+    versionId?: string;
+    params?: Record<string, unknown>;
+    caps?: Record<string, number>;
+}
+export interface Ros2PromoteSkip {
+    key: string;
+    reason: string;
+}
+/**
+ * One batch of the promote route, as `dataCatalogRos2Jobs._promote` answers it: `copied` is the list of output keys
+ * (relative to the job's folder) this call copied, `skipped` the outputs it left with their reason, and `total` the
+ * number of outputs the promotion covers (all calls together). `nextStart` is present while outputs remain.
+ */
+export interface Ros2PromoteBatch {
+    jobId: string;
+    destinationFolder: string;
+    copied: string[];
+    skipped: Ros2PromoteSkip[];
+    total: number;
+    nextStart?: number;
+}
+
+const jobPath = (databaseId: string, assetId: string, jobId?: string, tail?: string) =>
+    assetPath(
+        databaseId,
+        assetId,
+        `ros2-jobs${jobId !== undefined ? `/${jobId}` : ""}${tail ? `/${tail}` : ""}`
+    );
+
+/** The ROS 2 job list route (newest first; `truncated` when older jobs were left out). */
+export const listRos2Jobs = (
+    databaseId: string,
+    assetId: string,
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<{ jobs: Ros2Job[]; truncated?: boolean }>> =>
+    call(() => apiClient.get(jobPath(databaseId, assetId), { signal: options?.signal }));
+
+/** The ROS 2 job read route, with one page of outputs. */
+export const getRos2Job = (
+    databaseId: string,
+    assetId: string,
+    jobId: string,
+    page?: { outputsStart?: number; outputsPageSize?: number },
+    options?: DataCatalogCallOptions
+): Promise<DataCatalogResult<Ros2Job>> => {
+    const parameters: Record<string, string> = {};
+    if (page?.outputsStart !== undefined) parameters.outputsStart = String(page.outputsStart);
+    if (page?.outputsPageSize !== undefined) {
+        parameters.outputsPageSize = String(page.outputsPageSize);
+    }
+    return call(() =>
+        apiClient.get(jobPath(databaseId, assetId, jobId), {
+            queryStringParameters: parameters,
+            signal: options?.signal,
+        })
+    );
+};
+
+/** The ROS 2 job start route: no retry on a 429 (the active-job limit), the user decides. */
+export const startRos2Job = (
+    databaseId: string,
+    assetId: string,
+    body: Ros2JobStartBody
+): Promise<DataCatalogResult<Ros2Job>> =>
+    call(() => apiClient.post(jobPath(databaseId, assetId), { body, retryOnThrottle: false }));
+
+/** The ROS 2 job cancel route (DELETE). */
+export const cancelRos2Job = (
+    databaseId: string,
+    assetId: string,
+    jobId: string
+): Promise<DataCatalogResult<Ros2Job>> =>
+    call(() => apiClient.del(jobPath(databaseId, assetId, jobId)));
+
+/** One batch of the ROS 2 job promote route; `start` continues a promotion into the same folder. */
+export const promoteRos2Job = (
+    databaseId: string,
+    assetId: string,
+    jobId: string,
+    body: { destinationFolder?: string; keys?: string[] },
+    start?: number
+): Promise<DataCatalogResult<Ros2PromoteBatch>> =>
+    call(() =>
+        apiClient.post(jobPath(databaseId, assetId, jobId, "promote"), {
+            body,
+            queryStringParameters: start !== undefined ? { start: String(start) } : {},
+            retryOnThrottle: false,
+        })
+    );
+
+/** The most `listFiles` pages one bag listing reads before it stops and says the list is cut. */
+export const BAG_LISTING_PAGE_LIMIT = 10;
+const BAG_SUFFIXES = [".mcap", ".db3", ".db3.zstd"];
+
+/**
+ * The asset's bag files (`.mcap`, `.db3`, `.db3.zstd`), as the core file list route returns them (`relativePath`,
+ * starting with `/`), outside `.vams-catalog/`. It reads at most `BAG_LISTING_PAGE_LIMIT` pages; `truncated` says it
+ * stopped early. A choice list for the start form only: the start route resolves and checks the path itself.
+ */
+export const listAssetBagFiles = (
+    databaseId: string,
+    assetId: string
+): Promise<DataCatalogResult<{ paths: string[]; truncated: boolean }>> =>
+    call(async () => {
+        const paths: string[] = [];
+        let token: string | undefined;
+        for (let page = 0; page < BAG_LISTING_PAGE_LIMIT; page += 1) {
+            const parameters: Record<string, string> = { basic: "true" };
+            if (token) parameters.startingToken = token;
+            const response: any = await apiClient.get(
+                `database/${databaseId}/assets/${assetId}/listFiles`,
+                { queryStringParameters: parameters }
+            );
+            const items: any[] = response?.items ?? response?.message?.Items ?? [];
+            for (const item of items) {
+                const path = item?.relativePath;
+                if (
+                    typeof path === "string" &&
+                    !item?.isFolder &&
+                    path.startsWith("/") &&
+                    !path.toLowerCase().startsWith("/.vams-catalog/") &&
+                    BAG_SUFFIXES.some((suffix) => path.toLowerCase().endsWith(suffix))
+                ) {
+                    paths.push(path);
+                }
+            }
+            token = response?.NextToken ?? response?.message?.NextToken ?? undefined;
+            if (!token) return { paths: paths.sort(), truncated: false };
+        }
+        return { paths: paths.sort(), truncated: true };
+    });

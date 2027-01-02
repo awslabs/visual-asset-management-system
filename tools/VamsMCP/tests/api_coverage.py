@@ -246,6 +246,11 @@ TOOLS = {
     "cancel_data_catalog_query": ("cancel_data_catalog_query",),
     "get_data_catalog_query_results": ("get_data_catalog_query_results",),
     "resolve_data_catalog_query_files": ("resolve_data_catalog_query_files",),
+    "list_data_catalog_ros2_jobs": ("list_data_catalog_ros2_jobs",),
+    "get_data_catalog_ros2_job": ("get_data_catalog_ros2_job",),
+    "start_data_catalog_ros2_job": ("start_data_catalog_ros2_job",),
+    "cancel_data_catalog_ros2_job": ("cancel_data_catalog_ros2_job",),
+    "promote_data_catalog_ros2_job": ("promote_data_catalog_ros2_job",),
 }
 
 _UPLOAD = "file upload is CLI-only (vamscli file upload / vamscli sync): it streams local files"

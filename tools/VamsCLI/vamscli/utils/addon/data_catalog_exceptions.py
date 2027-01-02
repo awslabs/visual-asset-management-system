@@ -79,6 +79,18 @@ class DataCatalogBytesBudgetExceededError(DataCatalogAPIError):
         self.json_fields["retryAfterSeconds"] = retry_after_seconds
 
 
+class DataCatalogRos2KindNotEnabledError(DataCatalogAPIError):
+    """The ROS 2 job kind's sub-switch is off in this deployment."""
+
+    error_code = "ROS2_KIND_NOT_ENABLED"
+
+
+class DataCatalogRos2ActiveJobLimitError(DataCatalogAPIError):
+    """429: the asset has the most ROS 2 jobs that may run at once. Wait for one to end."""
+
+    error_code = "ROS2_ACTIVE_JOB_LIMIT"
+
+
 DATA_CATALOG_ERROR_CLASSES = {
     cls.error_code: cls
     for cls in (
@@ -90,5 +102,7 @@ DATA_CATALOG_ERROR_CLASSES = {
         DataCatalogQueryNotFoundError,
         DataCatalogConcurrencyLimitError,
         DataCatalogBytesBudgetExceededError,
+        DataCatalogRos2KindNotEnabledError,
+        DataCatalogRos2ActiveJobLimitError,
     )
 }
