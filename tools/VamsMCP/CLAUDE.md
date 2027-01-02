@@ -87,6 +87,10 @@ tools/VamsMCP/
                              # annotations per gate (core + add-on), outputSchema and structured
                              # content, NotAuthenticated and vams_status, the README autoApprove sample
     test_agent_scenarios.py  # evals/check_transcript.py
+    test_usage_metrics_tools.py
+                             # favorites and usage metrics tools: tiers, annotations, the requests sent,
+                             # paging, the USAGEMETRICS switch-off answer, error data, the tool sets,
+                             # include_metrics on the database and file lists, the README and docs page
     test_toolsets.py         # every named set within 100 tools and 30,000 description characters,
                              # every tool in a set, a selection registers exactly its tools
     test_metadata_and_file_role_tools.py
@@ -272,6 +276,21 @@ asymmetry other callers rely on):
    may be auto-approved. `list_buckets(show_inactive=True)` sends `showInactive` and `showDisconnected`, so a
    deployment before 2.8.0 still lists the disconnected registrations.
 
+    The favorites and usage metrics tools (#3151) follow the same tiers. `favorite_asset` and
+    `unfavorite_asset` are write tier (`WRITE`, in `operator`, never in `consumer`): they change only the
+    caller's own preference list and remove no stored asset data, so they are not destructive, but they are
+    mutating calls, so they sit behind `enable_writes`. They need no `autoApprove` entry. The reads
+    `list_favorites`, `get_asset_metrics` and `list_file_metrics` (all in `consumer`) may be auto-approved.
+    Favorites exist only while the USAGEMETRICS switch is on: the three favorites tools run
+    `_require_favorites()` first and map the API's 404 (`FavoritesDisabledError`, whose own text names a CLI
+    step) to `FAVORITES_DISABLED_MESSAGE` through `_favorites_call()`, so the answer never tells the agent to
+    run a command (Rule 14). The metrics reads answer 404 while the switch is off, so they have the same
+    pre-flight (`_require_usage_metrics`) and map the API's "Not found" to `USAGE_METRICS_DISABLED_MESSAGE` through
+    `_metrics_call()`. A 403 on a favorites call answers `FAVORITES_ROLE_MESSAGE` (an older role template; no CLI step). `list_databases` and `list_asset_files` take `include_metrics`; `list_assets`
+    takes `favorites_only` (sends `favoritesOnly=true` after `_require_favorites()`) and `include_metrics` (sends
+    `includeMetrics=true`, not gated: the API ignores it with the switch off). `search_assets` takes the same two (sent as `favoritesOnly`/`includeMetrics` in the `POST /search` body) and `search_files` takes `favorites_only` and `include_metrics`; both keyword tools take `downloads_min`/`downloads_max` (assets also `last_upload_from`/`last_upload_to`), turned into `query_string` filters by `_usage_filter_clauses` (a range that includes zero also keeps records without the counter); `search_nlp` takes `favorites_only` (gated by `_require_favorites()`), `include_metrics` and the four range parameters, sent as the request's own `favoritesOnly`/`includeMetrics`/`totalDownloadsMin`/`totalDownloadsMax`/`lastUploadFrom`/`lastUploadTo` fields (the last two refuse a file search); `trim_search_results` keeps a hit's `isFavorite` (`tests/test_search_usage_metrics_tools.py`). The favorites route pages on `maxItems` (at most 100) and the file metrics
+    route on `pageSize` (at most 1000): their `fetch_page` callables rename and clamp the page size.
+
     **A required-true request field is not a confirmation to re-expose.**
     `delete_asset` sends `confirmPermanentDelete=True` because
     `DeleteAssetRequestModel` declares an `always=True` validator that rejects any
@@ -445,7 +464,7 @@ asymmetry other callers rely on):
     list in `tests/test_agent_surface.py` (`DESCRIPTION_EXCEPTIONS`, each with its reason and
     ceiling), each tool set's descriptions together within 30,000 (`toolsets.MAX_DESCRIPTION_CHARS_PER_SET`,
     Rule 17; the full core surface other than the compliance tools, which only `all` over stdio lists,
-    within 32,000), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
+    within 33,500), and the 25 compliance tools (`COMPLIANCE_TOOLS`, the `compliance` tool set) together
     within 18,700. The four audit tools (the opt-in `audit` set) keep a total of their own, within 4,000
     (`MAX_AUDIT_TOTAL_CHARS`), outside the core total. The asset bucket registration tools
     (`BUCKET_REGISTRATION_TOOLS`: `get_bucket`, `get_bucket_access_policy`, `register_bucket`, `update_bucket`,

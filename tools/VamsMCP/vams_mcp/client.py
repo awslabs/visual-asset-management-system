@@ -359,13 +359,15 @@ class VamsClient:
             # them under one key keeps every consumer's `source` reading valid.
             if isinstance(hit, dict) and "_vector" in hit:
                 source = {**source, "_vector": hit["_vector"]}
-            compact.append(
-                {
-                    "id": hit.get("_id"),
-                    "score": hit.get("_score"),
-                    "source": source,
-                }
-            )
+            entry = {
+                "id": hit.get("_id"),
+                "score": hit.get("_score"),
+                "source": source,
+            }
+            # The caller's star, present only when the search asked for it (includeMetrics).
+            if isinstance(hit, dict) and "isFavorite" in hit:
+                entry["isFavorite"] = hit["isFavorite"]
+            compact.append(entry)
 
         return {
             "total": total_value,

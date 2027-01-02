@@ -38,6 +38,22 @@ API_ARCHIVE_ASSET = "/database/{databaseId}/assets/{assetId}/archiveAsset"
 API_UNARCHIVE_ASSET = "/database/{databaseId}/assets/{assetId}/unarchiveAsset"
 API_DELETE_ASSET = "/database/{databaseId}/assets/{assetId}/deleteAsset"
 API_DOWNLOAD_ASSET = "/database/{databaseId}/assets/{assetId}/download"
+
+# Usage metrics and favorites (#3103). Metrics: the asset's counters and its per-file rows. Favorites: the
+# caller's own favorites only (add and remove are idempotent; the list is the caller's, across assets).
+API_ASSET_METRICS = "/database/{databaseId}/assets/{assetId}/metrics"
+API_ASSET_FILE_METRICS = "/database/{databaseId}/assets/{assetId}/metrics/files"
+API_ASSET_FAVORITE = "/database/{databaseId}/assets/{assetId}/favorite"
+API_FAVORITES = "/favorites"
+# downloadContext values the download route accepts (a statistics label, never an authorization input).
+# The default, standard, is left out of the request so an older API sees the request it always did.
+DOWNLOAD_CONTEXT_STANDARD = "standard"
+DOWNLOAD_CONTEXT_VIEWER = "viewer"
+DOWNLOAD_CONTEXT_PREVIEW = "preview"
+DOWNLOAD_CONTEXTS = (DOWNLOAD_CONTEXT_STANDARD, DOWNLOAD_CONTEXT_VIEWER, DOWNLOAD_CONTEXT_PREVIEW)
+# Page-size ceilings of the usage routes (backend models/usageMetrics.py and models/favorites.py).
+USAGE_METRICS_FILES_MAX_ITEMS = 1000
+FAVORITES_MAX_ITEMS = 100
 API_ASSET_EXPORT = "/database/{databaseId}/assets/{assetId}/export"
 API_GET_ASSET_HISTORY = "/database/{databaseId}/assets/{assetId}/assetHistory"
 
@@ -561,6 +577,34 @@ FEATURE_ZIPDOWNLOADS = "ZIPDOWNLOADS"
 # Audit Log Search (the /audit API); present in the deployment's feature list unless
 # app.auditLogging.search.enabled is false (off in the EU Sovereign template).
 FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
+# Usage metrics and favorites (#3103); present in the deployment's feature list while app.usageMetrics.enabled
+# is true. The `favorites` commands need it (the favorites routes answer 404 without it); the metrics read
+# routes answer 404 "Not found" while it is off, which the metrics commands report as "Usage Metrics Unavailable".
+FEATURE_USAGEMETRICS = "USAGEMETRICS"
+# The favorites routes answer 404 with the body "Not found" while app.usageMetrics.enabled is off (a missing or
+# unreadable asset answers "Asset not found"), so a 404 of that body, or any 404 on remove and list, means the
+# deployment has favorites off even when the profile's feature list still says on.
+FAVORITES_ROLE_TEMPLATE_HINT = (
+    "Your role does not allow this favorites action (HTTP 403). A role built from a permission template imported "
+    "before the favorites feature has no grant for listing favorites or removing one (it may still add one). Ask an "
+    "administrator to add the two constraints '<role>-api-routes-favorites' and '<role>-api-routes-favorite' to the "
+    "role with 'vamscli role constraint create' (the examples are on the Permissions developer page, in the note "
+    "on roles built from older templates), or to create a new role from the current role template.")
+USAGE_METRICS_UNAVAILABLE_MESSAGE = (
+    "Usage metrics are not available on this deployment (usage metrics is off). Check the deployment configuration "
+    "(app.usageMetrics.enabled); if it was turned off after you signed in, run 'vamscli auth login' to refresh "
+    "the feature switches.")
+USAGE_METRICS_NOT_SUPPORTED_MESSAGE = (
+    "this deployment does not return usage metrics (its API is older than this CLI, which asked with "
+    "--include-metrics)")
+FAVORITES_UNAVAILABLE_MESSAGE = (
+    "Favorites are not available on this deployment (usage metrics is off). "
+    "Check the deployment configuration (app.usageMetrics.enabled); if it was turned off after you signed in, "
+    "run 'vamscli auth login' to refresh the feature switches.")
+USAGE_METRICS_DISABLED_MESSAGE = (
+    "Favorites are not enabled on this deployment (the USAGEMETRICS feature switch is off). "
+    "Ask your VAMS administrator whether app.usageMetrics.enabled is set. If it was turned on after you "
+    "signed in, run 'vamscli auth login' to refresh the feature switches.")
 # Asset buckets registered at run time (POST /buckets/register and /buckets/{bucketId}); present in the
 # deployment's feature list only when app.assetBuckets.runtimeRegistration.enabled is true (off by default).
 FEATURE_RUNTIMEBUCKETS = "RUNTIMEBUCKETS"

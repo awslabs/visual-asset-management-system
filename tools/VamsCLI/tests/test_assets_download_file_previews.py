@@ -72,6 +72,18 @@ def test_single_file_preview_is_saved_beside_the_file_under_its_own_name(cli_run
     assert not any(k.endswith('_preview') for k in requested)
 
 
+def test_only_the_preview_fetch_sends_the_preview_context(cli_runner, assets_command_mocks, tmp_path):  # noqa: F811
+    """The preview file is fetched with downloadContext=preview (not counted); the file itself is a standard
+    download and sends no context."""
+    with assets_command_mocks as mocks:
+        mocks['api_client'].get_file_info.return_value = {'previewFile': '/dir/model.glb.previewFile.gif'}
+        _urls(mocks)
+        _download(cli_runner, mocks, tmp_path, '--file-key', '/dir/model.glb', '--file-previews')
+    by_key = {c.args[2]: c.kwargs for c in mocks['api_client'].download_asset_file.call_args_list}
+    assert by_key['/dir/model.glb.previewFile.gif']['download_context'] == 'preview'
+    assert 'download_context' not in by_key['/dir/model.glb']
+
+
 def test_single_file_without_a_preview_is_skipped_and_reported(cli_runner, assets_command_mocks, tmp_path):  # noqa: F811
     with assets_command_mocks as mocks:
         mocks['api_client'].get_file_info.return_value = {'previewFile': ''}

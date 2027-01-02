@@ -12,7 +12,7 @@ import click
 
 from ..constants import (
     API_DATABASE_ASSETS, API_ASSETS, API_ASSET_EXPORT, DEFAULT_PARALLEL_DOWNLOADS, 
-    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE
+    DEFAULT_DOWNLOAD_RETRY_ATTEMPTS, DEFAULT_DOWNLOAD_TIMEOUT, BUCKET_STATUS_ACTIVE, DOWNLOAD_CONTEXT_PREVIEW
 )
 from ..utils.decorators import (
     requires_setup_and_auth, get_profile_manager_from_context, invoked_from_another_command
@@ -84,7 +84,8 @@ def _fetch_preview_download(api_client, database: str, asset: str, preview_path,
     try:
         preview_response = api_client.download_asset_file(
             database, asset, preview_path,
-            asset_version_id=asset_version_id, asset_version_alias=asset_version_alias)
+            asset_version_id=asset_version_id, asset_version_alias=asset_version_alias,
+            download_context=DOWNLOAD_CONTEXT_PREVIEW)
         download_url = preview_response.get('downloadUrl')
     except Exception as e:
         skipped_previews.append({'relative_key': file_key, 'reason': f"preview not available: {e}"})
@@ -1422,7 +1423,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
             if asset_preview:
                 # Get asset preview link
                 try:
-                    download_response = api_client.download_asset_preview(database, asset)
+                    download_response = api_client.download_asset_preview(database, asset, download_context=DOWNLOAD_CONTEXT_PREVIEW)
                     result = {
                         "shareableLinks": [{
                             "filePath": "asset_preview",
@@ -1529,7 +1530,7 @@ def download(ctx: click.Context, local_path: Optional[str], database: str, asset
                 if asset_preview:
                     # Download asset preview only
                     output_status("Fetching asset preview...", json_output)
-                    download_response = api_client.download_asset_preview(database, asset)
+                    download_response = api_client.download_asset_preview(database, asset, download_context=DOWNLOAD_CONTEXT_PREVIEW)
                     
                     # Create download info for asset preview
                     preview_filename = f"assetpreview_{Path(download_response.get('key', 'preview')).name}"

@@ -34,6 +34,8 @@ from vams_mcp import server as server_module
 # The contract, stated here rather than derived from the source: a test that reads the same file it is
 # checking cannot notice a tool that moved between the two blocks.
 WRITE_TOOLS = (
+    "favorite_asset",
+    "unfavorite_asset",
     "create_database",
     "create_asset",
     "update_asset",

@@ -53,6 +53,11 @@ CONSUMER: FrozenSet[str] = frozenset(
         "get_search_fields",
         "find_and_summarize",
         "list_asset_files",
+        # Usage metrics and the caller's own favorites: reads. All three answer a plain error while
+        # the USAGEMETRICS switch is off.
+        "list_favorites",
+        "get_asset_metrics",
+        "list_file_metrics",
         "get_file_info",
         "get_file_metadata",
         "generate_download_url",
@@ -86,6 +91,9 @@ CONSUMER: FrozenSet[str] = frozenset(
 # links, comments, subscriptions, Download as Zip jobs, and running workflows.
 OPERATOR: FrozenSet[str] = CONSUMER | frozenset(
     {
+        # The caller's own favorites: a write, but only to the caller's own preference list.
+        "favorite_asset",
+        "unfavorite_asset",
         "create_asset",
         "update_asset",
         "set_asset_metadata",

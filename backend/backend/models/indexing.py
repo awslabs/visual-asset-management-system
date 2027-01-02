@@ -329,7 +329,7 @@ class FileIndexMapping(BaseModel, extra='ignore'):
     @staticmethod
     def get_mapping() -> Dict[str, Any]:
         """Get the OpenSearch mapping for file index"""
-        return {
+        mapping = {
             "mappings": {
                 "properties": {
                     # Core identification fields
@@ -391,6 +391,11 @@ class FileIndexMapping(BaseModel, extra='ignore'):
                 }
             }
         }
+        # Usage counters (#3103), the same fields deployschema.ts declares.
+        from common.usageMetricsIndex import mapping_properties
+        from common.usageMetricsRegistry import ENTITY_FILE
+        mapping["mappings"]["properties"].update(mapping_properties(ENTITY_FILE))
+        return mapping
 
 class AssetIndexMapping(BaseModel, extra='ignore'):
     """OpenSearch mapping configuration for asset index"""
@@ -398,7 +403,7 @@ class AssetIndexMapping(BaseModel, extra='ignore'):
     @staticmethod
     def get_mapping() -> Dict[str, Any]:
         """Get the OpenSearch mapping for asset index"""
-        return {
+        mapping = {
             "mappings": {
                 "properties": {
                     # Core identification fields
@@ -467,3 +472,8 @@ class AssetIndexMapping(BaseModel, extra='ignore'):
                 }
             }
         }
+        # Usage counters (#3103), the same fields deployschema.ts declares.
+        from common.usageMetricsIndex import mapping_properties
+        from common.usageMetricsRegistry import ENTITY_ASSET
+        mapping["mappings"]["properties"].update(mapping_properties(ENTITY_ASSET))
+        return mapping

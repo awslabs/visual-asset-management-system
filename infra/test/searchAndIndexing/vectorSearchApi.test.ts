@@ -253,3 +253,33 @@ describe("commercial: the hardened cell (CMK, global VPC for all Lambdas), OpenS
         expect(fun.raw.Properties.VpcConfig?.SubnetIds?.length).toBeGreaterThan(0);
     });
 });
+
+describe("favorites and usage in natural-language search (#3103)", () => {
+    test.each([
+        ["OpenSearch on", enable, "vectorSearchOn"],
+        ["OpenSearch off", enableNoOpenSearch, "vectorSearchNoOpenSearch"],
+    ])(
+        "%s: the switch, the cap and read-only grants on the two usage tables",
+        (_label, mutate, key) => {
+            const synth = synthTemplate("commercial", { mutate, mutateKey: key });
+            const [fun] = fn(synth);
+            const env = fun.raw.Properties.Environment.Variables;
+            expect(env.USAGE_METRICS_ENABLED).toBe("true");
+            expect(Number(env.USAGE_METRICS_MAX_FAVORITES_PER_USER)).toBeGreaterThan(0);
+            const stmts = statementsOf(synth, fun);
+            const usage = stmts.filter((s) =>
+                /UsageMetricsStorageTable|UserFavoritesStorageTable/.test(
+                    JSON.stringify(s.Resource ?? "")
+                )
+            );
+            expect(usage.length).toBeGreaterThanOrEqual(2);
+            for (const s of usage) {
+                const actions: string[] = ([] as string[]).concat(s.Action);
+                for (const action of actions) {
+                    expect(["dynamodb:Query", "dynamodb:BatchGetItem"]).toContain(action);
+                }
+                expect(JSON.stringify(s.Resource)).not.toContain('table/*"');
+            }
+        }
+    );
+});

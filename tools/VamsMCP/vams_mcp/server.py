@@ -36,6 +36,7 @@ def _force_logging_to_stderr() -> None:
 # so reconfigure logging immediately afterward and before any client activity.
 from .client import (  # noqa: E402
     VamsClient,
+    FeatureDisabledError,
     API_ASSETS,
     API_DATABASE_ASSETS,
     MAX_COMPLIANCE_AUDIT_PAGE_SIZE,
@@ -76,9 +77,12 @@ from vamscli.constants import AUDIT_SEARCH_DISABLED_MESSAGE, FEATURE_AUDITLOGSEA
 from vamscli.constants import BUCKET_QUERY_SHOW_DISCONNECTED, BUCKET_QUERY_SHOW_INACTIVE  # noqa: E402
 from vamscli.constants import FEATURE_RUNTIMEBUCKETS  # noqa: E402
 from vamscli.constants import FEATURE_VECTORSEARCH, VECTOR_SEARCH_DISABLED_MESSAGE  # noqa: E402
+from vamscli.constants import FEATURE_USAGEMETRICS  # noqa: E402
 from vamscli.utils import audit_search  # noqa: E402
 from vamscli.utils.bucket_registrations import runtime_buckets_off_message  # noqa: E402
-from vamscli.utils.exceptions import VamsCLIError, error_type_name  # noqa: E402
+from vamscli.utils.exceptions import (  # noqa: E402
+    FavoritesDisabledError, PermissionDeniedError, UsageMetricsDisabledError, VamsCLIError, error_type_name,
+)  # noqa: E402
 
 # The CLI's own selection parsing, so a tool and `vamscli zip-download create` build the same body.
 from vamscli.utils.zip_downloads import (  # noqa: E402
@@ -213,6 +217,57 @@ def _require_audit_search() -> None:
     if CLIENT.feature_switches()["has_feature_switches"]:
         CLIENT.require_feature(FEATURE_AUDITLOGSEARCH, AUDIT_SEARCH_DISABLED_MESSAGE)
 
+# Favorites and the metrics routes exist only while the deployment's usage metrics switch (USAGEMETRICS)
+# is on; with it off the routes answer 404. The messages name no CLI step (Rule 14).
+FAVORITES_DISABLED_MESSAGE = (
+    "Favorites are not enabled on this deployment (the USAGEMETRICS feature switch is off). Tell the "
+    "user to ask their VAMS administrator whether usage metrics is turned on."
+)
+USAGE_METRICS_DISABLED_MESSAGE = (
+    "Usage metrics are not enabled on this deployment (the USAGEMETRICS feature switch is off). Tell the "
+    "user to ask their VAMS administrator whether usage metrics is turned on."
+)
+FAVORITES_ROLE_MESSAGE = (
+    "The user's role does not allow this favorites action (HTTP 403). A role built from a permission "
+    "template older than the favorites feature can mark a favorite but cannot list favorites or remove one. "
+    "Tell the user to ask their VAMS administrator to add the favorites permissions to the role or to create "
+    "a new role from the current role template; a change takes effect within about a minute."
+)
+
+
+def _require_favorites() -> None:
+    """Pre-flight of the favorites tools (the CLI's ``@requires_feature(USAGEMETRICS)``): the feature
+    list must carry USAGEMETRICS. An unread snapshot is let through so the API answers."""
+    if CLIENT.feature_switches()["has_feature_switches"]:
+        CLIENT.require_feature(FEATURE_USAGEMETRICS, FAVORITES_DISABLED_MESSAGE)
+
+
+def _require_usage_metrics() -> None:
+    """Pre-flight of the usage metrics read tools: the feature list must carry USAGEMETRICS (the routes
+    answer 404 with the switch off). An unread snapshot is let through so the API answers."""
+    if CLIENT.feature_switches()["has_feature_switches"]:
+        CLIENT.require_feature(FEATURE_USAGEMETRICS, USAGE_METRICS_DISABLED_MESSAGE)
+
+
+def _metrics_call(call: Callable[[], Any]) -> Any:
+    """Run a metrics API call; a 404 "Not found" (the switch is off and the profile's snapshot is stale)
+    answers the same sentence as the pre-flight."""
+    try:
+        return call()
+    except UsageMetricsDisabledError as exc:
+        raise FeatureDisabledError(USAGE_METRICS_DISABLED_MESSAGE) from exc
+
+
+def _favorites_call(call: Callable[[], Any]) -> Any:
+    """Run a favorites API call; a 404 that means favorites are off (the profile's snapshot can be
+    stale) answers the same sentence as the pre-flight instead of the CLI's sign-in advice."""
+    try:
+        return call()
+    except FavoritesDisabledError as exc:
+        raise FeatureDisabledError(FAVORITES_DISABLED_MESSAGE) from exc
+    except PermissionDeniedError as exc:
+        # The role lacks the favorites grant: say what to ask for, not the CLI's step.
+        raise PermissionDeniedError(FAVORITES_ROLE_MESSAGE) from exc
 
 def _require_runtime_buckets() -> None:
     """Pre-flight of the bucket registration tools (the CLI's ``@requires_feature`` on the ``bucket``
@@ -230,6 +285,10 @@ def _require_runtime_buckets() -> None:
 _READ_ONLY_TOOLS: Dict[str, bool] = {}
 
 mcp = _ToolSetServer("vams", instructions=SERVER_INSTRUCTIONS)
+
+# The favorites route takes at most 100 rows a page, the file metrics route 1000.
+FAVORITES_MAX_PAGE = 100
+FILE_METRICS_MAX_PAGE = 1000
 
 # The workflow-executions endpoint rejects a larger page size (Step Functions throttling).
 WORKFLOW_EXECUTIONS_MAX_PAGE_SIZE = 50
@@ -427,6 +486,7 @@ _CORE_OUTCOME_CHECKS: Tuple[Tuple[str, str], ...] = (
     ("folder", "list_asset_files"),
     ("tag_type", "list_tag_types"),
     ("tag", "list_tags"),
+    ("favorite", "list_favorites"),
     ("comment", "list_asset_comments"),
     ("subscri", "list_subscriptions"),
     ("subscri", "check_subscription"),
@@ -958,18 +1018,21 @@ def list_databases(
     include_deleted: bool = False,
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
+    include_metrics: bool = False,
 ) -> results.DatabasePage:
     """Use to find databases (most asset tools need a databaseId). Rows: databaseId, description,
-    assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones.
+    assetCount, defaultBucketId. include_deleted=True: ONLY deleted ones. include_metrics adds each
+    row's usage counters (`metrics`; `lastBy` only where the caller may edit; null when unreadable, never zeros).
 
     BOUNDED: `truncated`: pass `NextToken` as `starting_token`.
     Never report a count, or conclude something does not exist, from a truncated
     result."""
-    return CLIENT.paginate(
-        lambda params: CLIENT.api.list_databases(show_deleted=include_deleted, params=params),
-        max_items=max_items,
-        starting_token=starting_token,
-    )
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        if include_metrics:
+            params = {**params, "includeMetrics": "true"}
+        return CLIENT.api.list_databases(show_deleted=include_deleted, params=params)
+
+    return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
 
 
 @mcp.tool(title="Get database", annotations=READ)
@@ -1033,19 +1096,28 @@ def list_assets(
     include_archived: bool = False,
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
 ) -> results.AssetPage:
     """Use to browse assets in one database, or every database the user can read (by name:
     search_assets). Rows: databaseId, assetId, assetName, description, tags, status.
-    include_archived adds archived assets.
+    include_archived adds archived assets. favorites_only: the caller's favorites (a page may
+    be empty with a NextToken). include_metrics: metrics, isFavorite, favCount; null=unread.
 
     BOUNDED: `truncated`: pass
     `NextToken` as `starting_token`. Do not report an asset count, or
     conclude an asset does not exist, from a truncated result."""
+    if favorites_only:
+        _require_favorites()
     endpoint = route_path(API_DATABASE_ASSETS, databaseId=database_id) if database_id else API_ASSETS
 
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
+        if favorites_only:
+            params = {**params, "favoritesOnly": "true"}
+        if include_metrics:
+            params = {**params, "includeMetrics": "true"}
         return CLIENT.get_json(endpoint, params=params)
 
     return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
@@ -1068,9 +1140,10 @@ def list_asset_files(
     max_items: Optional[int] = None,
     starting_token: Optional[str] = None,
     include_archived: bool = False,
+    include_metrics: bool = False,
 ) -> results.FilePage:
     """Use to see an asset's files and folders. Rows: fileName, relativePath (the file_key other tools
-    take), isFolder, size, versionId, isArchived.
+    take), isFolder, size, versionId, isArchived. include_metrics adds each file's `metrics` (null when unreadable).
 
     BOUNDED: `truncated`: pass
     `NextToken` as `starting_token`. Never report a file count, or answer "file X is not
@@ -1079,6 +1152,8 @@ def list_asset_files(
     def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
         if include_archived:
             params = {**params, "showArchived": "true"}
+        if include_metrics:
+            params = {**params, "includeMetrics": "true"}
         return CLIENT.api.list_asset_files(database_id, asset_id, params=params)
 
     return CLIENT.paginate(
@@ -1350,6 +1425,43 @@ def _escape_query_string_value(value: str) -> str:
 _UNSCOPED_DATABASE_IDS = {"GLOBAL"}
 
 
+def _usage_filter_clauses(
+    downloads_min: Optional[int],
+    downloads_max: Optional[int],
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """Keyword-search filters for the Total Downloads and Last Upload Date parameters (the CLI builds the
+    same clauses). A record without downloads has no counter field and reads as zero, so a range that
+    includes zero also matches records without the field."""
+    from datetime import datetime
+
+    for name, value in (("downloads_min", downloads_min), ("downloads_max", downloads_max)):
+        if value is not None and (isinstance(value, bool) or not isinstance(value, int) or value < 0):
+            raise ValueError(f"{name} must be a whole number of at least 0")
+    if downloads_min is not None and downloads_max is not None and downloads_min > downloads_max:
+        raise ValueError("downloads_min must not exceed downloads_max")
+    for name, value in (("last_upload_from", last_upload_from), ("last_upload_to", last_upload_to)):
+        if value is not None:
+            try:
+                datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            except ValueError:
+                raise ValueError(f"{name} must be an ISO 8601 date or date-time, for example 2026-12-31")
+    clauses: List[Dict[str, Any]] = []
+    if downloads_min is not None or downloads_max is not None:
+        low = "*" if downloads_min is None else str(downloads_min)
+        high = "*" if downloads_max is None else str(downloads_max)
+        query = f"num_um_dl_count:[{low} TO {high}]"
+        if (downloads_min or 0) == 0:
+            query = f"({query} OR (*:* AND NOT _exists_:num_um_dl_count))"
+        clauses.append({"query_string": {"query": query}})
+    if last_upload_from is not None or last_upload_to is not None:
+        low = "*" if last_upload_from is None else f'"{last_upload_from.strip()}"'
+        high = "*" if last_upload_to is None else f'"{last_upload_to.strip()}"'
+        clauses.append({"query_string": {"query": f"date_um_ul_last:[{low} TO {high}]"}})
+    return clauses
+
+
 def _build_search_request(
     entity_types: List[str],
     query: Optional[str],
@@ -1418,6 +1530,12 @@ def search_assets(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
 ) -> results.SearchResult:
     """Use to find assets by name, text, metadata or location (OpenSearch).
 
@@ -1427,16 +1545,27 @@ def search_assets(
       plus an optional `relation` (intersects, within, contains, disjoint).
     - size / from_offset: one page of hits; advance from_offset to page.
     - sort_field / sort_desc: an index field (get_search_fields() lists them), e.g.
-      "date_asset_version_createdate" for the newest.
+      "date_asset_version_createdate" (newest), "num_um_dl_count" (most downloaded).
+    - favorites_only: the caller's favorites only. include_metrics: isFavorite per hit.
+    - downloads_min/max: Total Downloads range. last_upload_from/to: ISO dates.
 
     Returns `total`, `returned` and `results`. `total_is_lower_bound` true: the count is at least
     `total`; report `total_display` (e.g. "120+"). Without OpenSearch (NOOPENSEARCH) it returns an
     error; use list_assets there."""
     _require_search()
+    if favorites_only:
+        _require_favorites()
     request = _build_search_request(
         ["asset"], query, database_id, metadata_query, size, include_archived, geo_search,
         from_offset=from_offset, sort_field=sort_field, sort_desc=sort_desc,
     )
+    if favorites_only:
+        request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
+    usage_clauses = _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
+    if usage_clauses:
+        request["filters"] = list(request.get("filters", [])) + usage_clauses
     raw = CLIENT.api.search_query(request)
     # Trimmed with the same clamp the request carries: a size of 0 or a negative asks OpenSearch for
     # one hit, so trimming to the raw value would report an empty list for a query that matched.
@@ -1455,14 +1584,28 @@ def search_files(
     from_offset: int = 0,
     sort_field: Optional[str] = None,
     sort_desc: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
 ) -> results.SearchResult:
     """Use to find files across assets, or to test whether one file exists. Same parameters and
-    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified")."""
+    NOOPENSEARCH error as search_assets; file index fields differ (e.g. sort_field="date_lastmodified").
+    include_metrics: isFavorite = the file's ASSET star. downloads_min/max: Total Downloads range."""
     _require_search()
+    if favorites_only:
+        _require_favorites()
     request = _build_search_request(
         ["file"], query, database_id, metadata_query, size, include_archived, geo_search,
         from_offset=from_offset, sort_field=sort_field, sort_desc=sort_desc,
     )
+    if favorites_only:
+        request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
+    usage_clauses = _usage_filter_clauses(downloads_min, downloads_max)
+    if usage_clauses:
+        request["filters"] = list(request.get("filters", [])) + usage_clauses
     raw = CLIENT.api.search_query(request)
     return CLIENT.trim_search_results(raw, max_hits=request["size"])
 
@@ -1505,6 +1648,12 @@ def _build_nlp_search_request(
     geo_search: Optional[Dict[str, Any]] = None,
     tags: Optional[List[str]] = None,
     enrich: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
 ) -> Dict[str, Any]:
     if entity_type not in _NLP_ENTITY_TYPES:
         raise ValueError(f"entity_type must be one of {_NLP_ENTITY_TYPES}, got {entity_type!r}")
@@ -1540,6 +1689,22 @@ def _build_nlp_search_request(
         request["includeSegments"] = False
     if not enrich:
         request["enrich"] = False
+    # Usage (#3103): validated by the keyword tools' rules, sent as the route's own fields.
+    _usage_filter_clauses(downloads_min, downloads_max, last_upload_from, last_upload_to)
+    if (last_upload_from or last_upload_to) and entity_type != "asset":
+        raise ValueError("last_upload_from and last_upload_to need entity_type 'asset'")
+    if favorites_only:
+        request["favoritesOnly"] = True
+    if include_metrics:
+        request["includeMetrics"] = True
+    if downloads_min is not None:
+        request["totalDownloadsMin"] = downloads_min
+    if downloads_max is not None:
+        request["totalDownloadsMax"] = downloads_max
+    if last_upload_from is not None:
+        request["lastUploadFrom"] = last_upload_from
+    if last_upload_to is not None:
+        request["lastUploadTo"] = last_upload_to
     return request
 
 
@@ -1573,6 +1738,12 @@ def search_nlp(
     tags: Optional[List[str]] = None,
     include_segments: bool = True,
     enrich: bool = True,
+    favorites_only: bool = False,
+    include_metrics: bool = False,
+    downloads_min: Optional[int] = None,
+    downloads_max: Optional[int] = None,
+    last_upload_from: Optional[str] = None,
+    last_upload_to: Optional[str] = None,
 ) -> results.NlpSearchResult:
     """Use to find files or assets by meaning (vector index; needs the VECTORSEARCH switch, not
     OpenSearch). Each call embeds `query` with Amazon Bedrock and is billed.
@@ -1582,6 +1753,8 @@ def search_nlp(
     file_classes: image, video, audio, document, text, data, tiles3d, raster, mesh, usd, cad, pointcloud,
     splat, ifc, other. metadata_query, geo_search and tags need OpenSearch (else ignored with a
     warning). include_segments=False matches whole-file vectors only. enrich=False: no OpenSearch fields.
+    favorites_only, include_metrics, downloads_min/max, last_upload_from/to (ISO date, assets only):
+    usage options (usage tables, no OpenSearch).
 
     Every `total` that is not zero is a LOWER BOUND (`relation` "gte"; report `total_display`):
     approximate nearest-neighbour search can miss weak matches; so is zero when nlp.truncated.
@@ -1589,10 +1762,14 @@ def search_nlp(
     truncated:targets, databases:none_accessible (no readable database, not "no match"),
     opensearch:fields_ignored, opensearch:enrichment_failed, segments:window_full. A 503: retry later."""
     _require_vector_search()
+    if favorites_only:
+        _require_favorites()
     request = _build_nlp_search_request(
         query, database_ids, entity_type, size, include_archived, file_classes, metadata_query,
         include_segments, file_extensions=file_extensions, geo_search=geo_search, tags=tags,
-        enrich=enrich,
+        enrich=enrich, favorites_only=favorites_only, include_metrics=include_metrics,
+        downloads_min=downloads_min, downloads_max=downloads_max,
+        last_upload_from=last_upload_from, last_upload_to=last_upload_to,
     )
     raw = CLIENT.api.search_nlp(request)
     trimmed = CLIENT.trim_search_results(raw, max_hits=request["size"])
@@ -2435,6 +2612,70 @@ def get_zip_download(database_id: str, asset_id: str, request_id: str) -> result
     """Use to poll one of the caller's zip jobs until `status` is SUCCEEDED, FAILED (see
     `errorMessage`) or CANCELLED."""
     return CLIENT.api.get_zip_download(database_id, asset_id, request_id)
+
+
+# --- Usage metrics and favorites (read) ------------------------------------
+
+@mcp.tool(title="List favorites", annotations=READ)
+@tool_result
+def list_favorites(
+    database_id: Optional[str] = None,
+    include_metrics: bool = False,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> results.FavoritePage:
+    """Use to list the caller's OWN favorite assets (database_id narrows). Rows: databaseId, assetId,
+    assetName, addedAt; include_metrics adds counters. Unreadable assets are left out; an error says
+    favorites are off. BOUNDED: `truncated`: pass `NextToken` as `starting_token`."""
+    _require_favorites()
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        query: Dict[str, Any] = {"maxItems": min(params["pageSize"], FAVORITES_MAX_PAGE)}
+        if params.get("startingToken"):
+            query["startingToken"] = params["startingToken"]
+        if database_id:
+            query["databaseId"] = database_id
+        if include_metrics:
+            query["includeMetrics"] = "true"
+        return _favorites_call(lambda: CLIENT.api.list_favorites(query))
+
+    return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
+
+
+@mcp.tool(title="Get asset usage metrics", annotations=READ)
+@tool_result
+def get_asset_metrics(database_id: str, asset_id: str) -> results.AssetMetrics:
+    """Use to read how often an asset was downloaded or viewed: `metrics` by id (dl, dlViewer): count,
+    fileCount, lastAt, and lastBy for editors. Statistics, not an audit trail; with usage
+    metrics off an error says so."""
+    _require_usage_metrics()
+    return _metrics_call(lambda: CLIENT.api.get_asset_metrics(database_id, asset_id))
+
+
+@mcp.tool(title="List file usage metrics", annotations=READ)
+@tool_result
+def list_file_metrics(
+    database_id: str,
+    asset_id: str,
+    prefix: Optional[str] = None,
+    max_items: Optional[int] = None,
+    starting_token: Optional[str] = None,
+) -> results.FileMetricsPage:
+    """Use to see one asset's per-file usage counters; prefix filters paths. Rows: filePath (null with
+    only `pathHash`), metrics; a row outlives its file. BOUNDED: `truncated`: pass `NextToken` as
+    `starting_token`."""
+
+    def fetch(params: Dict[str, Any]) -> Dict[str, Any]:
+        query: Dict[str, Any] = {"pageSize": min(params["pageSize"], FILE_METRICS_MAX_PAGE)}
+        query["maxItems"] = query["pageSize"]
+        if params.get("startingToken"):
+            query["startingToken"] = params["startingToken"]
+        if prefix:
+            query["prefix"] = prefix
+        return _metrics_call(lambda: CLIENT.api.list_asset_file_metrics(database_id, asset_id, query))
+
+    _require_usage_metrics()
+    return CLIENT.paginate(fetch, max_items=max_items, starting_token=starting_token)
 
 
 # --- Compliance (read) -----------------------------------------------------
@@ -3744,6 +3985,23 @@ if CONFIG.enable_writes:
         """Use to reject a pending cascade: it moves to aborted and nothing runs. A cascade not in
         pending_approval is reported as not found."""
         return CLIENT.api.reject_compliance_cascade(cascade_id, reason=reason)
+
+
+    @mcp.tool(title="Favorite asset", annotations=WRITE)
+    @tool_result
+    def favorite_asset(database_id: str, asset_id: str) -> results.FavoriteChange:
+        """Use to add an asset to the caller's OWN favorites. Idempotent: `changed` false = already one.
+        Refused at the favorites cap or for an unreadable asset. Check with list_favorites."""
+        _require_favorites()
+        return _favorites_call(lambda: CLIENT.api.add_favorite(database_id, asset_id))
+
+    @mcp.tool(title="Unfavorite asset", annotations=WRITE)
+    @tool_result
+    def unfavorite_asset(database_id: str, asset_id: str) -> results.FavoriteChange:
+        """Use to remove an asset from the caller's OWN favorites; the asset is untouched. Idempotent:
+        `changed` false = was not one. Works for an unreadable asset. Check with list_favorites."""
+        _require_favorites()
+        return _favorites_call(lambda: CLIENT.api.remove_favorite(database_id, asset_id))
 
 
 # =========================================================================

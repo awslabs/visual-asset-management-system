@@ -116,6 +116,21 @@ export const HTTPS_HOST_URL_MAX_LENGTH = "https://".length + 253;
 export const LOCATION_API_KEY_ARN_MAX_LENGTH = arnMaxLength("geo", "api-key/", 100);
 
 /**
+ * Longest SQS queue URL: `https://sqs.<region>.<dns suffix>/<12-digit account>/<queue name>`, with a
+ * Region allowance (ARN_REGION_MAX), the longest DNS suffix in use (`amazonaws.com.cn`, with a
+ * margin) and the 80-character queue name limit.
+ */
+export const SQS_QUEUE_URL_MAX_LENGTH =
+    "https://sqs.".length +
+    ARN_REGION_MAX +
+    ".amazonaws.com.cn".length +
+    8 +
+    1 +
+    ARN_ACCOUNT_ID_LENGTH +
+    1 +
+    80;
+
+/**
  * Longest a deploy-time value can be, by its exact key: the registered keys whose values are ARNs,
  * which UNKNOWN_TOKEN_MAX_LENGTH would size at 2,048. Kept here rather than on the storage
  * registrations, so the register() calls stay as they are. A key added to the registry with an ARN
@@ -126,6 +141,7 @@ export const TOKEN_MAX_LENGTH_BY_KEY: Readonly<Record<string, number>> = {
     [RESOURCE_PARAM_KEYS.openSearch.endpoint]: HTTPS_HOST_URL_MAX_LENGTH,
     [RESOURCE_PARAM_KEYS.web.deployedUrl]: HTTPS_HOST_URL_MAX_LENGTH,
     [RESOURCE_PARAM_KEYS.location.apiKeyArn]: LOCATION_API_KEY_ARN_MAX_LENGTH,
+    [RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue]: SQS_QUEUE_URL_MAX_LENGTH,
 };
 
 /** Characters an SSM parameter name allows, which JSON carries without escaping. */

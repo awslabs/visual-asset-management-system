@@ -96,6 +96,10 @@ A request embeds the query with the same model as the index, then searches the v
 
 Access is checked after the closest matches are chosen, so a database the caller may open only in part is searched and reported in a fixed way. A database counts as open in full when the caller's asset permissions are decided by the database alone and allow every asset in it, and with `includeArchived` every archived asset too; a permission rule on an asset's name, type, or tags makes every database count as open in part. A database open in part is searched with the largest window, 100 candidates, whatever the request's `size`, and the answer is always marked as possibly incomplete: `nlp.truncated` is `true`, `hits.total.relation` is `gte` even when nothing matched, and the `truncated:window` warning is reported instead of `segments:window_full`. A database open in full is searched with a window of twice `size`, at most 100, and the answer reports whether a window filled.
 
+## Favorites, downloads and last upload
+
+Natural-language search accepts the same usage options as keyword search: `favoritesOnly`, `includeMetrics`, a Total Downloads range (`totalDownloadsMin`, `totalDownloadsMax`) and, for assets, a Last Upload Date range (`lastUploadFrom`, `lastUploadTo`). They are answered from your favorites and the usage metrics table after the per-hit permission check, so they work without OpenSearch. See [Search API](../api/search.md#nlp-search).
+
 ## Filters with and without Amazon OpenSearch
 
 Vector search does not need Amazon OpenSearch. The filters below are applied by the vector query itself and work in every deployment:

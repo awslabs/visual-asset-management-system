@@ -791,6 +791,8 @@ class AssetFileItemModel(BaseModel, extra='ignore'):
     changeWorkflowId: Optional[str] = None  # Source workflow id of the current version (workflowExecution only)
     changeWorkflowExecutionId: Optional[str] = None  # Source execution id of the current version (workflowExecution only)
     relocatedBy: Optional[str] = None  # The current version's relocatedBy (FileVersionModel)
+    # Usage metrics of the file (dl, dlViewer entries), present only when the listing asked for them.
+    metrics: Optional[Dict[str, Any]] = None
 
 class ListAssetFilesRequestModel(BaseModel, extra='ignore'):
     """Query parameters for listing asset files"""
@@ -1168,6 +1170,24 @@ class GetAssetsRequestModel(BaseModel, extra='ignore'):
     pageSize: Optional[int] = Field(default=DEFAULT_ASSET_LIST_PAGE_SIZE, ge=1, le=MAX_ASSET_LIST_PAGE_SIZE)
     startingToken: Optional[str] = Field(default=None, max_length=MAX_PAGINATION_TOKEN_LENGTH)
     showArchived: Optional[bool] = False
+    # Usage metrics (#3103). Both default off, so a caller that sends neither gets the answer it always got.
+    # favoritesOnly lists only the caller's favorites they may read; includeMetrics adds `metrics`,
+    # `isFavorite` and `favCount` to each listed asset. Only true, false, 1 and 0 (and empty, as false) are
+    # accepted: any other value is a 400, never read as false.
+    favoritesOnly: bool = False
+    includeMetrics: bool = False
+
+    @validator('favoritesOnly', 'includeMetrics', pre=True)
+    def _usage_flag_is_boolean(cls, value):
+        if isinstance(value, bool):
+            return value
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            if lowered in ('true', '1'):
+                return True
+            if lowered in ('false', '0', ''):
+                return False
+        raise ValueError('value must be true or false')
 
 class UpdateAssetRequestModel(BaseModel, extra='ignore'):
     """Request model for updating an asset"""
@@ -1468,6 +1488,12 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
     versionId: Optional[str] = None  # For assetFile only, get specific S3 version
     assetVersionId: Optional[str] = None  # Resolve S3 versionId from asset version snapshot
     assetVersionIdAlias: Optional[str] = None  # Resolve via version alias
+    # A statistics label for the usage metrics, never an authorization input. `viewer` marks a read a
+    # web viewer makes (counted separately and deduplicated), `preview` a thumbnail or preview fetch
+    # (not counted). An unknown value is refused.
+    downloadContext: Literal["standard", "viewer", "preview"] = "standard"
+    # Set by a client that asks for a new URL to continue an interrupted download: not counted again.
+    isResume: bool = False
 
     @validator('key', pre=True)
     def drop_key_for_asset_preview(cls, v, values):

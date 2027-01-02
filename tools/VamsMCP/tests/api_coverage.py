@@ -65,6 +65,12 @@ TOOLS = {
     "download_asset_file": ("generate_download_url",),
     # Download as Zip: one list tool covers the caller's lists and, with all_users, every user's.
     "list_zip_downloads": ("list_zip_downloads",),
+    # --- Usage metrics and favorites (#3103) ---
+    "get_asset_metrics": ("get_asset_metrics",),
+    "list_asset_file_metrics": ("list_file_metrics",),
+    "add_favorite": ("favorite_asset",),
+    "remove_favorite": ("unfavorite_asset",),
+    "list_favorites": ("list_favorites",),
     "get_zip_download": ("get_zip_download",),
     "create_zip_download": ("create_zip_download",),
     "get_zip_download_url": ("get_zip_download_url",),

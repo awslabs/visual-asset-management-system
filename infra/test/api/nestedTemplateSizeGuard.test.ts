@@ -351,7 +351,7 @@ describe("the NVIDIA GPU cell builds every model at the longest deployable base 
     });
 });
 
-describe("the third API stack carries only the audit search service", () => {
+describe("the third API stack carries only the audit search and usage metrics services", () => {
     const s = (): SynthResult => synthCell(CELLS[0]);
 
     test("the audit log service Lambda is in ApiBuilder3 and not in ApiBuilder2", () => {
@@ -386,9 +386,51 @@ describe("the third API stack carries only the audit search service", () => {
         ]) {
             expect(in2).toContain(h);
         }
-        // ApiBuilder3 holds the audit search Lambda and nothing else.
-        expect(in3).toEqual(["handlers.audit.auditLogService.lambda_handler"]);
+        // ApiBuilder3 holds the audit search Lambda, the usage metrics read service and the favorites service and cleanup consumer, nothing else.
+        expect([...in3].sort()).toEqual([
+            "handlers.audit.auditLogService.lambda_handler",
+            "handlers.usageMetrics.favoritesCleanup.lambda_handler",
+            "handlers.usageMetrics.favoritesService.lambda_handler",
+            "handlers.usageMetrics.usageMetricsService.lambda_handler",
+        ]);
     });
+
+    test.each([
+        { audit: true, usage: true },
+        { audit: true, usage: false },
+        { audit: false, usage: true },
+        { audit: false, usage: false },
+    ])(
+        "ApiBuilder3 holds exactly the expected functions (audit search $audit, usage metrics $usage)",
+        ({ audit, usage }) => {
+            const result = synthTemplate("commercial", {
+                mutate: (c: any) => {
+                    c.app.auditLogging.search.enabled = audit;
+                    c.app.usageMetrics.enabled = usage;
+                },
+                mutateKey: `api3-audit-${audit}-usage-${usage}`,
+            });
+            const handlers = Object.values(
+                result.templates[nestedTemplateKeyFor(result, "ApiBuilder3")].Resources as Record<
+                    string,
+                    any
+                >
+            )
+                .filter((r: any) => r.Type === "AWS::Lambda::Function")
+                .map((r: any) => String(r.Properties?.Handler))
+                .sort();
+            // The usage metrics read service, the favorites service and the favorites cleanup
+            // consumer are built whatever the switches say (the routes answer 404 when usage metrics
+            // are off); the audit service only with audit search on.
+            const expected = [
+                ...(audit ? ["handlers.audit.auditLogService.lambda_handler"] : []),
+                "handlers.usageMetrics.favoritesCleanup.lambda_handler",
+                "handlers.usageMetrics.favoritesService.lambda_handler",
+                "handlers.usageMetrics.usageMetricsService.lambda_handler",
+            ];
+            expect(handlers).toEqual(expected);
+        }
+    );
 
     test("the audit query table stays in the storage stack", () => {
         const result = s();

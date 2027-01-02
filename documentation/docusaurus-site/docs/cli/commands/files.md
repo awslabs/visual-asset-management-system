@@ -132,21 +132,22 @@ List files in an asset with prefix filtering, archived inclusion, asset-version 
 vamscli file list [OPTIONS]
 ```
 
-| Option               | Type    | Required | Description                                                               |
-| -------------------- | ------- | -------- | ------------------------------------------------------------------------- |
-| `-d`, `--database`   | TEXT    | Yes      | Database ID                                                               |
-| `-a`, `--asset`      | TEXT    | Yes      | Asset ID                                                                  |
-| `--prefix`           | TEXT    | No       | Filter files by prefix                                                    |
-| `--include-archived` | FLAG    | No       | Include archived files                                                    |
-| `--show-archived`    | FLAG    | No       | Also find an archived asset; its files are all archived and always listed |
-| `--asset-version-id` | TEXT    | No       | Return the file list from a specific asset version snapshot               |
-| `--basic`            | FLAG    | No       | Skip expensive lookups for faster listing                                 |
-| `--page-size`        | INTEGER | No       | Items per page (passed to the API)                                        |
-| `--starting-token`   | TEXT    | No       | Token for manual pagination (mutually exclusive with `--auto-paginate`)   |
-| `--auto-paginate`    | FLAG    | No       | Automatically fetch all items (default limit: 10,000)                     |
-| `--max-items`        | INTEGER | No       | Maximum total items to fetch; applies only with `--auto-paginate`         |
-| `--json-input`       | TEXT    | No       | JSON parameters as a string or `@file` path                               |
-| `--json-output`      | FLAG    | No       | Output raw JSON response                                                  |
+| Option               | Type    | Required | Description                                                                                                                                                                                                                             |
+| -------------------- | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `-d`, `--database`   | TEXT    | Yes      | Database ID                                                                                                                                                                                                                             |
+| `-a`, `--asset`      | TEXT    | Yes      | Asset ID                                                                                                                                                                                                                                |
+| `--prefix`           | TEXT    | No       | Filter files by prefix                                                                                                                                                                                                                  |
+| `--include-archived` | FLAG    | No       | Include archived files                                                                                                                                                                                                                  |
+| `--show-archived`    | FLAG    | No       | Also find an archived asset; its files are all archived and always listed                                                                                                                                                               |
+| `--asset-version-id` | TEXT    | No       | Return the file list from a specific asset version snapshot                                                                                                                                                                             |
+| `--include-metrics`  | FLAG    | No       | Add each file's usage counters (downloads); against a deployment older than this CLI the listing says "this deployment does not return usage metrics" instead of printing counters; `--json-output` carries a `metrics` object per file |
+| `--basic`            | FLAG    | No       | Skip expensive lookups for faster listing                                                                                                                                                                                               |
+| `--page-size`        | INTEGER | No       | Items per page (passed to the API)                                                                                                                                                                                                      |
+| `--starting-token`   | TEXT    | No       | Token for manual pagination (mutually exclusive with `--auto-paginate`)                                                                                                                                                                 |
+| `--auto-paginate`    | FLAG    | No       | Automatically fetch all items (default limit: 10,000)                                                                                                                                                                                   |
+| `--max-items`        | INTEGER | No       | Maximum total items to fetch; applies only with `--auto-paginate`                                                                                                                                                                       |
+| `--json-input`       | TEXT    | No       | JSON parameters as a string or `@file` path                                                                                                                                                                                             |
+| `--json-output`      | FLAG    | No       | Output raw JSON response                                                                                                                                                                                                                |
 
 ```bash
 vamscli file list -d my-db -a my-asset
@@ -156,6 +157,7 @@ vamscli file list -d my-db -a my-asset --asset-version-id ver-123 --basic
 vamscli file list -d my-db -a my-asset --auto-paginate --max-items 5000 --page-size 500
 vamscli file list -d my-db -a my-asset --starting-token "token123" --page-size 200
 vamscli file list -d my-db -a my-archived-asset --show-archived
+vamscli file list -d my-db -a my-asset --include-metrics
 ```
 
 :::tip[Basic Mode Performance]
@@ -446,8 +448,38 @@ vamscli file delete-auxiliary -d my-db -a my-asset -p "/file.gltf"
 
 ---
 
+## file metrics
+
+Show the per-file usage counters of an asset: downloads and viewer downloads. Only files with recorded usage are listed. A row is history: it stays after its file is deleted, archived or moved, so a listed path may no longer be in the asset. A path longer than the table's key limit is listed as `(long path, hash <sha256>)`; `--json-output` carries `filePath` as `null` with `pathHash`. You need read access to the asset; an asset you cannot read gives the same "not found" error as a missing one.
+
+```bash
+vamscli file metrics [OPTIONS]
+```
+
+| Option             | Type    | Required | Description                                                             |
+| ------------------ | ------- | -------- | ----------------------------------------------------------------------- |
+| `-d`, `--database` | TEXT    | Yes      | Database ID                                                             |
+| `-a`, `--asset`    | TEXT    | Yes      | Asset ID                                                                |
+| `--prefix`         | TEXT    | No       | Only files whose path starts with this prefix                           |
+| `--page-size`      | INTEGER | No       | Items per page, 1 to 1,000                                              |
+| `--starting-token` | TEXT    | No       | Token for manual pagination (mutually exclusive with `--auto-paginate`) |
+| `--auto-paginate`  | FLAG    | No       | Automatically fetch all items (default limit: 10,000)                   |
+| `--max-items`      | INTEGER | No       | Maximum total items to fetch; applies only with `--auto-paginate`       |
+| `--json-output`    | FLAG    | No       | Output raw JSON response                                                |
+
+```bash
+vamscli file metrics -d my-db -a my-asset
+vamscli file metrics -d my-db -a my-asset --prefix "models/"
+vamscli file metrics -d my-db -a my-asset --auto-paginate --max-items 5000
+```
+
+The last user of a metric (`lastBy`) is shown only when the API returns it, which it does for a caller who may also edit the asset.
+
+---
+
 ## Related Pages
 
+-   [Favorites Commands](favorites.md)
 -   [Asset Commands](assets.md)
 -   [Metadata Commands](metadata.md)
 -   [Automation and Scripting](../automation.md)
