@@ -17,7 +17,7 @@ Contract (the submitter and the handlers rely on it):
        "outputBucket": "b", "outputPrefix": "base/a1/.vams-catalog/ros2/r-1/",
        "caps": {"maxFramesPerRun": 100}, "params": {...}}
 
-  ``params`` is the kind's own options; the handler validates them (``ros2PointCloud``: ``topics`` and
+  ``params`` is the kind's own options; the handler validates them (``ros2Camera``: ``topics``; ``ros2PointCloud``: ``topics`` and
   ``intervalSeconds``; ``ros2Conversion``: ``operation`` and its options). A refusal may carry ``detail`` in the result.
 
   ``source.key`` must lie in the same asset folder as ``outputPrefix``, whose last three segments are
@@ -79,7 +79,7 @@ CAP_ENVIRONMENT: Dict[str, Dict[str, str]] = {
 }
 
 # The modules that register a kind's handler, imported once at start. A kind whose module is absent has no handler.
-HANDLER_MODULES: Tuple[str, ...] = ("ros2PointCloud", "ros2Conversion")
+HANDLER_MODULES: Tuple[str, ...] = ("ros2Camera", "ros2PointCloud", "ros2Conversion")
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 OUTPUT_NAME = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,3}\Z")

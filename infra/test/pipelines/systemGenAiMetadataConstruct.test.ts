@@ -861,7 +861,12 @@ describe("SYSTEM GenAI metadata pipeline construct", () => {
         const bundle = JSON.parse(fs.readFileSync(PIPELINE_BUNDLE, "utf-8"));
         expect(bundle.systemConfig.inputFileFilters).toEqual({
             allow: [allowedInputFileExtensions],
-            exclude: ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"],
+            exclude: [
+                "*.previewFile.*",
+                "/.vams-catalog/schema.json",
+                "/.vams-catalog/tables/*",
+                "/.vams-catalog/ros2/*",
+            ],
         });
     });
 

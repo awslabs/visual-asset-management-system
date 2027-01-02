@@ -160,3 +160,14 @@ def test_a_later_failure_with_another_code_drops_the_old_text(pipeline):
     assert catalogState.set_failure_reason(table, "db1", "a1", "DataCatalogCommitFailed")
     record = table.get_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "ASSET"})["Item"]
     assert record["failureReason"] == "DataCatalogCommitFailed" and "failureDetail" not in record
+
+
+def test_the_ros2_output_folder_is_neither_named_nor_counted():
+    names = ["schema.json", "ros2/run1/out.json", "a.txt", "b.txt"]
+    result = preflight.run_preflight(PagedS3(keys_of(names)), "b", ASSET_ROOT, valid)
+    # The two foreign files are counted (never named); the ROS 2 job folder is neither.
+    assert not result.ok and result.key is None
+    assert result.count == 2 and not result.count_is_lower_bound
+    text = preflight.describe_conflict(result)
+    assert "2 objects" in text and "ros2" not in text and "a.txt" not in text
+    assert preflight.run_preflight(PagedS3(keys_of(["schema.json", "ros2/run1/out.json"])), "b", ASSET_ROOT, valid).ok
