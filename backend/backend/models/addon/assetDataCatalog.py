@@ -647,7 +647,33 @@ class DataCatalogAggregateProjectionModel(BaseModel, extra="ignore"):
         return values
 
 
-DataCatalogProjectionModel = Union[DataCatalogColumnProjectionModel, DataCatalogAggregateProjectionModel]
+# The time-bucket projection (aggregate mode): the start of each row's bucket. For an integer time column ``width``
+# is in the column's own unit (for ``log_time_ns``, nanoseconds) and buckets start at multiples of it (values below
+# zero round down). For a timestamp column ``unit`` names a calendar unit and ``width`` must be 1. Every bucket
+# projection is grouped by its select position, so it needs no ``groupBy`` entry.
+MAX_BUCKET_WIDTH = 2 ** 53
+BUCKET_UNITS = ("second", "minute", "hour", "day")
+MAX_BUCKET_PROJECTIONS = 1
+
+
+class DataCatalogBucketProjectionModel(BaseModel, extra="ignore"):
+    kind: Literal["bucket"]
+    ref: DataCatalogColumnRefModel
+    width: conint(strict=True, ge=1, le=MAX_BUCKET_WIDTH) = 1
+    unit: Optional[Literal["second", "minute", "hour", "day"]] = None
+    as_: Alias = Field(..., alias="as")
+
+    @root_validator(skip_on_failure=True, allow_reuse=True)
+    def _a_unit_takes_width_one(cls, values):
+        if values.get("unit") is not None and values.get("width") != 1:
+            raise ValueError("a calendar unit takes width 1")
+        if values.get("ref") is not None and values["ref"].mapKey is not None:
+            raise ValueError("a bucket needs a column, not a map key")
+        return values
+
+
+DataCatalogProjectionModel = Union[DataCatalogColumnProjectionModel, DataCatalogAggregateProjectionModel,
+                                   DataCatalogBucketProjectionModel]
 
 
 class DataCatalogBoolPredicateModel(BaseModel, extra="ignore"):
@@ -735,6 +761,7 @@ DataCatalogPredicateModel = Union[
 PROJECTION_CLASSES: Dict[str, Type[BaseModel]] = {
     "column": DataCatalogColumnProjectionModel,
     "aggregate": DataCatalogAggregateProjectionModel,
+    "bucket": DataCatalogBucketProjectionModel,
 }
 
 
@@ -911,6 +938,11 @@ class DataCatalogQueryRequestModel(BaseModel, extra="ignore"):
             raise ValueError("select is required")
         aggregates = [item for item in select if isinstance(item, DataCatalogAggregateProjectionModel)]
         columns = [item for item in select if isinstance(item, DataCatalogColumnProjectionModel)]
+        buckets = [item for item in select if isinstance(item, DataCatalogBucketProjectionModel)]
+        if buckets and mode != "aggregate":
+            raise ValueError("a bucket projection needs aggregate mode")
+        if len(buckets) > MAX_BUCKET_PROJECTIONS:
+            raise ValueError(f"at most {MAX_BUCKET_PROJECTIONS} bucket projection is allowed")
         if mode == "rows":
             if aggregates:
                 raise ValueError("aggregate projections need aggregate mode")
