@@ -127,6 +127,10 @@ export class BatchGpuPipelineConstruct extends Construct {
 
         // Create launch template
         const launchTemplateData: any = {
+            // Instance metadata version 2 only, and a hop limit of 1 so a container on bridge
+            // networking cannot reach the metadata endpoint. Jobs get AWS credentials from the task
+            // role; the ECS agent on the host is unaffected.
+            metadataOptions: { httpTokens: "required", httpPutResponseHopLimit: 1 },
             blockDeviceMappings: [
                 {
                     deviceName: "/dev/xvda",
