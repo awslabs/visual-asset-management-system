@@ -1,6 +1,7 @@
 """Search commands for VamsCLI - Dual-Index OpenSearch Support."""
 
 import json
+import re
 import csv
 import sys
 from io import StringIO
@@ -45,6 +46,25 @@ def _parse_tags_list(tags_str: str) -> List[str]:
     if not tags_str:
         return []
     return [tag.strip() for tag in tags_str.split(',') if tag.strip()]
+
+
+# The asset capability filter (#3001): the id shape and list bound the API enforces, checked here so a bad
+# value is refused before the request is sent. Whether an id is known is the server's decision.
+CAPABILITY_ID_PATTERN = re.compile(r"^[a-z][a-zA-Z0-9]{2,63}$")
+MAX_CAPABILITY_FILTER_IDS = 32
+
+
+def _validate_capability_ids(ctx: click.Context, param: click.Parameter, value: tuple) -> tuple:
+    """Each --capability value has the capability id shape, none repeats, and at most 32 are given."""
+    for item in value:
+        if CAPABILITY_ID_PATTERN.fullmatch(item) is None:
+            raise click.BadParameter(
+                "a capability id starts with a lower-case letter and holds 3 to 64 letters and digits")
+    if len(set(value)) != len(value):
+        raise click.BadParameter("a capability id may be given only once")
+    if len(value) > MAX_CAPABILITY_FILTER_IDS:
+        raise click.BadParameter(f"at most {MAX_CAPABILITY_FILTER_IDS} capability ids may be given")
+    return value
 
 
 def _parse_entity_types(entity_types_str: str) -> List[str]:
@@ -541,6 +561,8 @@ def search():
 @click.option('--geo-geojson', help='Path to a GeoJSON file (Geometry, Feature, or FeatureCollection) for the geo filter')
 @click.option('--geo-relation', type=click.Choice(['intersects', 'within', 'contains', 'disjoint']),
               default='intersects', help='Spatial relation for the geo filter (default: intersects)')
+@click.option('--capability', 'capabilities', multiple=True, callback=_validate_capability_ids,
+              help='Only assets that carry this capability id; repeat for more (any of them matches)')
 @click.option('--output-format', type=click.Choice(['table', 'json', 'csv']), default='table',
               help='Output format (default: table)')
 @click.option('--json-output', is_flag=True, help='Output raw JSON response')
@@ -551,7 +573,7 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
            sort_field: Optional[str], sort_desc: bool, from_offset: int, size: int,
            filters: Optional[str], include_archived: bool,
            geo_point: Optional[str], geo_bbox: Optional[str], geo_geojson: Optional[str],
-           geo_relation: str,
+           geo_relation: str, capabilities: tuple,
            output_format: str, json_output: bool):
     """
     Search assets using OpenSearch with advanced filter support.
@@ -598,6 +620,10 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
         vamscli search assets --geo-point "47.6062,-122.3321,5000"
         vamscli search assets --geo-bbox "47.7,-122.5,47.5,-122.2" --geo-relation within
         vamscli search assets --geo-geojson ./aoi.geojson --geo-relation intersects
+
+    Capability Examples:
+        vamscli search assets --capability myCapability
+        vamscli search assets --capability myCapability --capability otherCapability
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -645,6 +671,10 @@ def assets(ctx: click.Context, query: Optional[str], metadata_query: Optional[st
         geo_search = _parse_geo_options(geo_point, geo_bbox, geo_geojson, geo_relation)
         if geo_search:
             search_request["geoSearch"] = geo_search
+
+        # Asset capability filter: an asset carries at least one of the ids
+        if capabilities:
+            search_request["assetCapabilities"] = list(capabilities)
 
         output_status("Executing search...", status_quiet)
 
@@ -901,6 +931,8 @@ def files(ctx: click.Context, query: Optional[str], metadata_query: Optional[str
 @click.option('--geo-geojson', help='Path to a GeoJSON file (Geometry, Feature, or FeatureCollection) for the geo filter')
 @click.option('--geo-relation', type=click.Choice(['intersects', 'within', 'contains', 'disjoint']),
               default='intersects', help='Spatial relation for the geo filter (default: intersects)')
+@click.option('--capability', 'capabilities', multiple=True, callback=_validate_capability_ids,
+              help='Only assets that carry this capability id; repeat for more (any of them matches)')
 @click.option('--from', 'from_offset', type=int, default=0, help='Pagination offset (default: 0)')
 @click.option('--size', type=int, default=100, help='Results per page (default: 100, max: 2000)')
 @click.option('--output-format', type=click.Choice(['table', 'json', 'csv']), default='table',
@@ -913,7 +945,7 @@ def simple(ctx: click.Context, query: Optional[str], asset_name: Optional[str], 
            database: Optional[str], tags: Optional[str], metadata_key: Optional[str],
            metadata_value: Optional[str], entity_types: Optional[str], include_archived: bool,
            geo_point: Optional[str], geo_bbox: Optional[str], geo_geojson: Optional[str],
-           geo_relation: str,
+           geo_relation: str, capabilities: tuple,
            from_offset: int, size: int, output_format: str, json_output: bool):
     """
     Simple search with user-friendly parameters.
@@ -934,6 +966,9 @@ def simple(ctx: click.Context, query: Optional[str], asset_name: Optional[str], 
         vamscli search simple --geo-point "47.6062,-122.3321,5000"
         vamscli search simple --geo-bbox "47.7,-122.5,47.5,-122.2" --geo-relation within
         vamscli search simple --geo-geojson ./aoi.geojson
+
+    Capability Examples (assets only; file records carry no capability, so no file is returned):
+        vamscli search simple --capability myCapability --entity-types asset
     """
     # Setup/auth already validated by decorator
     profile_manager = get_profile_manager_from_context(ctx)
@@ -987,6 +1022,10 @@ def simple(ctx: click.Context, query: Optional[str], asset_name: Optional[str], 
         geo_search = _parse_geo_options(geo_point, geo_bbox, geo_geojson, geo_relation)
         if geo_search:
             search_request["geoSearch"] = geo_search
+
+        # Asset capability filter: an asset carries at least one of the ids
+        if capabilities:
+            search_request["assetCapabilities"] = list(capabilities)
 
         output_status("Executing search...", status_quiet)
 
