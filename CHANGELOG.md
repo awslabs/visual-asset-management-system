@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped, with the reason `skipped: no usable model reply` and a warning, and its execution is no longer recorded FAILED with `BedrockModelError`. A run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. ([#3091](https://github.com/awslabs/visual-asset-management-system/issues/3091))
+    -   Scripts that run `vamscli industry engineering bom bomassemble`: a part whose GLB cannot be combined is left out with a warning, and a partial assembly exits with code 0 instead of 1. With `--json-output` the result lists each left-out part under `skipped_parts`, and `--asset-create-name` creates the asset from the partial assembly. The command exits with code 1 only when no root node can be assembled. A script that relied on the non-zero exit reads `skipped_parts` instead. (#2915)
 
 ### ⚠ BREAKING CHANGES
 
@@ -27,6 +28,7 @@ All notable changes to this project will be documented in this file. See [standa
 -   **Documentation** The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`; a default run writes none. ([#3198](https://github.com/awslabs/visual-asset-management-system/issues/3198))
 -   **Documentation** The NVIDIA Cosmos Predict page gives the v2.5 Video2World output name the container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. ([#3203](https://github.com/awslabs/visual-asset-management-system/issues/3203))
 -   **Documentation** The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`; a default run writes none. ([#3232](https://github.com/awslabs/visual-asset-management-system/issues/3232))
+-   **CLI** `bomassemble` keeps usable parts when another part fails GLB combination and reports omitted parts in text warnings or JSON `skipped_parts`; a partial assembly exits with code 0, and the command exits with code 1 only when no root node can be assembled (#2915).
 
 ### Chores
 

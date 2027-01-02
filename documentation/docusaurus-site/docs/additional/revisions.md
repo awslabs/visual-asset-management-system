@@ -44,6 +44,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   Behavior changes to review before upgrading:
     -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped (`skipped: no usable model reply`) instead of recorded FAILED with `BedrockModelError`; a run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. (issue #3091)
+    -   Scripts that run `vamscli industry engineering bom bomassemble`: a part whose GLB cannot be combined is left out with a warning, and a partial assembly exits with code 0 instead of 1; `--json-output` lists each left-out part under `skipped_parts`, and `--asset-create-name` creates the asset from the partial assembly. The command exits with code 1 only when no root node can be assembled. (#2915)
 
 **Breaking changes:**
 
@@ -63,6 +64,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Cosmos 3 preview thumbnail is opt-in** — The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3198)
 -   **Cosmos Predict v2.5 Video2World output name** — The NVIDIA Cosmos Predict page gives the name the v2.5 container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. (issue #3203)
 -   **Cosmos Predict preview thumbnail is opt-in** — The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3232)
+-   **BOM assembly** — `bomassemble` keeps usable parts when another part fails GLB combination and reports omitted parts in text warnings or JSON `skipped_parts`; a partial assembly exits with code 0, and the command exits with code 1 only when no root node can be assembled (#2915).
 
 **Other changes:**
 
