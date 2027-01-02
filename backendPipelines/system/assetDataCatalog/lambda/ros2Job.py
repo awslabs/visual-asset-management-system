@@ -18,7 +18,7 @@ Contract (the submitter and the handlers rely on it):
        "caps": {"maxFramesPerRun": 100}, "params": {...}}
 
   ``params`` is the kind's own options; the handler validates them (``ros2PointCloud``: ``topics`` and
-  ``intervalSeconds``).
+  ``intervalSeconds``; ``ros2Conversion``: ``operation`` and its options). A refusal may carry ``detail`` in the result.
 
   ``source.key`` must lie in the same asset folder as ``outputPrefix``, whose last three segments are
   ``catalog``, ``ros2`` and the run id. ``source.versionId`` is required: a read names the version it was planned
@@ -79,7 +79,7 @@ CAP_ENVIRONMENT: Dict[str, Dict[str, str]] = {
 }
 
 # The modules that register a kind's handler, imported once at start. A kind whose module is absent has no handler.
-HANDLER_MODULES: Tuple[str, ...] = ("ros2PointCloud",)
+HANDLER_MODULES: Tuple[str, ...] = ("ros2PointCloud", "ros2Conversion")
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 OUTPUT_NAME = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,3}\Z")
@@ -94,9 +94,10 @@ DOWNLOAD_CHUNK = 8 * 1024 * 1024
 class JobRefused(Exception):
     """The request is not acceptable. ``code`` is the reason recorded in the result."""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, detail: Any = None):
         super().__init__(code)
         self.code = code
+        self.detail = detail
 
 
 class CapExceeded(Exception):
@@ -248,12 +249,30 @@ class JobContext:
         """Downloads the source version into ``directory`` and returns ``(path, size)``. A source above ``limit`` is
         refused (``sourceTooLarge``) before the first byte is read, and the stream is cut at ``limit`` whatever the
         head request said. The file name is fixed, never taken from the key."""
-        size = self.source_size()
+        return self.download_object(self.request.source_key, self.request.source_version,
+                                    os.path.join(directory, "source"), limit)
+
+    def sibling_key(self, key: Any, version: Any) -> Tuple[str, str]:
+        """A further source of the same asset (a merge input), validated like the main source: a clean key inside the
+        asset's folder and outside the run's output folder, with a version."""
+        key = _clean_key(key)
+        version = _text(version, 256)
+        folder = "/".join(self.request.output_prefix.rstrip("/").split("/")[:-3]) + "/"
+        if version == "null":
+            raise JobRefused("versionRequired")
+        if not key.startswith(folder) or key.startswith(self.request.output_prefix):
+            raise JobRefused("sourceOutsideAsset")
+        return key, version
+
+    def download_object(self, key: str, version: str, path: str, limit: int = SOURCE_DOWNLOAD_LIMIT) -> Tuple[str, int]:
+        """Downloads one version of an object of the source bucket to ``path`` (see ``download_source``)."""
+        self.deadline.check()
+        head = self.client.head_object(Bucket=self.request.source_bucket, Key=key, VersionId=version)
+        size = int(head["ContentLength"])
         if size > limit:
             raise JobRefused("sourceTooLarge")
-        path = os.path.join(directory, "source")
         written = 0
-        body = self.open_source()
+        body = self.client.get_object(Bucket=self.request.source_bucket, Key=key, VersionId=version)["Body"]
         try:
             with open(path, "wb") as handle:
                 while True:
@@ -347,6 +366,8 @@ def run_request(client: Any, document: Any, environ: Optional[Dict[str, str]] = 
         result.update(status="succeeded", reason="")
     except JobRefused as refusal:
         result.update(status="failed", reason=refusal.code)
+        if refusal.detail is not None:
+            result["detail"] = refusal.detail
     except CapExceeded as cap:
         result.update(status="capped", reason=cap.code)
     except Exception as error:  # noqa: BLE001 - a handler fault is recorded by type only, never by message
