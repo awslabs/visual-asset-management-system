@@ -221,6 +221,24 @@ def _start_first_pipeline(execution_id, pipeline_execution_id):
             logger.warning(f"Could not start the first pipeline row of execution {execution_id}: {error}")
 
 
+# A throttled or failing StartExecution is tried again twice inline before the run is left to the sweeper, so a
+# short Step Functions throttle does not park every promoted slot for REDRIVE_AFTER_SECONDS.
+START_RETRY_CODES = frozenset({"ThrottlingException", "TooManyRequestsException", "ServiceUnavailable",
+                               "InternalServerError", "InternalFailure"})
+START_RETRY_DELAYS = (0.5, 1.5)
+
+
+def _start_execution_with_retry(state_machine_arn, execution_id, body):
+    for delay in START_RETRY_DELAYS:
+        try:
+            return sfn.start_execution(stateMachineArn=state_machine_arn, name=execution_id, input=body)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code", "") not in START_RETRY_CODES:
+                raise
+            time.sleep(delay)
+    return sfn.start_execution(stateMachineArn=state_machine_arn, name=execution_id, input=body)
+
+
 def _start(lane, row, execution_id):
     """StartExecution for a claimed run, then record the ARN. Returns a short outcome string."""
     delay = float(os.environ.get(eq.ENV_PROMOTION_DELAY_SECONDS, "0") or 0)
@@ -238,7 +256,7 @@ def _start(lane, row, execution_id):
         _finish_run(main_item, "FAILED", "The workflow execution could not be started.", lane, release_slot=True)
         return "failed"
     try:
-        response = sfn.start_execution(stateMachineArn=row["stateMachineArn"], name=execution_id, input=body)
+        response = _start_execution_with_retry(row["stateMachineArn"], execution_id, body)
     except ClientError as error:
         code = error.response.get("Error", {}).get("Code", "")
         if code == "ExecutionAlreadyExists":
@@ -473,6 +491,12 @@ def lambda_handler(event, context):
         if detail.get("status") in el.SFN_ENDED_STATUSES and execution_id:
             if eq.release_slot(_queue(), execution_id):
                 released = 1
+                # A run stopped outside VAMS never reached the end-state step that releases its locks; a
+                # successful run's locks are released when its outputs are finalized, so leave those.
+                if detail.get("status") != "SUCCEEDED":
+                    main_item = _main_row(execution_id)
+                    if main_item:
+                        _release_locks(execution_id, main_item)
     elif isinstance(event, dict) and event.get("action") != "promote":
         sweep_results = sweep(cfg)
     holder = getattr(context, "aws_request_id", None) or f"local-{os.getpid()}-{time.monotonic()}"

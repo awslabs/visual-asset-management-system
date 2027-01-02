@@ -356,6 +356,13 @@ describe("ConfigBuilder workflow execution queue rules match resolveExecutionQue
         }
     });
 
+    it("caps the longest queue wait at the same 168 hours", () => {
+        expect(flagged({ maxQueueWaitHours: 168 })).toEqual([]);
+        expect(flagged({ maxQueueWaitHours: 169 })).toEqual([
+            "execution-queue-maxQueueWaitHours-max",
+        ]);
+    });
+
     it("flags what getConfig() refuses and nothing it accepts", () => {
         expect(flagged({})).toEqual([]);
         expect(
