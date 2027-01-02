@@ -19,6 +19,7 @@ import datetime
 import os
 import pathlib
 import socket
+import sys
 import ssl
 import threading
 import time
@@ -83,6 +84,10 @@ class SilentAddresses:
 
 @pytest.fixture
 def silent(monkeypatch):
+    # A full accept queue stays silent only where a listen backlog of 0 refuses no further connect; the other
+    # operating systems round the backlog up or reset the connect, so the test runs on Linux only.
+    if sys.platform != "linux":
+        pytest.skip("the silent-host fixture relies on Linux listen backlog semantics")
     holder = {}
 
     def make(count):
