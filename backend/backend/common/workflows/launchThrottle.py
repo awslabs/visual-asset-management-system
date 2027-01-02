@@ -27,6 +27,11 @@ A limit counts launches per calendar minute: the counter is raised with one cond
 (`attribute_not_exists(launchCount) OR launchCount < :cap`), so concurrent dispatchers cannot take more
 than the cap in a minute. Two neighbouring minutes can each hold the cap, so a rolling 60 seconds may see
 up to twice the cap around a minute boundary.
+
+A count is spent when a launch is admitted, before the launch is attempted. An attempt that then launches
+nothing (a lock refusal, a full execution queue that defers the launch, an error answer) keeps its count, and a
+deferred launch takes a new count on its next attempt. The limit is an approximation that errs towards fewer
+launches per minute, never more.
 """
 
 import random

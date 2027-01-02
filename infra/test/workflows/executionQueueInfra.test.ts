@@ -57,6 +57,7 @@ describe("app.workflows.executionQueue in getConfig()", () => {
         [{ systemMaxInFlight: 1.5 }, /systemMaxInFlight must be a whole number of 0 or more/],
         [{ maxQueued: 0 }, /maxQueued must be a whole number of 1 or more/],
         [{ maxQueueWaitHours: 0 }, /maxQueueWaitHours must be a whole number of 1 or more/],
+        [{ maxQueueWaitHours: 169 }, /maxQueueWaitHours must be 168 or less/],
         [{ fairness: "random" }, /fairness must be one of/],
         [{ cap: 5 }, /executionQueue\.cap is not a setting/],
     ])("%j is refused", (block, message) => {
