@@ -193,11 +193,15 @@ export const JobsTable: React.FC<JobsTableProps> = ({
     useEffect(() => {
         if (!isActive || permissionsLoading || !canList) return;
         let current = true;
-        fetchJobKinds().then((result: any) => {
-            if (current && Array.isArray(result) && result[0] === true) {
-                setKinds(result[1]?.Items ?? []);
-            }
-        });
+        fetchJobKinds()
+            .then((result: any) => {
+                if (current && Array.isArray(result) && result[0] === true) {
+                    setKinds(result[1]?.Items ?? []);
+                }
+            })
+            .catch(() => {
+                // A failed read leaves the kind filter out.
+            });
         return () => {
             current = false;
         };
@@ -383,18 +387,24 @@ export const JobsTable: React.FC<JobsTableProps> = ({
             header: "Kind",
             cell: (job) => (
                 <SpaceBetween size="xxs">
-                    <Link
-                        href={`#/jobs/${encodeURIComponent(job.jobId)}`}
-                        onFollow={(event) => {
-                            event.preventDefault();
-                            openDetail(job);
-                        }}
-                        ariaLabel={`Open details of ${jobKindLabel(job.kind, kinds)} job ${
-                            job.jobId
-                        }`}
-                    >
-                        {jobKindLabel(job.kind, kinds)}
-                    </Link>
+                    {showAllUsers ? (
+                        // The detail page reads GET /jobs/{id}, which answers only the owner, so a row of the
+                        // shared view carries no link to it.
+                        <span>{jobKindLabel(job.kind, kinds)}</span>
+                    ) : (
+                        <Link
+                            href={`#/jobs/${encodeURIComponent(job.jobId)}`}
+                            onFollow={(event) => {
+                                event.preventDefault();
+                                openDetail(job);
+                            }}
+                            ariaLabel={`Open details of ${jobKindLabel(job.kind, kinds)} job ${
+                                job.jobId
+                            }`}
+                        >
+                            {jobKindLabel(job.kind, kinds)}
+                        </Link>
+                    )}
                     <Box variant="small" color="text-body-secondary">
                         <Breakable>{`Job ID: ${job.jobId}`}</Breakable>
                     </Box>
@@ -441,6 +451,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                                   href={`#/databases/${job.databaseId}/assets/${encodeURIComponent(
                                       job.assetId
                                   )}`}
+                                  ariaLabel={`Open asset ${job.assetId}`}
                                   onFollow={(event) => {
                                       event.preventDefault();
                                       navigate(
@@ -491,7 +502,7 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                         </Button>
                     );
                 }
-                if (outputs.length > 1) {
+                if (outputs.length > 1 && !showAllUsers) {
                     return (
                         <Link
                             href={`#/jobs/${encodeURIComponent(job.jobId)}`}
@@ -726,13 +737,20 @@ export const JobsTable: React.FC<JobsTableProps> = ({
                     </Header>
                 }
                 empty={
-                    filtering && jobs.length > 0 ? (
+                    (filtering || scopeFilter !== "all") && jobs.length > 0 ? (
                         <Box textAlign="center" color="inherit" padding="m">
                             <b>No matching jobs</b>
                             <Box variant="p" color="inherit">
-                                {`No loaded job matches "${filterText.trim()}".`}
+                                {filterText.trim()
+                                    ? `No loaded job matches "${filterText.trim()}".`
+                                    : "No loaded job has the chosen scope."}
                             </Box>
-                            <Button onClick={() => setFilterText("")}>Clear search</Button>
+                            {filterText.trim() && (
+                                <Button onClick={() => setFilterText("")}>Clear search</Button>
+                            )}
+                            {scopeFilter !== "all" && (
+                                <Button onClick={() => setScopeFilter("all")}>Clear scope</Button>
+                            )}
                         </Box>
                     ) : nextToken ? (
                         <Box textAlign="center" color="inherit" padding="m">

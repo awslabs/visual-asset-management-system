@@ -276,6 +276,40 @@ describe("JobsTable", () => {
         expect(mockList).toHaveBeenCalledTimes(1);
     });
 
+    it("shows another user's job without a link to the detail page, and offers Download only for one output", async () => {
+        mockList.mockResolvedValue(page([]));
+        mockAllUsers.mockResolvedValue(
+            page([
+                job("01SINGLEOUT", "SUCCEEDED", {
+                    ownerUserId: "bob",
+                    outputs: [{ id: "o1", name: "a.zip" }] as any,
+                    capabilities: { canCancel: false },
+                }),
+                job("01SEVERALOU", "SUCCEEDED", {
+                    ownerUserId: "bob",
+                    outputs: [{ id: "o1" }, { id: "o2" }] as any,
+                    capabilities: { canCancel: false },
+                }),
+            ])
+        );
+        renderTable({ databaseId: "db1", assetId: "a1" });
+        await userEvent.click(await screen.findByText("Show all users"));
+        await screen.findByText("Job ID: 01SEVERALOU");
+        expect(screen.queryByRole("link", { name: /Open details of/ })).toBeNull();
+        expect(screen.queryByRole("link", { name: /View outputs of/ })).toBeNull();
+        expect(screen.getByRole("button", { name: "Download a.zip" })).toBeInTheDocument();
+    });
+
+    it("says no loaded job has the chosen scope when only the scope filter hides the rows", async () => {
+        mockList.mockResolvedValue(page([job("01ASSETJB", "SUCCEEDED")]));
+        renderTable();
+        await screen.findByText("Job ID: 01ASSETJB");
+        await userEvent.click(screen.getByRole("button", { name: /Filter jobs by scope/ }));
+        await userEvent.click(await screen.findByText("Database jobs"));
+        expect(await screen.findByText("No matching jobs")).toBeInTheDocument();
+        expect(screen.getByText("No loaded job has the chosen scope.")).toBeInTheDocument();
+    });
+
     it("lists a database's own jobs with the database id alone, and its shared view", async () => {
         mockList.mockResolvedValue(page([job("01DATABASE", "SUCCEEDED", { assetId: null })]));
         mockAllUsers.mockResolvedValue(
