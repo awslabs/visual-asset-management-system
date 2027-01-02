@@ -25,6 +25,10 @@ Counters (all unit Count):
   ``LaunchesFailed``; the error is in the function's log.
 - ``MessagesRetried``: queue messages returned for another try because a registration or an asset read could not
   be completed. Their files are counted in ``FilesSeen`` again on each receive.
+- ``LaunchesRateDeferred``: launches held back by the workflow's `systemConfig.launchRate` and sent back to the
+  dispatch queue with a delay (one count per deferral, so a launch deferred three times counts three).
+- ``LaunchesRateDeadLettered``: launches that stayed over a limit through every deferral and were moved to the
+  dispatch dead-letter queue with a reason. They are not lost: a redrive launches them.
 
 A metric line is best-effort and never fails the dispatch.
 """
@@ -46,6 +50,8 @@ LAUNCHES_LOCK_REFUSED = "LaunchesLockRefused"
 LAUNCHES_NOT_DISPATCHABLE = "LaunchesNotDispatchable"
 LAUNCHES_EXCLUDED_BY_CAPABILITY = "LaunchesExcludedByCapability"
 LAUNCHES_FAILED = "LaunchesFailed"
+LAUNCHES_RATE_DEFERRED = "LaunchesRateDeferred"
+LAUNCHES_RATE_DEAD_LETTERED = "LaunchesRateDeadLettered"
 FILES_DISPATCH_FAILED = "FilesDispatchFailed"
 MESSAGES_RETRIED = "MessagesRetried"
 
@@ -57,6 +63,8 @@ METRIC_NAMES = (
     LAUNCHES_NOT_DISPATCHABLE,
     LAUNCHES_EXCLUDED_BY_CAPABILITY,
     LAUNCHES_FAILED,
+    LAUNCHES_RATE_DEFERRED,
+    LAUNCHES_RATE_DEAD_LETTERED,
     FILES_DISPATCH_FAILED,
     MESSAGES_RETRIED,
 )

@@ -31,6 +31,9 @@ const EXPECTED: Record<string, string[]> = {
     handleExecutionErrorServiceRole: ["dynamodb:DeleteItem", "dynamodb:Query"],
     executionServiceServiceRole: ["dynamodb:DeleteItem", "dynamodb:Query"],
     executionDetailsServiceRole: ["dynamodb:DeleteItem", "dynamodb:Query"],
+    // Not a lock handler: the file-upload trigger dispatcher raises the per-minute launch counters
+    // (rows of this table that carry no holder) with a conditional UpdateItem, and nothing else.
+    workflowTriggerDispatchServiceRole: ["dynamodb:UpdateItem"],
 };
 // The reindex launcher reads the workflow's reindex slot rows (one BatchGetItem per 100 slots) to decide
 // whether to call executeWorkflow; it writes none. Present where the system pipeline is on and registered.
@@ -134,7 +137,7 @@ describe.each(LOCK_CELLS)("concurrency lock table grants ($label template)", (ce
         ).toHaveLength(1);
     });
 
-    test("exactly the five lock handlers hold a grant on the table, with exactly the lock actions, and the reindex launcher only reads it", () => {
+    test("exactly the five lock handlers and the trigger dispatcher hold a grant on the table, with exactly their actions, and the reindex launcher only reads it", () => {
         const grants = lockGrants(synth);
         const byPrefix: Record<string, string[]> = {};
         for (const [roleId, actions] of grants) {
@@ -168,12 +171,19 @@ describe.each(LOCK_CELLS)("concurrency lock table grants ($label template)", (ce
         expect(rolesQueryingTheIndex.size).toBe(4);
     });
 
-    test("PutItem and DeleteItem reach the lock table itself, never an index", () => {
+    test("PutItem, UpdateItem and DeleteItem reach the lock table itself, never an index", () => {
         let entriesChecked = 0;
         for (const statements of statementsByRole(synth).values()) {
             for (const st of statements) {
                 const actions = actionsOf([st]);
-                if (!actions.some((a) => a === "dynamodb:PutItem" || a === "dynamodb:DeleteItem")) {
+                if (
+                    !actions.some(
+                        (a) =>
+                            a === "dynamodb:PutItem" ||
+                            a === "dynamodb:DeleteItem" ||
+                            a === "dynamodb:UpdateItem"
+                    )
+                ) {
                     continue;
                 }
                 const onLock = ([] as any[])
