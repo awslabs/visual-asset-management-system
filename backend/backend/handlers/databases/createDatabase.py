@@ -17,6 +17,7 @@ from common.bucketRegistrations import (
 )
 from handlers.auth import request_to_claims
 from handlers.authz import CasbinEnforcer
+from common.usageMetricsLifecycle import reset_database_row
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler, log_action
 from models.common import APIGatewayProxyResponseV2, internal_error, success, validation_error, authorization_error, VAMSGeneralErrorResponse, validation_error_message
@@ -82,6 +83,8 @@ def create_database(request_model: CreateDatabaseRequestModel):
         # Soft-delete keeps `<databaseId>#deleted`. Recreating the live id must
         # drop that sibling so show-deleted listings no longer report the old record.
         table.delete_item(Key={'databaseId': f"{request_model.databaseId}#deleted"})
+        # ...and its usage totals, so the new database starts at zero (#3103)
+        reset_database_row(request_model.databaseId)
         
         return CreateDatabaseResponseModel(
             databaseId=request_model.databaseId,
