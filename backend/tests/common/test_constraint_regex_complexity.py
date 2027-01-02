@@ -51,6 +51,10 @@ def _regex(value):
 # constraints carry. Literals, one wildcard, the two route patterns of the read-only POST grants, and
 # the two template placeholders.
 SHIPPED_CRITERION_VALUES = [
+    # Favorites (#3136): the caller's own list and the favorite mark on one asset route.
+    '/favorites',
+    '/database/[^/]+/assets/[^/]+/favorite',
+    '/database/{{DATABASE_ID}}/assets/[^/]+/favorite',
     '.*',
     'GLOBAL',
     '{{DATABASE_ID}}',

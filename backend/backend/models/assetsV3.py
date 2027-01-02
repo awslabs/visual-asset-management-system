@@ -791,6 +791,8 @@ class AssetFileItemModel(BaseModel, extra='ignore'):
     changeWorkflowId: Optional[str] = None  # Source workflow id of the current version (workflowExecution only)
     changeWorkflowExecutionId: Optional[str] = None  # Source execution id of the current version (workflowExecution only)
     relocatedBy: Optional[str] = None  # The current version's relocatedBy (FileVersionModel)
+    # Usage metrics of the file (dl, dlViewer entries), present only when the listing asked for them.
+    metrics: Optional[Dict[str, Any]] = None
 
 class ListAssetFilesRequestModel(BaseModel, extra='ignore'):
     """Query parameters for listing asset files"""
@@ -1468,6 +1470,12 @@ class DownloadAssetRequestModel(BaseModel, extra='ignore'):
     versionId: Optional[str] = None  # For assetFile only, get specific S3 version
     assetVersionId: Optional[str] = None  # Resolve S3 versionId from asset version snapshot
     assetVersionIdAlias: Optional[str] = None  # Resolve via version alias
+    # A statistics label for the usage metrics, never an authorization input. `viewer` marks a read a
+    # web viewer makes (counted separately and deduplicated), `preview` a thumbnail or preview fetch
+    # (not counted). An unknown value is refused.
+    downloadContext: Literal["standard", "viewer", "preview"] = "standard"
+    # Set by a client that asks for a new URL to continue an interrupted download: not counted again.
+    isResume: bool = False
 
     @validator('key', pre=True)
     def drop_key_for_asset_preview(cls, v, values):
