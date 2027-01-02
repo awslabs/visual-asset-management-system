@@ -728,6 +728,20 @@ export function grantScopedQuerySessions(
     }
     const stack = Stack.of(scope);
     const lambdaService = Service("LAMBDA").PrincipalString;
+    // The digest of the role's template trust rides in the self statement's Sid, not in the physical id. If a
+    // later change makes CloudFormation rewrite the role trust (which drops the self statement), the call's
+    // properties change with the digest, so the Update call runs again and writes the statement back. The
+    // physical id never changes: a changed id would make CloudFormation send a cleanup Delete for the old id,
+    // and the Delete call removes the statement again.
+    // Lazy, so the digest is taken from the rendered template trust at synth, not from construction-time tokens.
+    const cfnRole = role.node.defaultChild as iam.CfnRole;
+    const digest = Lazy.string({
+        produce: () =>
+            createHash("sha256")
+                .update(JSON.stringify(stack.resolve(cfnRole.assumeRolePolicyDocument)))
+                .digest("hex")
+                .slice(0, 16),
+    });
     const trust = (self: boolean) =>
         stack.toJsonString({
             Version: "2012-10-17",
@@ -740,6 +754,7 @@ export function grantScopedQuerySessions(
                 ...(self
                     ? [
                           {
+                              Sid: `Self${digest}`,
                               Effect: "Allow",
                               Principal: { AWS: role.roleArn },
                               Action: "sts:AssumeRole",
@@ -748,22 +763,11 @@ export function grantScopedQuerySessions(
                     : []),
             ],
         });
-    // The physical id carries a digest of the role's template trust: if a later change makes CloudFormation rewrite
-    // that trust (which drops the self statement), the call's properties change too and it runs again after it.
-    // Lazy, so the digest is taken from the rendered template trust at synth, not from construction-time tokens.
-    const cfnRole = role.node.defaultChild as iam.CfnRole;
-    const digest = Lazy.string({
-        produce: () =>
-            createHash("sha256")
-                .update(JSON.stringify(stack.resolve(cfnRole.assumeRolePolicyDocument)))
-                .digest("hex")
-                .slice(0, 16),
-    });
     const call = (self: boolean) => ({
         service: "IAM",
         action: "updateAssumeRolePolicy",
         parameters: { RoleName: role.roleName, PolicyDocument: trust(self) },
-        physicalResourceId: PhysicalResourceId.of(`${QUERY_ROLE_SELF_TRUST_ID}-${digest}`),
+        physicalResourceId: PhysicalResourceId.of(QUERY_ROLE_SELF_TRUST_ID),
     });
     const selfTrust = vamsAwsCustomResource(scope, QUERY_ROLE_SELF_TRUST_ID, {
         onCreate: call(true),

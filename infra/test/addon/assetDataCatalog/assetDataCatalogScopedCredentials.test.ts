@@ -100,6 +100,18 @@ describe("enforce (the default)", () => {
         expect(JSON.stringify(calls[0].properties.Delete)).not.toContain(`${id}\\",\\"Arn`);
     });
 
+    test("the physical id is fixed, so no cleanup Delete removes the self statement after a trust change", () => {
+        const calls = selfTrustCalls(enforce);
+        expect(calls).toHaveLength(1);
+        for (const phase of ["Create", "Update"] as const) {
+            const text = JSON.stringify(calls[0].properties[phase]);
+            expect(text).toContain('physicalResourceId\\":{\\"id\\":\\"QueryRoleSelfTrust\\"');
+        }
+        // the digest of the role's template trust is in the statement's Sid, so a changed trust still changes the call
+        expect(JSON.stringify(calls[0].properties.Update)).toMatch(/Sid[^S]*Self[0-9a-f]{16}/);
+        expect(JSON.stringify(calls[0].properties)).not.toMatch(/QueryRoleSelfTrust-[0-9a-f]/);
+    });
+
     test("the call runs as the stack's shared custom resource role (no new role) with one exact statement", () => {
         const roles = inAddon(enforce.ofType("AWS::IAM::Role")).length;
         expect(roles).toBe(inAddon(off.ofType("AWS::IAM::Role")).length);
