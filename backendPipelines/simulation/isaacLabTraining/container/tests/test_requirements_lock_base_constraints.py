@@ -51,12 +51,22 @@ def test_lock_does_not_change_a_package_the_base_image_ships():
     assert not changed, f"lock pins differ from the base image (base, lock): {changed}"
 
 
+def _version_key(version):
+    # shortcut: compares the numeric parts only, which orders certifi's date versions (2026.7.22 < 2026.11.20);
+    # use packaging.version if a move ever names a pre-release or local version.
+    return tuple(int(part) for part in re.findall(r"\d+", version))
+
+
 def test_each_security_move_is_a_base_package_the_lock_moves():
     base = _pins(_read("base-constraints.txt"))
     lock = _pins(_read("requirements.lock"))
     for name, version in BASE_IMAGE_SECURITY_MOVES.items():
         assert name in base, f"{name} is not a base image package; drop it from BASE_IMAGE_SECURITY_MOVES"
-        assert base[name] != version, f"the base image ships {name} {version} already; drop the entry"
+        # A newer base image that ships this version or a later one makes the move stale: holding it would
+        # downgrade the package below the base's own version.
+        assert _version_key(version) > _version_key(base[name]), (
+            f"the base image ships {name} {base[name]}, not older than the move's {version}; drop the entry"
+        )
         assert lock.get(name) == version
 
 
