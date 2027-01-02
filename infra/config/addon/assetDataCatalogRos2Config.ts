@@ -93,7 +93,7 @@ export const ROS2_CAP_RANGES: Record<
         maxSecondsPerRun: { min: 60, max: 21_600 },
     },
     pointCloudExtraction: {
-        maxPointsPerCloud: { min: 1, max: 500_000_000 },
+        maxPointsPerCloud: { min: 1, max: 100_000_000 },
         maxCloudsPerRun: { min: 1, max: 100_000 },
         maxBytesPerRun: { min: 1_048_576, max: 1024 * GIB },
         maxSecondsPerRun: { min: 60, max: 21_600 },
