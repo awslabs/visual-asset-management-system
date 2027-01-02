@@ -167,8 +167,32 @@ export function grantInvokeJobKindFunction(
     fn.addEnvironment(envName, target.functionName);
 }
 
-/** Core job kinds. Shipped empty: the framework registers none itself. */
-export const CORE_JOB_KIND_DEPLOYMENTS: ReadonlyArray<JobKindDeployment> = [];
+/** The key the core stack publishes the zip download service under (core-stack.ts). */
+export const ZIP_DOWNLOAD_JOB_KIND_RESOURCE = "zipDownloadService";
+
+/**
+ * Core job kinds. `core.ZipDownload` (backend `common/zipJobKind.py`, #3342): with
+ * `app.pipelines.useZipDownloads` on, the jobs service creates, reconciles, cancels and links a zip job by
+ * invoking the zip download service (its direct-invoke job actions), so the zip service stays the only
+ * code that resolves a selection, launches the run, finalizes, stops and signs. One grant: invoke on that
+ * function; its name in `ZIP_DOWNLOAD_SERVICE_FUNCTION_NAME`; `ZIPDOWNLOADS_ENABLED` offers the kind.
+ */
+export const CORE_JOB_KIND_DEPLOYMENTS: ReadonlyArray<JobKindDeployment> = [
+    {
+        kindId: "core.ZipDownload",
+        grant: (fn, { config, resources }) => {
+            if (!config.app.pipelines.useZipDownloads.enabled) {
+                return;
+            }
+            fn.addEnvironment("ZIPDOWNLOADS_ENABLED", "true");
+            grantInvokeJobKindFunction(
+                fn,
+                resources.function(ZIP_DOWNLOAD_JOB_KIND_RESOURCE),
+                "ZIP_DOWNLOAD_SERVICE_FUNCTION_NAME"
+            );
+        },
+    },
+];
 
 const KIND_ID_PATTERN = /^(core|addon|custom)(\.[A-Za-z][A-Za-z0-9]{0,31}){1,3}$/;
 

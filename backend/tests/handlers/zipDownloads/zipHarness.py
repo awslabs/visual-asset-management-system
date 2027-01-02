@@ -165,8 +165,11 @@ class FakeTable:
         page, more = (rows[:Limit], len(rows) > Limit) if Limit else (rows, False)
         if FilterExpression is not None:
             expr = FilterExpression.get_expression()
-            allowed = expr["values"][1]
-            page_out = [r for r in page if r.get("status") in allowed]
+            name, value = expr["values"][0].name, expr["values"][1]
+            if expr["operator"] == "=":
+                page_out = [r for r in page if r.get(name) == value]
+            else:
+                page_out = [r for r in page if r.get(name) in value]
         else:
             page_out = page
         response = {"Items": json.loads(json.dumps(page_out))}
@@ -177,6 +180,70 @@ class FakeTable:
                 lek[pk_name] = last[pk_name]
             response["LastEvaluatedKey"] = lek
         return response
+
+
+class FakeJobsTable:
+    """The jobs table as common.jobs.store.JobStore writes it: a conditional create, an update that sets
+    fields while the stored state is one of the expected ones (and the version matches, when given),
+    and the open-jobs index query."""
+
+    def __init__(self):
+        self.items = {}
+
+    def get_item(self, Key, **_):
+        item = self.items.get(Key["jobId"])
+        return {"Item": json.loads(json.dumps(item))} if item else {}
+
+    def put_item(self, Item, ConditionExpression=None, **_):
+        if ConditionExpression and Item["jobId"] in self.items:
+            raise _client_error("ConditionalCheckFailedException", "PutItem")
+        self.items[Item["jobId"]] = json.loads(json.dumps(Item))
+
+    def update_item(self, Key, UpdateExpression, ConditionExpression, ExpressionAttributeNames,
+                    ExpressionAttributeValues, **_):
+        row = self.items.get(Key["jobId"])
+        names, values = ExpressionAttributeNames, ExpressionAttributeValues
+        allowed = [values[t.strip()] for t in
+                   re.search(r"#s IN \(([^)]*)\)", ConditionExpression).group(1).split(",")]
+        ok = row is not None and row.get("state") in allowed
+        if ok and "version = :ver" in ConditionExpression:
+            ok = int(row.get("version", 0)) == values[":ver"]
+        if ok and "#s IN (:q, :r)" in ConditionExpression and ":q" in values:
+            ok = row.get("state") in (values[":q"], values[":r"])
+        if ok and "#k = :kind" in ConditionExpression:
+            ok = row.get("kind") == values[":kind"] and row.get("ownerUserId") == values[":owner"]
+        if not ok:
+            error = _client_error("ConditionalCheckFailedException", "UpdateItem")
+            if row is not None and _.get("ReturnValuesOnConditionCheckFailure") == "ALL_OLD":
+                error.response["Item"] = json.loads(json.dumps(row))
+            raise error
+        self.writes = getattr(self, "writes", []) + [("update", Key["jobId"])]
+        expression = UpdateExpression
+        removes = []
+        if " REMOVE " in expression:
+            expression, removed = expression.split(" REMOVE ", 1)
+            removes = [r.strip() for r in removed.split(",")]
+        version_clause = "version = if_not_exists(version, :zero) + :one"
+        if version_clause in expression:
+            row["version"] = int(row.get("version", 0)) + 1
+            expression = expression.replace(version_clause + ", ", "").replace(version_clause, "")
+        for assignment in expression.replace("SET ", "", 1).split(","):
+            if not assignment.strip():
+                continue
+            left, right = [p.strip() for p in assignment.split("=", 1)]
+            row[names.get(left, left)] = json.loads(json.dumps(values[right]))
+        for name in removes:
+            row.pop(name, None)
+        return {"Attributes": json.loads(json.dumps(row))}
+
+    def query(self, IndexName, KeyConditionExpression, Limit=None, ScanIndexForward=True, **_):
+        expression = KeyConditionExpression.get_expression()
+        while expression["operator"] == "AND":
+            expression = expression["values"][0].get_expression()
+        name, value = expression["values"][0].name, expression["values"][1]
+        rows = sorted((r for r in self.items.values() if r.get(name) == value),
+                      key=lambda r: r["jobId"], reverse=not ScanIndexForward)
+        return {"Items": json.loads(json.dumps(rows[:Limit] if Limit else rows))}
 
 
 # ---------------------------------------------------------------------------
@@ -423,10 +490,36 @@ class StubEnforcer:
         return obj.get("assetId") not in AUTH.denied_assets
 
 
+def _register_jobs_modules():
+    """The Jobs framework modules the service imports (the root harness stubs ``common`` as a module
+    that is not a package, so they are registered by path, as tests/handlers/jobs/conftest.py does)."""
+    for name, rel in (("common.jobs", "common/jobs/__init__.py"), ("common.jobs.states", "common/jobs/states.py"),
+                      ("common.jobs.kinds", "common/jobs/kinds.py"), ("common.jobs.store", "common/jobs/store.py"),
+                      ("common.boundedCall", "common/boundedCall.py"),
+                      ("common.jobs.service", "common/jobs/service.py")):
+        existing = sys.modules.get(name)
+        if existing is not None and getattr(existing, "__file__", None):
+            continue
+        if name == "common.jobs":
+            spec = importlib.util.spec_from_file_location(
+                name, os.path.join(BACKEND, rel),
+                submodule_search_locations=[os.path.join(BACKEND, "common", "jobs")])
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[name] = module
+            spec.loader.exec_module(module)
+        else:
+            _load(name, rel)
+    setattr(sys.modules["common"], "jobs", sys.modules["common.jobs"])
+    existing = sys.modules.get("common.zipJobKind")
+    if existing is None or not getattr(existing, "__file__", None):
+        _load("common.zipJobKind", "common/zipJobKind.py")
+    setattr(sys.modules["common"], "zipJobKind", sys.modules["common.zipJobKind"])
+
+
 @contextmanager
 def _module_overrides():
     names = ("handlers", "handlers.auth", "handlers.authz", "common.zipDownloads",
-             "common.workflows", "common.workflows.systemPipelines")
+             "common.workflows", "common.workflows.systemPipelines", "common.zipJobKind")
     saved = {n: sys.modules.get(n) for n in names}
     common_saved = getattr(sys.modules.get("common"), "zipDownloads", None)
     try:
@@ -448,6 +541,7 @@ def _module_overrides():
         workflows_pkg.systemPipelines = sp
         # Imported once and kept: pydantic v1 refuses to register a model's validators twice.
         importlib.import_module("models.assetsV3")
+        _register_jobs_modules()
         yield
     finally:
         for n, m in saved.items():
@@ -480,6 +574,7 @@ def load_handlers(enabled=True, env=None):
         assets=FakeTable("databaseId", "assetId"),
         buckets=FakeTable("bucketId", None),
         executions=FakeTable("workflowExecutionId", "workflowDatabaseId:workflowId"),
+        jobs=FakeJobsTable(),
         audit=MagicMock())
     env_obj.buckets.query = lambda **kw: {"Items": [{"bucketId": "b1", "bucketName": ASSET_BUCKET}]}
     svc.s3 = env_obj.s3
@@ -488,6 +583,7 @@ def load_handlers(enabled=True, env=None):
     svc.asset_table = env_obj.assets
     svc.buckets_table = env_obj.buckets
     svc.executions_table = env_obj.executions
+    svc.jobs_store = svc.JobStore(env_obj.jobs)
     svc.log_action = env_obj.audit
     svc.validateUnallowedFileExtensionAndContentType = blocklist
     env_obj.zd = svc.zd

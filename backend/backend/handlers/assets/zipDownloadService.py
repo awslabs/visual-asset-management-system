@@ -90,6 +90,8 @@ from common.compliance.quarantineGuard import (
     QuarantineBlockedResponse, check_quarantine_block, quarantine_refusal,
 )
 from common.dynamodb import query_all_items
+from common.jobs.store import JobStore, is_valid_job_id, new_job_id
+from common import zipJobKind as zjk
 from common.resourceNames import ResourceKeys, get_bucket_name, get_table_name
 from common.s3 import (deployment_region, region_routing_s3_client, register_bucket_region,
                        validateUnallowedFileExtensionAndContentType)
@@ -197,6 +199,18 @@ executions_table = dynamodb.Table(executions_table_name)
 # lists, deletes and presigns (and the reconcile's and the delayed sweep's aborts, lists and
 # deletes) are signed for that Region without an asset buckets table read (#1125 D17).
 register_bucket_region(aux_bucket_name, deployment_region())
+
+# The Jobs framework's table (common/zipJobKind.py): every zip download also has a job row there.
+# Resolved on first use, not at import, so the five shipped routes never depend on it (D-M3): a name
+# that cannot resolve only leaves the job off /jobs, like a failed mirror write.
+jobs_store = None
+
+
+def _jobs_store():
+    global jobs_store
+    if jobs_store is None:
+        jobs_store = JobStore(dynamodb.Table(get_table_name(ResourceKeys.JOBS_STORAGE_TABLE)))
+    return jobs_store
 
 USER_ASSET_INDEX = "UserAssetIndex"
 ASSET_INDEX = "AssetIndex"
@@ -985,6 +999,61 @@ def _cap_reached(user_id) -> bool:
     return active >= MAX_ACTIVE_PER_USER
 
 
+# ---------------------------------------------------------------------------
+# The Jobs framework's job row (common/zipJobKind.py)
+# ---------------------------------------------------------------------------
+#
+# The zip table stays the source of truth of every zip download, and the shipped routes keep
+# reading it. A job created on a shipped route also gets a job row so /jobs shows the same job; the
+# row follows the zip row through _sync_job. Both writes are best effort: a failure is logged, never
+# answered. A mirror write that failed is made good by _sync_job once the zip download ends (it writes
+# the missing job row from the zip row); until then the job is on the shipped routes only.
+
+def _mirror_job(row, job_id, request):
+    try:
+        params = json.loads(request.json(exclude_none=True))
+        params.update(databaseId=row["databaseId"], assetId=row["assetId"])
+        zjk.mirror_job_row(_jobs_store(), row, job_id, params)
+    except Exception as e:
+        logger.exception(f"Could not write the job row of zip download {row.get('requestId')}: {e}")
+
+
+def _sync_job(row):
+    """Move the job row of an ended zip download to the row's outcome, once: ``jobSyncedAt`` on the
+    zip row marks it done. A row without ``jobId`` (created before the Jobs framework) has none."""
+    if (not row or not row.get("jobId") or row.get("jobSyncedAt")
+            or row.get("status") not in zd.TERMINAL_STATUSES):
+        return
+    try:
+        store = _jobs_store()
+        if zjk.sync_job_row(store, row) == zjk.SYNC_MISSING:
+            # The mirror write at create failed: write the job row now, from the zip row (D-M2).
+            zjk.mirror_ended_job_row(store, row)
+        # Marked only once the job row matches, so a failed write is tried again on the next read.
+        zip_table.update_item(
+            Key=zd.row_key(row["userId"], row["requestId"]),
+            UpdateExpression="SET jobSyncedAt = :now",
+            ConditionExpression="attribute_exists(requestId) AND attribute_not_exists(jobSyncedAt)",
+            ExpressionAttributeValues={":now": zd.iso(zd.utc_now())})
+    except ClientError as e:
+        if e.response.get("Error", {}).get("Code") != "ConditionalCheckFailedException":
+            logger.warning(f"Could not sync the job row of zip download {row.get('requestId')}: {e}")
+    except Exception as e:
+        logger.warning(f"Could not sync the job row of zip download {row.get('requestId')}: {e}")
+
+
+class _CreateFailure(Exception):
+    """A create that ended with an HTTP answer of its own: the per-user cap (429), a launch the execute
+    handler refused (400) or could not take now (503), or a launch that failed (500, ``internal``).
+    ``message`` is the generic text the route answers with."""
+
+    def __init__(self, status_code, message, internal=False):
+        super().__init__(message)
+        self.status_code = status_code
+        self.message = message
+        self.internal = internal
+
+
 def create_job(event, database_id, asset_id):
     try:
         request = parse(_json_body(event), model=CreateZipDownloadRequestModel)
@@ -995,27 +1064,10 @@ def create_job(event, database_id, asset_id):
     if not _can_read_asset(asset):
         return _asset_not_found(event, "zipDownloadCreate", database_id, asset_id, asset)
     user_id = _caller_id()
+    job_id = new_job_id()
     try:
-        # A quarantined asset is refused as on every download route (a no-op while the block is off).
-        asset_location = require_distributable_asset(asset, check_quarantine=check_quarantine_block,
-                                                     database_id=database_id, asset_id=asset_id)
-        bucket = _bucket_details(asset.get("bucketId"))["bucketName"]
-        base_key = asset_location.get("Key")
-        if not is_folder_location(base_key):
-            # A single-file asset: the archive job derives every member's path from a folder location
-            raise ZipRefusal("A single-file asset cannot be downloaded as a zip. "
-                             "Download its files directly instead.")
-        if _cap_reached(user_id):
-            return general_error(status_code=429, body={"message": zd.MSG_CAP_REACHED}, event=event)
-        # The files of an asset nested in this asset's location are that asset's
-        nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket, base_key,
-                                           asset_table_name=asset_table_name)
-        pinned, asset_version_id = [], None
-        if request.assetVersionId or request.assetVersionIdAlias:
-            asset_version_id, pinned = _resolve_pinned(database_id, asset_id, bucket, base_key, request, nested)
-            entries, files, total, complete = [], len(pinned), sum(p["size"] for p in pinned), True
-        else:
-            entries, files, total, complete = _resolve_current(bucket, base_key, request, nested)
+        row, files, total, complete, execution_id = _create_zip_job(
+            user_id, database_id, asset_id, asset, request, job_id)
     except QuarantineBlockedResponse as refusal:
         return quarantine_refusal(refusal, event)
     except BucketNotConnectedError as e:
@@ -1024,6 +1076,54 @@ def create_job(event, database_id, asset_id):
         # The request outcome records the refusal as failed, with the status's generic reason.
         return general_error(status_code=getattr(e, "status_code", 400),
                              body={"message": _refusal_message(e)}, event=event)
+    except _CreateFailure as failure:
+        # The request outcome records the answer as failed; a launch refusal's own text stays in the log.
+        if failure.internal:
+            return internal_error(body={"message": failure.message}, event=event)
+        return general_error(status_code=failure.status_code, body={"message": failure.message},
+                             event=event)
+    # The job row of the Jobs framework (common/zipJobKind.py): the same job on /jobs. Best effort:
+    # this route reads the zip row, so a failed write only leaves the job off /jobs.
+    _mirror_job(row, job_id, request)
+    request_id = row["requestId"]
+    # AUDIT LOG: the job this user created; its run executes as SYSTEM_USER, so this record is what
+    # names the requester. The selection itself is summarized (it can hold thousands of entries).
+    created = {key: row[key] for key in ("status", "archiveFormat", "compression", "archiveFileName",
+                                         "selectionSummary", "assetVersionId") if row.get(key)}
+    log_action(event, "zipDownloadCreate", database_id=database_id, asset_id=asset_id,
+               entity_id=request_id, file_count=files, bytes=total, changes=created,
+               executionId=execution_id, details={"resolutionComplete": complete})
+    return success(body=zd.to_job_item(row))
+
+
+def _create_zip_job(user_id, database_id, asset_id, asset, request, job_id):
+    """Resolve and check the selection, write the manifest and the job's row, and launch the
+    zipArchive run. The caller has already decided that ``user_id`` may read ``asset`` (the route's
+    Tier 2 check, or the jobs service's ``authorize``). ``job_id`` is the id of the job's row in the
+    jobs table, stored on the zip row. Returns ``(row, files, bytes, complete, execution_id)``.
+
+    Raises the refusals of the selection (``VAMSGeneralErrorResponse`` and its subclasses) and
+    ``_CreateFailure`` for the answers that carry a status of their own."""
+    # A quarantined asset is refused as on every download route (a no-op while the block is off).
+    asset_location = require_distributable_asset(asset, check_quarantine=check_quarantine_block,
+                                                 database_id=database_id, asset_id=asset_id)
+    bucket = _bucket_details(asset.get("bucketId"))["bucketName"]
+    base_key = asset_location.get("Key")
+    if not is_folder_location(base_key):
+        # A single-file asset: the archive job derives every member's path from a folder location
+        raise ZipRefusal("A single-file asset cannot be downloaded as a zip. "
+                         "Download its files directly instead.")
+    if _cap_reached(user_id):
+        raise _CreateFailure(429, zd.MSG_CAP_REACHED)
+    # The files of an asset nested in this asset's location are that asset's
+    nested = nested_locations_of_asset(asset_table, buckets_table, asset, bucket, base_key,
+                                       asset_table_name=asset_table_name)
+    pinned, asset_version_id = [], None
+    if request.assetVersionId or request.assetVersionIdAlias:
+        asset_version_id, pinned = _resolve_pinned(database_id, asset_id, bucket, base_key, request, nested)
+        entries, files, total, complete = [], len(pinned), sum(p["size"] for p in pinned), True
+    else:
+        entries, files, total, complete = _resolve_current(bucket, base_key, request, nested)
 
     now = zd.utc_now()
     request_id = zd.new_request_id()
@@ -1032,6 +1132,7 @@ def create_job(event, database_id, asset_id):
     row = {
         "userId": user_id,
         "requestId": request_id,
+        "jobId": job_id,
         "userAssetKey": zd.user_asset_key(user_id, database_id, asset_id),
         "assetKey": zd.asset_key(database_id, asset_id),
         "databaseId": database_id,
@@ -1102,8 +1203,8 @@ def create_job(event, database_id, asset_id):
         _discard_unlaunched_job(row)
         # The request outcome records the 400 or 503 as failed; the refusal text stays in this log.
         if retryable:
-            return general_error(status_code=503, body={"message": zd.MSG_LAUNCH_BUSY}, event=event)
-        return general_error(status_code=400, body={"message": zd.MSG_LAUNCH_REFUSED}, event=event)
+            raise _CreateFailure(503, zd.MSG_LAUNCH_BUSY)
+        raise _CreateFailure(400, zd.MSG_LAUNCH_REFUSED)
     except Exception as e:
         # The launch may or may not have started a run (a read timeout, a 5xx, or a 4xx the execute
         # handler also gives after the start), so the row stays, FAILED with a generic reason: it
@@ -1114,8 +1215,8 @@ def create_job(event, database_id, asset_id):
                            error_message=zd.MSG_LAUNCH_FAILED):
             zd.delete_working_objects(s3, aux_bucket_name, row, logger)
         if isinstance(e, ZipLaunchMayHaveStarted) and e.retryable:
-            return general_error(status_code=503, body={"message": zd.MSG_LAUNCH_BUSY}, event=event)
-        return internal_error(body={"message": zd.MSG_LAUNCH_FAILED}, event=event)
+            raise _CreateFailure(503, zd.MSG_LAUNCH_BUSY)
+        raise _CreateFailure(500, zd.MSG_LAUNCH_FAILED, internal=True)
     started = zd.iso(zd.utc_now())
     try:
         zip_table.update_item(
@@ -1126,14 +1227,7 @@ def create_job(event, database_id, asset_id):
         row.update(workflowExecutionId=execution_id, startedAt=started)
     except ClientError as e:
         logger.exception(f"Could not record the run of zip download {request_id}: {e}")
-    # AUDIT LOG: the job this user created; its run executes as SYSTEM_USER, so this record is what
-    # names the requester. The selection itself is summarized (it can hold thousands of entries).
-    created = {key: row[key] for key in ("status", "archiveFormat", "compression", "archiveFileName",
-                                         "selectionSummary", "assetVersionId") if row.get(key)}
-    log_action(event, "zipDownloadCreate", database_id=database_id, asset_id=asset_id,
-               entity_id=request_id, file_count=files, bytes=total, changes=created,
-               executionId=execution_id, details={"resolutionComplete": complete})
-    return success(body=zd.to_job_item(row))
+    return row, files, total, complete, execution_id
 
 
 def list_jobs(event, database_id=None, asset_id=None):
@@ -1169,6 +1263,7 @@ def list_jobs(event, database_id=None, asset_id=None):
         if row.get("status") in zd.ACTIVE_STATUSES and reconciled < RECONCILE_MAX_PER_CALL:
             reconciled += 1
             row = _reconcile(row, run_check_budget)
+        _sync_job(row)
         can_download, can_remove = _row_flags(row, True, True, quarantine_by_asset)
         items.append(zd.to_own_job_item(row, can_download=can_download, can_remove=can_remove))
     result = {"Items": items}
@@ -1441,7 +1536,9 @@ def get_job(event, database_id, asset_id, request_id):
         return _not_found(event)
     if not _can_read_asset(_get_asset(database_id, asset_id)):
         return _denied(event, "zipDownloadGet", database_id, asset_id, request_id)
-    item = zd.to_job_item(_reconcile(row))
+    row = _reconcile(row)
+    _sync_job(row)
+    item = zd.to_job_item(row)
     log_action(event, "zipDownloadGet", database_id=database_id, asset_id=asset_id, entity_id=request_id)
     return success(body=item)
 
@@ -1472,32 +1569,57 @@ def job_url(event, database_id, asset_id, request_id):
     except VAMSGeneralErrorResponse as e:
         return general_error(body={"message": _refusal_message(e)}, event=event)
     row = _reconcile(row)
-    if row.get("status") != zd.STATUS_SUCCEEDED:
+    if not shared:
+        _sync_job(row)
+    outcome, value = _sign_finished_archive(asset, row, PRESIGNED_URL_TIMEOUT_SECONDS)
+    audit = {"database_id": database_id, "asset_id": asset_id, "entity_id": request_id, "details": users}
+    if outcome == "notReady":
         return general_error(status_code=409, body={"message": zd.MSG_NOT_READY}, event=event)
+    if outcome == "bucket":
+        # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return bucket_not_connected_error(value, event)
+    if outcome == "incomplete":
+        # AUDIT LOG: the members could not all be confirmed in time; the caller may try again.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="internal", **audit)
+        return general_error(status_code=503, body={"message": zd.MSG_ARCHIVE_CHECK_INCOMPLETE},
+                             event=event)
+    if outcome == "unavailable":
+        # AUDIT LOG: the archive refused because a member is no longer downloadable.
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return general_error(status_code=400, body={"message": zd.MSG_ARCHIVE_FILE_UNAVAILABLE},
+                             event=event)
+    if outcome == "expired":
+        return general_error(status_code=410, body={"message": zd.MSG_EXPIRED}, event=event)
+    url, size, file_name = value
+    # AUDIT LOG: a download URL was issued (the URL itself is never logged).
+    log_action(event, "zipDownloadUrl", bytes=size, **audit)
+    return success(body={"url": url, "expiresIn": PRESIGNED_URL_TIMEOUT_SECONDS,
+                         "archiveFileName": file_name, "archiveSizeBytes": size})
+
+
+def _sign_finished_archive(asset, row, expires_in):
+    """The one signing path of a finished archive, for the download URL route and the Jobs framework's
+    output link (``_job_output_url``). The caller has already decided the caller may download it and
+    that the asset is distributable; ``row`` is reconciled. Returns ``(outcome, value)``: ``notReady``
+    (the job is not SUCCEEDED), ``bucket`` (the BucketNotConnectedError), ``incomplete`` (the member
+    recheck ran out of time), ``unavailable`` (a member is no longer downloadable), ``expired`` (the
+    archive object is gone) or ``ok`` with ``(url, size, file_name)``."""
+    if row.get("status") != zd.STATUS_SUCCEEDED:
+        return "notReady", None
     try:
         members_ok = _recheck_members(asset, row)
     except BucketNotConnectedError as e:
-        # AUDIT LOG: the asset's bucket registration is not connected; nothing is signed.
-        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
-                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
-        return bucket_not_connected_error(e, event)
+        return "bucket", e
     except MemberCheckIncomplete:
-        logger.warning(f"Zip download {request_id}: member check did not finish within "
+        logger.warning(f"Zip download {row.get('requestId')}: member check did not finish within "
                        f"{SHARED_RECHECK_MAX_SECONDS} s; nothing signed")
-        # AUDIT LOG: the members could not all be confirmed in time; the caller may try again.
-        log_action(event, "zipDownloadUrl", outcome="failed", reason="internal",
-                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
-        return general_error(status_code=503, body={"message": zd.MSG_ARCHIVE_CHECK_INCOMPLETE},
-                             event=event)
+        return "incomplete", None
     if not members_ok:
-        # AUDIT LOG: the archive refused because a member is no longer downloadable.
-        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation",
-                   database_id=database_id, asset_id=asset_id, entity_id=request_id, details=users)
-        return general_error(status_code=400, body={"message": zd.MSG_ARCHIVE_FILE_UNAVAILABLE},
-                             event=event)
+        return "unavailable", None
     exists, size = zd.archive_head(s3, aux_bucket_name, row.get("archiveKey", ""))
     if not exists:
-        return general_error(status_code=410, body={"message": zd.MSG_EXPIRED}, event=event)
+        return "expired", None
     file_name = row.get("archiveFileName", "archive.zip")
     ascii_name = file_name.encode("ascii", "replace").decode("ascii").replace("?", "_").replace('"', "_")
     disposition = f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(file_name)}"
@@ -1505,12 +1627,8 @@ def job_url(event, database_id, asset_id, request_id):
         "get_object",
         Params={"Bucket": aux_bucket_name, "Key": row["archiveKey"],
                 "ResponseContentDisposition": disposition},
-        ExpiresIn=PRESIGNED_URL_TIMEOUT_SECONDS)
-    # AUDIT LOG: a download URL was issued (the URL itself is never logged).
-    log_action(event, "zipDownloadUrl", database_id=database_id, asset_id=asset_id,
-               entity_id=request_id, bytes=size, details=users)
-    return success(body={"url": url, "expiresIn": PRESIGNED_URL_TIMEOUT_SECONDS,
-                         "archiveFileName": file_name, "archiveSizeBytes": size})
+        ExpiresIn=expires_in)
+    return "ok", (url, size, file_name)
 
 
 def _ended_answer(event, database_id, asset_id, request_id, status):
@@ -1554,6 +1672,8 @@ def delete_job(event, database_id, asset_id, request_id):
         # only a DELETE of a job that has already finished deletes it.
         outcome = zd.cancel_job(zip_table, s3, aux_bucket_name, row, zd.CANCELLED_BY_USER, logger)
         if outcome == zd.CANCEL_CANCELLED:
+            _sync_job(zip_table.get_item(Key=zd.row_key(row["userId"], request_id),
+                                         ConsistentRead=True).get("Item"))
             _abort_execution(row.get("workflowExecutionId"))
             # An upload the container created since the first abort.
             zd.abort_open_uploads(s3, aux_bucket_name, prefix, logger)
@@ -1583,6 +1703,184 @@ def delete_job(event, database_id, asset_id, request_id):
                entity_id=request_id, previous={"status": row.get("status"),
                                                "archiveFileName": row.get("archiveFileName")})
     return success(body={"message": "Zip download deleted", "action": "deleted"})
+
+
+# ---------------------------------------------------------------------------
+# Job actions (a direct invoke from the jobs service; no API route reaches them)
+# ---------------------------------------------------------------------------
+#
+# The Jobs framework's zip kind (common/zipJobKind.py) creates, reconciles and cancels a job through
+# these three actions, so this function stays the one place that resolves a selection, launches the
+# run, finalizes a job and stops one. The invoke is allowed to the jobs service's role alone (IAM);
+# the caller's authorization (the /jobs route and GET on the asset) was decided there, so the
+# actions take the owner from the event. The job row is written by the framework on each of these
+# paths, never here (the framework's write is conditional on the state it read). Every answer is a dict with a ``result`` and never a
+# ``statusCode``, so the request outcome records nothing for it.
+
+def _job_refused(status, message):
+    return {"result": "refused", "status": status, "message": message}
+
+
+def _job_owner_row(event):
+    """The owner's unexpired zip row the event names by request id, or (the job's launch answer was lost,
+    D-H1) by the job id the row carries; None otherwise."""
+    user_id, request_id = event.get("userId"), event.get("requestId")
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    if request_id is None and is_valid_job_id(event.get("jobId")):
+        found = _zip_row_of_job(user_id, event["jobId"])
+        request_id = found.get("requestId") if found else None
+    if not zd.is_request_id(request_id):
+        return None
+    row = zip_table.get_item(Key=zd.row_key(user_id, request_id), ConsistentRead=True).get("Item")
+    return None if not row or zd.is_expired(row) else row
+
+
+def _zip_row_of_job(user_id, job_id):
+    """The owner's zip row created for ``job_id``, or None. One query of the owner's partition (their
+    jobs of the last 7 days), keys and status only."""
+    rows = query_all_items(
+        zip_table,
+        KeyConditionExpression=Key("userId").eq(user_id),
+        FilterExpression=Attr("jobId").eq(job_id),
+        ProjectionExpression="requestId, jobId, expiresAt",
+    )
+    return next((r for r in rows if r.get("jobId") == job_id and not zd.is_expired(r)), None)
+
+
+def _job_create(event):
+    """Idempotent on the job id (the framework's idempotency token): a repeated create of a job this
+    function already created answers that job's request id and starts nothing."""
+    user_id, job_id = event.get("userId"), event.get("jobId")
+    params = event.get("params")
+    if (not isinstance(user_id, str) or not user_id or not is_valid_job_id(job_id)
+            or not isinstance(params, dict)):
+        return _job_refused(400, "Invalid request")
+    existing = _zip_row_of_job(user_id, job_id)
+    if existing:
+        return {"result": "created", "requestId": existing["requestId"]}
+    database_id, asset_id = params.get("databaseId"), params.get("assetId")
+    message = _validate_path(database_id, asset_id)
+    if message:
+        return _job_refused(400, message)
+    try:
+        request = parse(params, model=CreateZipDownloadRequestModel)
+    except ValidationError as v:
+        logger.error(f"Validation error: {v}")
+        return _job_refused(400, validation_error_message(v))
+    asset = _get_asset(database_id, asset_id)
+    if not asset:
+        return _job_refused(404, ASSET_NOT_FOUND_MESSAGE)
+    try:
+        row, _files, _total, _complete, _execution_id = _create_zip_job(
+            user_id, database_id, asset_id, asset, request, job_id)
+    except QuarantineBlockedResponse as refusal:
+        return _job_refused(refusal.status_code, str(refusal))
+    except BucketNotConnectedError as e:
+        return _job_refused(409, e.user_message)
+    except VAMSGeneralErrorResponse as e:
+        return _job_refused(getattr(e, "status_code", 400), _refusal_message(e))
+    except _CreateFailure as failure:
+        return _job_refused(failure.status_code, failure.message)
+    return {"result": "created", "requestId": row["requestId"]}
+
+
+def _job_reconcile(event):
+    row = _job_owner_row(event)
+    if not row:
+        return {"found": False}
+    # The job row is the framework's to write on these paths (its conditional write follows this
+    # answer), so nothing is synced here: a write first would make the framework's own fail.
+    return {"found": True, "requestId": row["requestId"], "row": zjk.row_summary(_reconcile(row))}
+
+
+def _job_cancel(event):
+    """The owner's cancel, as DELETE ?intent=cancel answers it: a cancel never deletes."""
+    row = _job_owner_row(event)
+    if not row:
+        return {"result": "notFound"}
+    if row.get("status") not in zd.ACTIVE_STATUSES:
+        return {"result": "cancelled" if row.get("status") == zd.STATUS_CANCELLED else "ended"}
+    outcome = zd.cancel_job(zip_table, s3, aux_bucket_name, row, zd.CANCELLED_BY_USER, logger)
+    if outcome != zd.CANCEL_CANCELLED:
+        return {"result": "ended"}
+    _abort_execution(row.get("workflowExecutionId"))
+    prefix = _job_prefix(row)
+    zd.abort_open_uploads(s3, aux_bucket_name, prefix, logger)
+    zd.delete_working_objects(s3, aux_bucket_name, row, logger)
+    return {"result": "cancelled"}
+
+
+# The output link's lifetime: the download URL route's, inside the Jobs framework's 1 to 3600 s.
+JOB_OUTPUT_LINK_SECONDS = max(1, min(PRESIGNED_URL_TIMEOUT_SECONDS, 3600))
+
+
+def _job_output_url(event):
+    """The Jobs framework's link to a finished archive (``POST /jobs/{jobId}/outputs/archive/url``).
+
+    The jobs service has decided, for the caller: the route, GET on the asset, and (for another user's
+    job) the shared-view ``job`` grant plus the asset's file download route (``mayDownloadFromAsset``), the
+    same decisions the download URL route makes. This action makes the rest of that route's checks (the
+    asset distributable and not quarantined, the job reconciled and SUCCEEDED, every member still
+    downloadable, the archive present), signs with the same code and writes the same ``zipDownloadUrl``
+    record, naming both users for another user's archive."""
+    row = _job_owner_row(event)
+    caller = event.get("callerUserId")
+    if not row or not isinstance(caller, str) or not caller:
+        return {"result": "notFound"}
+    shared = caller != row.get("userId")
+    if shared and event.get("mayDownloadFromAsset") is not True:
+        return {"result": "notFound"}
+    database_id, asset_id, request_id = row.get("databaseId"), row.get("assetId"), row.get("requestId")
+    asset = _get_asset(database_id, asset_id)
+    if not asset:
+        return {"result": "notFound"}
+    users = ({"shared": True, "requestedBy": row.get("userId", ""), "downloadedBy": caller, "via": "jobs"}
+             if shared else {"via": "jobs"})
+    audit = {"database_id": database_id, "asset_id": asset_id, "entity_id": request_id, "details": users,
+             "on_behalf_of": caller}
+    try:
+        require_distributable_asset(asset, check_quarantine=check_quarantine_block,
+                                    database_id=database_id, asset_id=asset_id)
+    except QuarantineBlockedResponse as refusal:
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return _job_refused(400, str(refusal))
+    except VAMSGeneralErrorResponse as e:
+        log_action(event, "zipDownloadUrl", outcome="failed", reason="validation", **audit)
+        return _job_refused(getattr(e, "status_code", 400), _refusal_message(e))
+    row = _reconcile(row)
+    outcome, value = _sign_finished_archive(asset, row, JOB_OUTPUT_LINK_SECONDS)
+    if outcome == "ok":
+        url, size, _file_name = value
+        # AUDIT LOG: a download URL was issued (the URL itself is never logged).
+        log_action(event, "zipDownloadUrl", bytes=size, **audit)
+        return {"result": "url", "url": url, "expiresInSeconds": JOB_OUTPUT_LINK_SECONDS}
+    answers = {
+        "notReady": (409, zd.MSG_NOT_READY, None),
+        "bucket": (409, getattr(value, "user_message", "") or "The storage bucket is not connected", "validation"),
+        "incomplete": (503, zd.MSG_ARCHIVE_CHECK_INCOMPLETE, "internal"),
+        "unavailable": (400, zd.MSG_ARCHIVE_FILE_UNAVAILABLE, "validation"),
+        # The framework's statuses have no 410: a gone archive is a missing output.
+        "expired": (404, zd.MSG_EXPIRED, None),
+    }
+    status, message, reason = answers[outcome]
+    if reason:
+        log_action(event, "zipDownloadUrl", outcome="failed", reason=reason, **audit)
+    return _job_refused(status, message)
+
+
+_JOB_ACTIONS = {zjk.ACTION_CREATE: _job_create, zjk.ACTION_RECONCILE: _job_reconcile,
+                zjk.ACTION_CANCEL: _job_cancel, zjk.ACTION_OUTPUT_URL: _job_output_url}
+
+
+def handle_job_action(event) -> dict:
+    if not ZIPDOWNLOADS_ENABLED:
+        return _job_refused(404, zd.MSG_DISABLED)
+    try:
+        return _JOB_ACTIONS[event["action"]](event)
+    except Exception:
+        logger.exception("Zip download job action failed")
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -1640,6 +1938,8 @@ def lambda_handler(event, context: LambdaContext):
     if _is_internal_event(event, "action", SWEEP_ACTION):
         # Raises on a failed check or listing, so the state machine retries the pass.
         return handle_sweep(event)
+    if isinstance(event, dict) and "requestContext" not in event and event.get("action") in _JOB_ACTIONS:
+        return handle_job_action(event)
     # Neither an API request nor a marked internal invoke: no read, no write, no retry.
     logger.warning("Zip download service ignored an event of an unknown shape")
     return {"status": "ignored", "reason": "unknown event shape"}

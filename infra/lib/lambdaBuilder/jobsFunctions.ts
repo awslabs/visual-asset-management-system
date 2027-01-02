@@ -50,8 +50,8 @@ export const JOB_ROUTES: ReadonlyArray<{
  * routes. Core VAMS, deployed in every deployment with no feature switch; it is inert until a job kind
  * registers (`common/jobKinds.py`, `common/addonJobKinds.py`, `custom/customJobKinds.py`). Access is
  * decided by authorization only. It holds read, write and query on the jobs table and its two
- * indexes and nothing else: a kind that needs another service adds its own grant beside its launch
- * code, never here.
+ * indexes, plus the grants of the kinds that are deployed (each through its own `grant...` function
+ * below, called only while its feature is on).
  */
 export function buildJobsService(
     scope: Construct,

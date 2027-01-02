@@ -4,6 +4,10 @@ The Zip Downloads API packages files, folders, or a whole asset into one archive
 
 Download as Zip is enabled per deployment with `app.pipelines.useZipDownloads.enabled` (see [Configuration Reference](../deployment/configuration-reference.md#zip-downloads-apppipelinesusezipdownloads)). The routes exist in every deployment; while the feature is disabled each of them answers `404` with the message `Zip downloads are not enabled for this deployment`, after the route authorization check.
 
+:::warning[Deprecated routes]
+The five `/download/zip` routes on this page are aliases of the core [Jobs API](jobs.md) kind `core.ZipDownload`. Their request and response shapes do not change, and a zip download created here also appears on `/jobs` (as `kind` `core.ZipDownload`, with `progress`, and one `archive` output reference). New integrations should use `/jobs`. The aliases will not be removed before 2.10. Zip downloads created before the upgrade to 2.8.0 stay readable here until they expire (7 days) and are not listed on `/jobs`. On `/jobs` the archive is the job's `archive` output, fetched with `POST /jobs/{jobId}/outputs/archive/url`, which makes the same checks as [Get Zip Download URL](#get-zip-download-url) and writes the same audit record.
+:::
+
 ## Concepts
 
 -   **Ownership** -- A job is keyed by the authenticated caller's user ID, never by a value in the request. Create, get, cancel and delete reach only the caller's own jobs: a job that belongs to another user, or one named under another asset's path, answers the same `404 Zip download not found` as a job that does not exist. Each such lookup is audited.

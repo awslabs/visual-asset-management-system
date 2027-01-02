@@ -24,7 +24,11 @@ import { RestApiGatewayConstruct } from "./nestedStacks/apiLambda/constructs/res
 import { configureApiCloudWatchRoleReuse } from "./nestedStacks/apiLambda/constructs/api-cloudwatch-role-reuse";
 import { Construct } from "constructs";
 import { NagSuppressions } from "cdk-nag";
-import { JobKindResources, applyJobKindDeployments } from "../common/jobKinds";
+import {
+    JobKindResources,
+    ZIP_DOWNLOAD_JOB_KIND_RESOURCE,
+    applyJobKindDeployments,
+} from "../common/jobKinds";
 import { CustomFeatureEnabledConfigNestedStack } from "./nestedStacks/featureEnabled/custom-featureEnabled-config-nestedStack";
 import { LocationServiceNestedStack } from "./nestedStacks/locationService/location-service-nestedStack";
 import { SearchBuilderNestedStack } from "./nestedStacks/searchAndIndexing/searchBuilder-nestedStack";
@@ -335,6 +339,14 @@ export class CoreVAMSStack extends cdk.Stack {
             // a table it reads), by key. The lanes in infra/common/jobKinds.ts read them after every stack is
             // built (applyJobKindDeployments, below the fork stack).
             const jobKindResources = new JobKindResources();
+            // The core zip job kind (core.ZipDownload) invokes the zip download service built in
+            // ApiBuilder2; published only with Download as Zip on (its lane entry reads it then).
+            if (apiBuilder2NestedStack.zipDownloadServiceFunction) {
+                jobKindResources.addFunction(
+                    ZIP_DOWNLOAD_JOB_KIND_RESOURCE,
+                    apiBuilder2NestedStack.zipDownloadServiceFunction
+                );
+            }
 
             //Deploy Backend API framework - third stack (nested stack); always built (the core Jobs service), and holds audit log search when on
             //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template) or

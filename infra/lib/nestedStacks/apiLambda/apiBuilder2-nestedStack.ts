@@ -117,6 +117,9 @@ export class ApiBuilder2NestedStack extends NestedStack {
     // Name of the asset-less execute-workflow lambda. Consumed by the search nested stack's system-workflow
     // launcher, which invokes it by a name-composed ARN so no function object crosses the stack boundary.
     public executeWorkflowV2FunctionName = "";
+    // The zip download service, published for the core zip job kind (core-stack.ts, key
+    // ZIP_DOWNLOAD_JOB_KIND_RESOURCE). Undefined with app.pipelines.useZipDownloads off.
+    public zipDownloadServiceFunction?: lambda.Function;
     // The Lambdas here that list permission object types and validate constraints and permission
     // templates; the core stack tells them which add-ons are deployed (common/addonAppFeatures.ts).
     public addonFeatureListingFunctions: lambda.Function[] = [];
@@ -449,6 +452,7 @@ export class ApiBuilder2NestedStack extends NestedStack {
             });
         }
         if (config.app.pipelines.useZipDownloads.enabled) {
+            this.zipDownloadServiceFunction = zipDownloadServiceFunction;
             // The delayed sweep of a stopped job's archive upload (#1125 D16).
             buildZipDownloadSweep(this, zipDownloadServiceFunction, storageResources, config);
         }

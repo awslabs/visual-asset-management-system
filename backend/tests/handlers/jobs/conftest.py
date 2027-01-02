@@ -33,8 +33,12 @@ def _register(name, relative, package=False):
 
 _register("common.addonFeatures", ("common", "addonFeatures.py"))
 _register("common.boundedCall", ("common", "boundedCall.py"))
+_register("common.jobs", ("common", "jobs", "__init__.py"), package=True)
+_register("common.jobs.states", ("common", "jobs", "states.py"))
+_register("common.jobs.kinds", ("common", "jobs", "kinds.py"))
+_register("common.jobs.store", ("common", "jobs", "store.py"))
+_register("common.zipJobKind", ("common", "zipJobKind.py"))
 _register("common.jobKinds", ("common", "jobKinds.py"))
 _register("common.addonJobKinds", ("common", "addonJobKinds.py"))
-_register("common.jobs", ("common", "jobs", "__init__.py"), package=True)
 if "common" in sys.modules:
     setattr(sys.modules["common"], "jobs", sys.modules["common.jobs"])
