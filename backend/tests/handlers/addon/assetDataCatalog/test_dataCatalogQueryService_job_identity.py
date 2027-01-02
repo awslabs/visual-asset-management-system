@@ -26,6 +26,7 @@ FORGED = {"tokens": [OTHER], "roles": ["admin", "everything"], "mfaEnabled": Tru
 def world(monkeypatch):
     with make_world(monkeypatch) as w:
         w.asset()
+        w.assign_roles(USER, "r", "reader", "mfa-only")
         seen = []
 
         def recorder(claims):
@@ -49,20 +50,55 @@ def test_the_kind_id_matches_the_job_kind():
     assert svc.QUERY_JOB_KIND == job_kind.KIND_ID
 
 
-def test_a_forged_payload_runs_as_the_row_owner_with_the_owners_roles_only(world):
+def test_a_forged_extra_role_is_dropped(world):
     world.job_row(JOB, USER, D, A)
-    world.assign_roles(USER, "reader")
     world.assign_roles(OTHER, "admin")
-    answer = svc.lambda_handler(call(claims=FORGED), None)
+    forged = {"tokens": [USER], "roles": ["reader", "admin", "everything"], "username": USER}
+    answer = svc.lambda_handler(call(claims=forged), None)
     assert "ok" in answer and answer["ok"]["queryId"] == JOB
     assert world.seen_claims, "the enforcer was never built"
     for claims in world.seen_claims:
         assert claims["tokens"] == [USER]
         assert claims["roles"] == ["reader"]
-        assert claims["mfaEnabled"] is False
-        assert claims["externalAttributes"] == []
     assert world.query_row(JOB)["createdBy"] == USER
-    assert world.rows("USERSLOT#")[0]["queryKey"].find(OTHER) == -1
+
+
+def test_an_api_key_session_keeps_the_narrowed_roles_of_its_key(world):
+    world.job_row(JOB, USER, D, A)
+    narrowed = {"tokens": [USER], "roles": ["reader"], "authMethod": "apiKey", "apiKeyId": "k1", "mfaEnabled": False}
+    assert "ok" in svc.lambda_handler(call(claims=narrowed), None)
+    for claims in world.seen_claims:
+        assert claims["roles"] == ["reader"] and claims["authMethod"] == "apiKey" and claims["apiKeyId"] == "k1"
+
+
+def test_an_mfa_session_keeps_its_mfa_gated_role_and_attributes(world):
+    world.job_row(JOB, USER, D, A)
+    session = {"tokens": [USER], "roles": ["reader", "mfa-only"], "mfaEnabled": True, "externalAttributes": ["a"]}
+    assert "ok" in svc.lambda_handler(call(claims=session), None)
+    for claims in world.seen_claims:
+        assert sorted(claims["roles"]) == ["mfa-only", "reader"]
+        assert claims["mfaEnabled"] is True and claims["externalAttributes"] == ["a"]
+
+
+def test_roles_are_matched_in_any_order(world):
+    world.job_row(JOB, USER, D, A)
+    assert "ok" in svc.lambda_handler(call(claims={"tokens": [USER], "roles": ["mfa-only", "r", "reader"]}), None)
+
+
+def test_an_empty_intersection_of_roles_is_refused(world):
+    world.job_row(JOB, USER, D, A)
+    for roles in (["admin"], [], None):
+        assert svc.lambda_handler(call(claims={"tokens": [USER], "roles": roles}), None) == FORBIDDEN
+    assert world.athena.started == [] and world.rows("QUERY#") == []
+
+
+def test_payload_tokens_naming_another_user_than_the_row_owner_are_refused(world):
+    world.job_row(JOB, USER, D, A)
+    world.assign_roles(OTHER, "reader")
+    forged = {"tokens": [OTHER], "roles": ["reader"]}
+    assert svc.lambda_handler(call(claims=forged), None) == FORBIDDEN
+    assert svc.lambda_handler(call(claims=None), None) == FORBIDDEN
+    assert world.athena.started == [] and world.rows("QUERY#") == []
 
 
 def test_a_payload_naming_another_owner_than_the_row_is_refused_and_takes_nothing(world):
@@ -93,11 +129,9 @@ def test_a_launch_with_an_invalid_job_id_is_refused(world):
     assert svc.lambda_handler(call(jobId="not-a-job-id"), None) == FORBIDDEN
 
 
-def test_a_normal_launch_still_works_without_any_claims_in_the_payload(world):
+def test_a_normal_launch_still_works(world):
     world.job_row(JOB, USER, D, A)
-    payload = call()
-    del payload["jobKindCall"]["claims"]
-    answer = svc.lambda_handler(payload, None)
+    answer = svc.lambda_handler(call(), None)
     assert answer["ok"]["queryId"] == JOB and answer["ok"]["status"] == "QUEUED"
 
 

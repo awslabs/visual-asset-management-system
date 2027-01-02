@@ -120,6 +120,16 @@ describe("the query function role", () => {
         }
     });
 
+    test("holds exactly GetItem on the jobs table, on the table ARN only", () => {
+        const statements = statementsOf(commercial, queryFunction(commercial));
+        expect(dynamoActionsOn(statements, "JobsStorageTable")).toEqual(["dynamodb:GetItem"]);
+        const resources = statements
+            .flatMap((st) => st.resources)
+            .filter((r) => r.includes("JobsStorageTable"));
+        expect(resources.length).toBeGreaterThan(0);
+        expect(resources.filter((r) => r.includes("/index/") || r.endsWith("*"))).toEqual([]);
+    });
+
     test("holds exactly the five point calls on the query-state table, with no Query, Scan or BatchWriteItem and no index", () => {
         const statements = statementsOf(commercial, queryFunction(commercial));
         expect(dynamoActionsOn(statements, "AssetDataCatalogQueryStorageTable")).toEqual([
@@ -177,6 +187,7 @@ describe("the query function environment", () => {
             DATA_CATALOG_QUERY_MAX_ASSETS_PER_DATABASE_QUERY: "5000",
             DATA_CATALOG_QUERY_BYTES_SCANNED_CUTOFF_PER_QUERY: "10737418240",
         });
+        expect(env.JOBS_STORAGE_TABLE_NAME).toBeDefined();
         expect(typeof env.ASSET_DATA_CATALOG_WORKGROUP).toBe("string");
         expect(typeof env.ASSET_DATA_CATALOG_GLUE_DATABASE).toBe("string");
     });

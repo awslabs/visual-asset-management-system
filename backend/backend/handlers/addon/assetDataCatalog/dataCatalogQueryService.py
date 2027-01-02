@@ -9,13 +9,15 @@ results and resolve routes are in ``dataCatalogQueryResults``.
 A query is started, read and cancelled through the core ``/jobs`` routes (``dataCatalogQueryJobKind.py``). The core
 jobs service sends ``{"jobKindCall": {"op": "launch"|"status"|"cancel", ...}}`` with no ``requestContext``; only
 that service's role may invoke this function besides API Gateway (the two results routes) and the reaper's rule.
-The query id is the job id. The call's payload is never trusted for identity (only the jobs service role may invoke
-this function, and the payload is still only data): a launch reads the job's own row in the jobs table by its id,
+The query id is the job id. The call's payload does not decide who the caller is (only the jobs service role may invoke
+this function): a launch reads the job's own row in the jobs table by its id,
 takes the owner from that row (the call's job kind, database and asset must match the row, else the generic
-refusal), reads that owner's roles from the user roles table and builds the claims for the call's Tier 2 checks,
-the database scope and the slot lease from those. The ``claims`` key of the payload is still accepted and ignored.
-The claims are built without MFA, as a job launch is documented MFA-less (an MFA-gated role does not widen a query);
-they are never stored or logged. Answers are ``{"ok": <body>}`` or
+refusal) and requires the payload's first token to be that owner. The roles used are the payload's roles
+intersected with the owner's roles in the user roles table (an empty result is the generic refusal), so a forged
+payload adds no role and an API-key session keeps its narrowed roles. The other session attributes in the payload
+claims (MFA, auth method, API key id, external attributes) pass through as the authorizer set them: they are trusted
+only because invoke is limited to the jobs service role (pinned by the infra test). The claims are used for that
+call's Tier 2 checks, the database scope and the slot lease, and are never stored or logged. Answers are ``{"ok": <body>}`` or
 ``{"refusal": {"statusCode", "message", "code"?, "retryAfterSeconds"?}}``.
 
 A query runs as the CALLER's scope, never the Lambda's: Athena reads the asset buckets with this function's role,
@@ -1839,19 +1841,33 @@ def _owner_roles(owner: str) -> List[str]:
 
 
 def _launch_identity(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    """The claims of a launch, from the job's own row and the owner's roles; ``None`` when the row does not vouch
-    for the call (``_job_row``). Nothing of the payload's ``claims`` is read."""
+    """The claims of a launch: the payload's session claims, held to the job's own row and the roles table.
+    ``None`` (the generic refusal) when the row does not vouch for the call (``_job_row``), when the payload's
+    first token is not the row's owner, or when none of the payload's roles is one the owner holds. The roles
+    are the payload's INTERSECTED with the owner's roles in the user roles table, so a forged payload never adds a
+    role the owner lacks and an API-key session keeps the narrower roles of its key. The other session attributes
+    (MFA, auth method, API key id, external attributes) pass through as the authorizer set them."""
     row = _job_row(call)
     if row is None:
         return None
     owner = row["ownerUserId"]
-    return {"tokens": [owner], "roles": _owner_roles(owner), "externalAttributes": [], "mfaEnabled": False,
-            "authMethod": "jwt", "apiKeyId": None}
+    claims = call.get("claims")
+    tokens = claims.get("tokens") if isinstance(claims, dict) else None
+    if not isinstance(tokens, list) or not tokens or tokens[0] != owner:
+        return None
+    asked = claims.get("roles")
+    if not isinstance(asked, list):
+        return None
+    held = set(_owner_roles(owner))
+    roles = [name for name in asked if isinstance(name, str) and name in held]
+    if not roles:
+        return None
+    return {**claims, "tokens": [owner], "roles": roles}
 
 
 def _launch_call(event: Dict[str, Any], call: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
-    """The job's launch: the query start on the job's scope, as the job's owner. The owner and the owner's roles
-    come from the job row and the user roles table (see ``_launch_identity``), never from the payload; Tier 1 was
+    """The job's launch: the query start on the job's scope, as the job's owner. The owner comes from the job row and
+    the roles are held to the user roles table (see ``_launch_identity``); Tier 1 was
     the core ``POST /jobs`` route. A record that exists (a repeated launch) answers that query and starts nothing;
     a record of another user is 409."""
     claims = _launch_identity(call)

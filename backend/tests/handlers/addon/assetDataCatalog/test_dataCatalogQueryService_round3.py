@@ -134,7 +134,7 @@ def test_an_unreachable_endpoint_is_the_same(world):
 
 
 def test_users_failing_this_way_cannot_lock_the_deployment(world):
-    users = [{"tokens": [f"user{index}"], "roles": []} for index in range(svc.MAX_CONCURRENT_QUERIES + 3)]
+    users = [{"tokens": [f"user{index}"], "roles": ["r"]} for index in range(svc.MAX_CONCURRENT_QUERIES + 3)]
     world.athena.inject["start"] = [ConnectTimeoutError(endpoint_url="u")] * 200
     for claims in users:
         world.claims = claims
@@ -142,7 +142,7 @@ def test_users_failing_this_way_cannot_lock_the_deployment(world):
             assert world.run(a4())["statusCode"] == 503
     assert _held(world) == 0 and world.query_ids() == []
     world.athena.inject["start"] = []
-    world.claims = {"tokens": ["someone-new"], "roles": []}
+    world.claims = {"tokens": ["someone-new"], "roles": ["r"]}
     assert world.run(a4())["statusCode"] == 200
 
 

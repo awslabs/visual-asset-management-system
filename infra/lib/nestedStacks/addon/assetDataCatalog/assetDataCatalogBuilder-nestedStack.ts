@@ -16,6 +16,7 @@ import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as glue from "aws-cdk-lib/aws-glue";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
@@ -64,7 +65,6 @@ import {
     buildDataCatalogQueryServiceFunction,
     grantAssetDataCatalogFunctions,
     grantCatalogQueueConsume,
-    grantCatalogTable,
     grantPruneInvoke,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
@@ -386,7 +386,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         });
         this.queryFunction = queryService;
         // A job's launch, status and cancel take the owner from the job's own row: read access to the jobs table
-        // (GetItem and Query, the table's ARN alone) and its name.
+        // (GetItem on the table's ARN alone, no index, no key statement: decryption rides the function's existing shared-key
+        // grant) and its name.
         const jobsTable = storage.dynamo.jobsStorageTable;
         if (!jobsTable) {
             throw new Error(
@@ -394,7 +395,13 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             );
         }
         queryService.addEnvironment("JOBS_STORAGE_TABLE_NAME", jobsTable.tableName);
-        grantCatalogTable(queryService, jobsTable.tableArn, { indexes: false });
+        queryService.addToRolePolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["dynamodb:GetItem"],
+                resources: [jobsTable.tableArn],
+            })
+        );
         const fileSync = buildAssetDataCatalogFileSyncFunction(this, {
             ...base,
             environment: commonEnvironment,

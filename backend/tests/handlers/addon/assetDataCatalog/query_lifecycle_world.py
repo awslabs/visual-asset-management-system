@@ -479,6 +479,7 @@ class World:
                 call.pop("query")
             if call["ownerUserId"]:
                 self.job_row(call["jobId"], call["ownerUserId"], call["databaseId"], call["assetId"])
+                self.assign_roles(call["ownerUserId"], *self.claims.get("roles", []))
         else:
             # The framework sends the job's own scope; a test names only the id, so the scope comes from the record.
             # A fresh table handle: a test may have patched the world's own handle to fail the function's reads.

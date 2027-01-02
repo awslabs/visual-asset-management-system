@@ -19,8 +19,8 @@ from .query_lifecycle_world import A, D, Q1, a4, a6, a7_delete, a7_get, a8, a9, 
 pytestmark = pytest.mark.unit
 
 REAL_CLASSIFY = asc.classify_database_asset_access
-OWNER = {"tokens": [USER_ID], "roles": [], "mfaEnabled": True}
-INTRUDER = {"tokens": ["intruder"], "roles": [], "mfaEnabled": True}
+OWNER = {"tokens": [USER_ID], "roles": ["r"], "mfaEnabled": True}
+INTRUDER = {"tokens": ["intruder"], "roles": ["r"], "mfaEnabled": True}
 ALLOW_DB = constraint("allow-db", [crit("databaseId", "equals", D)])
 ONLY_TYPE_X = [constraint("c", [crit("databaseId", "equals", D), crit("assetType", "equals", "typeX")])]
 NOT_THE_ASSET = [constraint("c", [crit("databaseId", "equals", D), crit("assetType", "equals", "typeZ")])]
