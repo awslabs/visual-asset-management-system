@@ -810,15 +810,6 @@ ignore:
 
     # ==== backendPipelines/simulation/isaacLabTraining/container/uv.lock ====
 
-    # certifi 2026.7.22 (1 Critical)
-    # reason: certifi 2026.7.22 is the version the digest-pinned Isaac Lab base image ships
-    #   (backendPipelines/simulation/isaacLabTraining/container/base-constraints.txt). The image's lock must
-    #   leave every base-image package at the base's version so a build never changes a package NVIDIA
-    #   ships, so the fix (2026.10.18) cannot be taken here. The fix arrives with the next base image
-    #   digest, when base-constraints.txt is regenerated.
-    # reviewBy: 2027-02-28. Tracking: none named in the allowlist entry.
-    - { vulnerability: GHSA-6q48-6c7w-9gw2, package: { name: certifi, version: "2026.7.22", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4320; reviewBy 2027-02-28" }
-
     # pillow 12.3.0 (11 Critical, 50 High)
     # reason: pillow 12.3.0 is the version the digest-pinned Isaac Lab base image ships
     #   (backendPipelines/simulation/isaacLabTraining/container/base-constraints.txt). The image's lock must

@@ -41,7 +41,10 @@ constraint-dependencies = [
     "attrs==25.1.0",
     "blinker==1.9.0",
     "botocore==1.41.5",
-    "certifi==2026.7.22",
+    # Moved on purpose from the base image's 2026.7.22 for GHSA-6q48-6c7w-9gw2 (emSign roots; fixed in 2026.10.18):
+    # botocore reads certifi's bundle for the job's AWS calls. tests/test_requirements_lock_base_constraints.py
+    # names this move (BASE_IMAGE_SECURITY_MOVES); drop it when base-constraints.txt ships a fixed certifi.
+    "certifi==2026.11.20",
     "cffi==2.1.0",
     "charset-normalizer==3.3.2",
     "click==8.3.3",
