@@ -8,23 +8,25 @@ VAMS supports the **Cosmos 3** omnimodal Mixture-of-Transformers architecture wi
 
 ## Overview
 
-| Property                    | Value                                                                                                                                                                                     |
-| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Model Family**            | Cosmos 3 (Omnimodal Mixture-of-Transformers)                                                                                                                                              |
-| **Pipeline ID**             | `nvidia-cosmos3-nano`, `nvidia-cosmos3-super`, `nvidia-cosmos3-super-text2image`, `nvidia-cosmos3-super-image2video`                                                                      |
-| **Configuration flag**      | `app.pipelines.useNvidiaCosmos3.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos3.modelsOmni.*`                                                                             |
-| **Execution type**          | Lambda (asynchronous with callback)                                                                                                                                                       |
-| **Supported input formats** | Text modes (text2image, text2video): none, the prompt is the only input. Image input (image2video): `.jpg`, `.jpeg`, `.png`, `.webp`. Video input (video2video, transfer): `.mp4`, `.mov` |
-| **Output (Nano)**           | Video: MP4 (1024x576, 24fps, 93 frames by default -- about 3.9 seconds -- set per run with the template's **Frames to generate** field). Every Nano template generates video              |
-| **Output (Super)**          | Image (Super-Text2Image): PNG (1024x1024), Video (Super/Super-Image2Video): MP4 (1280x720, 24fps, ~8 seconds / 189 frames)                                                                |
-| **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                                                                   |
+| Property                    | Value                                                                                                                                                                                                                                         |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Model Family**            | Cosmos 3 (Omnimodal Mixture-of-Transformers)                                                                                                                                                                                                  |
+| **Pipeline ID**             | `nvidia-cosmos3-nano`, `nvidia-cosmos3-super`, `nvidia-cosmos3-super-text2image`, `nvidia-cosmos3-super-image2video`                                                                                                                          |
+| **Configuration flag**      | `app.pipelines.useNvidiaCosmos3.enabled`, per-model flags under `app.pipelines.useNvidiaCosmos3.modelsOmni.*`                                                                                                                                 |
+| **Execution type**          | Lambda (asynchronous with callback)                                                                                                                                                                                                           |
+| **Supported input formats** | Text modes (text2image, text2video): none, the prompt is the only input. Image input (image2video): `.jpg`, `.jpeg`, `.png`, `.webp`. Video input (video2video, transfer): `.mp4`, `.mov` (a `.mov` is converted to `.mp4` before generation) |
+| **Output (Nano)**           | Video: MP4 (1024x576, 24fps, 93 frames by default -- about 3.9 seconds -- set per run with the template's **Frames to generate** field). Every Nano template generates video                                                                  |
+| **Output (Super)**          | Image (Super-Text2Image): PNG (1024x1024), Video (Super/Super-Image2Video): MP4 (1280x720, 24fps, ~8 seconds / 189 frames)                                                                                                                    |
+| **Timeout**                 | 8 hours (Batch job), 8 hours (VAMS workflow task token)                                                                                                                                                                                       |
 
 :::note[A run may write more than one output object]
 A run writes back every artifact it produced, so more than one object can appear under the execution's
 output file path. The **primary** artifact -- the most recently written, then the largest, then the
 first by path -- carries the asset-facing name (`cosmos3-{variant}-{timestamp}` for the text modes,
-`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one the
-`.previewFile.gif` thumbnail is generated from and keyed to. Additional artifacts are written flat
+`{input file stem}_Cosmos3_{variant}_{timestamp}` for the input-file modes) and is the only one a
+`.previewFile.gif` thumbnail is generated from and keyed to. The thumbnail is opt-in: the container
+writes it only when the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true` (see
+[Template Configuration Keys](#template-configuration-keys)), so a default run writes none. Additional artifacts are written flat
 beside the primary, with their path inside the container's output directory folded into the file name
 rather than reproduced as a folder, because the workflow's own output path extension is what separates
 one run's files from another's. Control-signal transfer is where this is most visible: when the
@@ -149,11 +151,11 @@ graph LR
 
 1. **Model Download and Caching (First Run Only)** -- On the first pipeline execution, the container downloads the Cosmos 3 model and its dependencies from HuggingFace to Amazon EFS. Subsequent runs reuse the cached models from Amazon EFS with Amazon S3 backup.
 
-2. **Media Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and, in the input-file modes, the input image or video, and generates an image or video using NVIDIA's Cosmos 3 omnimodal model. Every artifact the run leaves in the container's output directory is written to the auxiliary Amazon S3 bucket, the primary one under the asset-facing name and the rest flat beside it.
+2. **Media Generation (AWS Batch on GPU Instances)** -- The container loads the model from Amazon EFS, processes the text prompt and, in the input-file modes, the input image or video, and generates an image or video using NVIDIA's Cosmos 3 omnimodal model. The framework reads only `.mp4` video, so a `.mov` input is converted to `.mp4` first: the container copies its video stream into an MP4 file, or re-encodes it to H.264 when the stream cannot be copied (Apple ProRes, for example). The audio of the input is not used. Every artifact the run leaves in the container's output directory is written to the auxiliary Amazon S3 bucket, the primary one under the asset-facing name and the rest flat beside it.
 
-3. **Thumbnail Generation** -- For video outputs, the container extracts frames from the primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name.
+3. **Thumbnail Generation (opt-in)** -- When the template's configuration body sets `GENERATE_PREVIEW_GIF` to `true`, the container extracts frames from a video primary artifact and creates a `.previewFile.gif` thumbnail for web preview, keyed to that artifact's own file name. `GENERATE_PREVIEW_GIF` is unset by default, so a default run writes no thumbnail.
 
-4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact and the thumbnail to the asset bucket at the correct file path.
+4. **Output Processing** -- The VAMS workflow process-output step moves every generated artifact, and the thumbnail when one was written, to the asset bucket at the correct file path.
 
 ## Prerequisites
 
@@ -178,7 +180,7 @@ You must accept the NVIDIA Cosmos 3 model license on HuggingFace before using th
 -   **Amazon EFS** -- The pipeline creates a shared Amazon EFS file system for model caching across AWS Batch instances.
 
 :::warning[Availability outside the commercial partition]
-The shipped `instanceTypes` values target commercial AWS Regions. Deployment configuration validation checks that an enabled model variant names a non-empty `instanceTypes` array and that each named type carries at least as many GPUs as that tier's jobs reserve (4 for Nano, 8 for Super) -- an instance type with too few is rejected at synthesis, because AWS Batch would accept the compute environment and then leave every job `RUNNABLE` without reporting an error. An instance type VAMS does not recognize is reported as unverified rather than rejected, so a newly released accelerated family is not blocked. Validation does not check that those GPU instance families are offered in the deployment Region, or that the HuggingFace model download path is reachable from the partition. For AWS GovCloud and the AWS European Sovereign Cloud, compare the configured instance types against the GPU instances the target Region offers, adjust them where they differ, and evaluate the pipeline in a non-production deployment before enabling it.
+The shipped `instanceTypes` values target commercial AWS Regions. Deployment configuration validation checks that an enabled model variant names a non-empty `instanceTypes` array and that each named type carries at least as many GPUs as that tier's jobs reserve (4 for Nano, 8 for Super) -- an instance type with too few is rejected at synthesis, because AWS Batch would accept the compute environment and then leave every job `RUNNABLE` without reporting an error. An instance type VAMS does not recognize is reported as unverified rather than rejected, so a newly released accelerated family is not blocked. Validation does not check that those GPU instance families are offered in the deployment Region, or that the HuggingFace model download path is reachable from the partition. With the shipped lists, Nano (sized for G6e) cannot run in either AWS GovCloud (US) Region or in the AWS European Sovereign Cloud, and the Super tiers (P5, P5e and P4de) cannot run in AWS GovCloud (US-East) or the European Sovereign Cloud, because AWS Batch could never start their jobs there; keep them off in those Regions. In AWS GovCloud (US-West), the GovCloud template lists `p5.48xlarge` alone for the Super tiers. For AWS GovCloud and the AWS European Sovereign Cloud, compare the configured instance types against the GPU instances the target Region offers, adjust them where they differ, and evaluate the pipeline in a non-production deployment before enabling it.
 :::
 
 ## Configuration
@@ -422,6 +424,10 @@ If pipeline jobs are queued for longer than expected:
 -   Check AWS Batch compute environment status in the AWS Batch console.
 -   Verify the selected instance types are available in your Region and Availability Zones.
 -   Request a quota increase for the instance type if capacity is constrained.
+
+### A `.mov` input cannot be converted
+
+A Video-to-Video or Control-Signal Transfer run on a `.mov` file fails with `The .mov input video could not be converted to MP4, the only video type the Cosmos 3 framework reads` when ffmpeg can read the file neither by stream copy nor by re-encoding it, for example because the file is damaged or is another format saved under a `.mov` name. ffmpeg's own error is in the AWS Batch job log in Amazon CloudWatch. Export the video again, or upload it as `.mp4`.
 
 ## Attribution
 
