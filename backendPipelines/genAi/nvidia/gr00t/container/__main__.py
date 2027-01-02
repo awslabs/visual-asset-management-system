@@ -31,6 +31,7 @@ from typing import Dict, Optional, Tuple
 from urllib.parse import unquote, urlparse
 
 import manifest_io
+from config_checks import check_run_config
 from evaluation import run_evaluation
 from inference import run_training
 from model_manager import S3_HF_CACHE_PREFIX, ensure_models_cached, backup_cache_to_s3
@@ -906,6 +907,10 @@ def main():
 
         config = resolve_config(definition, INPUT_DIR)
         logger.info(f"Resolved config: {json.dumps(config, indent=2)}")
+        # The merged values the training or evaluation script reads, held to their accepted form here,
+        # before the checkpoint download and the training or evaluation start. run_training and
+        # run_evaluation check again where they build the command.
+        check_run_config(config, mode)
 
         # Resolve dataset path, confined to the asset the run was given
         dataset_dir = resolve_asset_relative_path(INPUT_DIR, config["datasetPath"], "datasetPath")
