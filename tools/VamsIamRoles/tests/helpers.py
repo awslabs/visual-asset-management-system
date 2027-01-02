@@ -14,8 +14,8 @@ from vams_iam_roles.cli import main
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GOLDEN = FIXTURES / "golden"
-CELLS = ("commercial", "commercial-all-pipelines", "govcloud", "eusovereign")
-PARTITION = {"commercial": "aws", "commercial-all-pipelines": "aws", "govcloud": "aws-us-gov", "eusovereign": "aws-eusc"}
+CELLS = ("commercial", "commercial-all-pipelines", "commercial-runtime-buckets", "govcloud", "eusovereign")
+PARTITION = {"commercial": "aws", "commercial-all-pipelines": "aws", "commercial-runtime-buckets": "aws", "govcloud": "aws-us-gov", "eusovereign": "aws-eusc"}
 ACCOUNT = "111111111111"
 
 

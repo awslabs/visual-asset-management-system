@@ -283,6 +283,8 @@ Also update all three template files: `config.template.commercial.json`, `config
 3. Check that each Region that offers a family offers every size the shipped lists name (the templates' `instanceTypes`, `DEFAULT_ISAAC_LAB_INSTANCE_TYPES`, `DEFAULT_NVIDIA_CAD_CONVERTER_INSTANCE_TYPES` and `DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES`). The table records families, so a Region that offers only some sizes of a family needs the list changed, not the table.
 4. Copy the table into `GPU_FAMILIES_OFFERED_BY_REGION` in `documentation/docusaurus-site/src/components/ConfigBuilder/validation.ts` and into the expected table in `infra/test/config/gpuPipelinePartitionOffering.test.ts`, then run that test.
 
+A family added to `DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES` or `RESTRICTED_PARTITION_SPLAT_TOOLBOX_INSTANCE_TYPES` also needs its CUDA compute capability in `SPLAT_TOOLBOX_GPU_COMPUTE_CAPABILITY` (`infra/config/config.ts`). The Gaussian splat toolbox image compiles its CUDA code for those capabilities only, and the synthesis fails for a family that table does not list.
+
 ## Service Helper
 
 The service helper provides partition-aware ARN and endpoint generation. It supports the `aws` (commercial), `aws-us-gov` (GovCloud), `aws-eusc` (European Sovereign Cloud), `aws-cn` (China), and `aws-iso` (isolated) partitions.

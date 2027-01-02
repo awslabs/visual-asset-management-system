@@ -5,9 +5,10 @@ compared by `diff`."""
 from __future__ import annotations
 
 import json
+import unittest
 
 from fakeaws import World
-from helpers import GOLDEN, role, run_cli, write_bundle
+from helpers import GOLDEN, load, role, run_cli, write_bundle
 from test_aws_commands import AwsCase
 from vams_iam_roles.live import OWNER_TAG_KEY, deployment_stack
 
@@ -118,6 +119,70 @@ class PlanTagTests(AwsCase):
         self.assertEqual(changed[WRITER]["tags"], {"added": [], "removed": ["vams:assetBucketsWrite=true"]}, err)
 
 
+RUNTIME_CELL = "commercial-runtime-buckets"
+ACCESS_TAGS = ("vams:assetBucketsRead", "vams:assetBucketsWrite", "vams:stackname")
+
+
+class GoldenTagTests(unittest.TestCase):
+    """The golden cell reduced from a real synth with app.assetBuckets.runtimeRegistration on and pre-created roles
+    (discovery): its plan pins the tags the sidecar lists, role by role, and the switch-off cells pin that no role
+    gets one. A run-time bucket's generated policy admits a role by exactly these tags
+    (backend/tests/common/test_bucketAccessPolicyPrecreatedGolden.py checks the plan against the generator)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.plan = load(GOLDEN / RUNTIME_CELL / "expected" / "plan.json")
+        cls.sidecar = load(GOLDEN / RUNTIME_CELL / "vams-iam-role-bundle.json")
+        cls.roles = {r["path"]: r for r in cls.plan["roles"]}
+        cls.stack = deployment_stack(cls.plan)
+
+    def one(self, suffix: str) -> dict:
+        found = [r for path, r in self.roles.items() if path.endswith(suffix)]
+        self.assertEqual(len(found), 1, suffix)
+        return found[0]
+
+    def test_control_the_cell_is_a_complete_discovery_sidecar_of_its_synth(self):
+        self.assertEqual((self.sidecar["schemaVersion"], self.sidecar["status"], self.sidecar["mode"]), (1, "complete", "discovery"))
+        self.assertEqual(self.plan["generatedFrom"]["partition"], "aws")
+        self.assertGreaterEqual(len([r for r in self.plan["roles"] if r.get("tags")]), 6)
+
+    def test_the_plan_carries_the_sidecar_s_tags_on_the_same_roles_and_no_other(self):
+        listed = {r["path"]: r["tags"] for r in self.sidecar["roles"] if "tags" in r}
+        planned = {path: r["tags"] for path, r in self.roles.items() if "tags" in r}
+        self.assertEqual(planned, listed)
+
+    def test_each_tagged_role_carries_its_core_stack_and_the_read_tag(self):
+        for path, r in self.roles.items():
+            if "tags" not in r:
+                continue
+            with self.subTest(path):
+                self.assertLessEqual(set(r["tags"]), set(ACCESS_TAGS))
+                self.assertEqual(r["tags"]["vams:stackname"], self.stack)
+                self.assertEqual(path.split("/", 1)[0], self.stack)
+                self.assertEqual(r["tags"]["vams:assetBucketsRead"], "true")
+                self.assertIn(r["tags"].get("vams:assetBucketsWrite"), (None, "true"))
+
+    def test_pins_writers_readers_and_untagged_roles(self):
+        for suffix in ("/createAsset/ServiceRole", "/bucketValidation/ServiceRole"):
+            self.assertEqual(self.one(suffix)["tags"].get("vams:assetBucketsWrite"), "true", suffix)
+        reader = self.one("/downloadAsset/ServiceRole")["tags"]
+        self.assertEqual((reader.get("vams:assetBucketsRead"), reader.get("vams:assetBucketsWrite")), ("true", None))
+        for suffix in ("/bucketValidationCanaryRole", "/runtimeBucketRules/ServiceRole", "/bucketService/ServiceRole"):
+            self.assertNotIn("tags", self.one(suffix), suffix)
+
+    def test_the_canary_trusts_the_validation_role_s_planned_arn_exactly(self):
+        validation = self.one("/bucketValidation/ServiceRole")
+        principals = [s["Principal"] for s in self.one("/bucketValidationCanaryRole")["trust"]["Statement"]]
+        self.assertEqual(principals, [{"AWS": f"arn:aws:iam::{self.plan['generatedFrom']['account']}:role/{validation['name']}"}])
+
+    def test_the_switch_off_cells_carry_no_tag(self):
+        for cell in ("commercial", "commercial-all-pipelines", "govcloud", "eusovereign"):
+            with self.subTest(cell):
+                plan = load(GOLDEN / cell / "expected" / "plan.json")
+                self.assertTrue(plan["roles"])
+                self.assertEqual([r["path"] for r in plan["roles"] if "tags" in r], [])
+
+
 class ApplyTagTests(AwsCase):
     """`apply` on the commercial golden plan with the access tags added to two roles, as a synth with the switch on lists
     them."""
@@ -177,6 +242,4 @@ class ApplyTagTests(AwsCase):
 
 
 if __name__ == "__main__":  # pragma: no cover
-    import unittest
-
     unittest.main()

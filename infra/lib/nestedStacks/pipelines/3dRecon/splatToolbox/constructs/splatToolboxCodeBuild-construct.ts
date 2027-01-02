@@ -39,6 +39,9 @@ export interface PipelineEcrRepo {
     codeBuildProjectName: string;
 }
 
+/** The image build's time limit. AWS CodeBuild allows up to 36 hours. */
+export const SPLAT_TOOLBOX_BUILD_TIMEOUT = Duration.hours(8);
+
 /**
  * SplatToolboxCodeBuildConstruct
  *
@@ -104,12 +107,12 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
             description: "Build Splat Toolbox container image and push to ECR",
             environment: {
                 buildImage: Config.CODEBUILD_BUILD_IMAGE,
-                // X_LARGE for its DISK, not its CPU: LARGE provides 128 GB and the upstream
-                // Dockerfile's `apt-get upgrade -y` over an NVIDIA CUDA base image unpacks the whole
-                // CUDA stack a second time, which exhausts it —
-                // `unable to make backup link of '.../libcusolver_static.a' before installing new
-                // version: No space left on device`, at layer 6 of 77. X_LARGE provides 824 GB and is
-                // the cheaper of the two tiers that do.
+                // X_LARGE because it builds the image faster and with more memory headroom than LARGE,
+                // which also builds it, with 2 compile jobs. One LARGE build once ran out of disk in the
+                // upstream Dockerfile's `apt-get upgrade -y` over the CUDA base image (`No space left on
+                // device`); later LARGE builds did not. The host's memory sets the compile jobs:
+                // buildspec.yml runs one per VAMS_BUILD_GIB_PER_JOB GiB of it, at most one per vCPU, and
+                // prints the count.
                 computeType: codebuild.ComputeType.X_LARGE,
                 privileged: true,
                 environmentVariables: {
@@ -135,7 +138,10 @@ export class SplatToolboxCodeBuildConstruct extends Construct {
                 path: sourceAsset.s3ObjectKey,
             }),
             buildSpec: codebuild.BuildSpec.fromSourceFilename("buildspec.yml"),
-            timeout: Duration.hours(3),
+            // A build with no layer cache compiles every CUDA extension with its jobs bounded by the
+            // host's memory, which takes hours on a host with less memory than X_LARGE. The deployment
+            // does not wait for the build, so the limit only ends a build that cannot finish.
+            timeout: SPLAT_TOOLBOX_BUILD_TIMEOUT,
             cache: codebuild.Cache.local(
                 codebuild.LocalCacheMode.DOCKER_LAYER,
                 codebuild.LocalCacheMode.CUSTOM

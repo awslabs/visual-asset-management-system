@@ -191,15 +191,15 @@ execution before camera reconstruction starts.
 
 ### GPU Instance Availability
 
-This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stack creates a GPU compute environment using the `BatchGpuPipelineConstruct` with the following defaults:
+This pipeline requires GPU-enabled instances for AWS Batch compute. The CDK stack creates a GPU compute environment using the `BatchGpuPipelineConstruct`, and its AWS Batch job definition sets:
 
-| Resource       | Default Value             |
-| :------------- | :------------------------ |
-| vCPUs          | 15                        |
-| Memory         | 60,000 MiB (~58 GB)       |
-| GPU            | 1 (NVIDIA)                |
-| Retry attempts | 3                         |
-| Job timeout    | 43,200 seconds (12 hours) |
+| Resource    | Value                                  |
+| :---------- | :------------------------------------- |
+| vCPUs       | 16                                     |
+| Memory      | 60,000 MiB (about 58.6 GiB)            |
+| GPU         | 1 (NVIDIA)                             |
+| Attempts    | 1 (a failed job is not retried)        |
+| Job timeout | 259,200 seconds (72 hours) per attempt |
 
 The compute environment launches `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` or `g6.8xlarge`, without the types the deployment Region does not offer, because AWS Batch sets a compute environment that lists such a type to `INVALID` at the first job. In `eu-west-1`, which offers no G6, it lists the two G5 types; AWS GovCloud (US) and the AWS European Sovereign Cloud offer no G5, so there it lists `g6.4xlarge` and `g6.8xlarge` alone. `cdk synth` warns about each type it leaves out, and stops with an error in a Region that offers none of them (`us-west-1`, `ap-northeast-3` and `ap-southeast-1`).
 
@@ -222,7 +222,7 @@ The container image is automatically synced from the upstream open-source reposi
 The sync process clones the upstream repository at the pinned commit and copies the container files into the pipeline directory. The synth verifies that the checked-out commit matches the pinned hash and that the VAMS entry point is staged into the Dockerfile, and fails the deployment if either check does not hold rather than building from stale sources.
 
 :::note[The pin covers the upstream commit, not every source the image build fetches]
-The upstream Dockerfile fetches further third-party sources while the image builds. Most are pinned — cloned and then reset to a recorded commit, or fetched at a version tag — and the rest resolve to whatever the source serves at build time, so two builds of the same pinned commit can produce different images. That set is recorded by URL in `dockerfilePinAudit.ts`, and the sync compares the synced Dockerfile against the record and fails the deployment's synthesis when it changes in either direction: a source that is newly unpinned, or a recorded one the upstream project has since pinned. The comparison runs only for a deployment that creates this pipeline.
+The upstream Dockerfile fetches further third-party sources while the image builds. Most are pinned — cloned and then reset to a recorded commit, or fetched at a version tag — and the rest resolve to whatever the source serves at build time, so two builds of the same pinned commit can produce different images. That set is recorded by URL in `dockerfilePinAudit.ts`, and the sync compares the synced Dockerfile against the record and fails the deployment's synthesis when it changes in either direction: a source that is newly unpinned, or a recorded one the upstream project has since pinned. The comparison runs only for a deployment that creates this pipeline. Before the comparison, the sync rewrites the Dockerfile so the image build fetches AttentiveEraser from its current repository, `Alibaba-VELLDEPTH/AttentiveEraser`, at a recorded commit, for its clone and for the two pipeline files it downloads.
 :::
 
 Set `useCodeBuild` to `true` to build the image with AWS CodeBuild instead of locally. The deployment then creates an Amazon ECR repository, uploads the container directory as an Amazon S3 source asset, and runs a CodeBuild project (Docker layer caching, privileged mode, in the pipeline VPC) that pushes the image to Amazon ECR; the AWS Batch job definition consumes that image. This avoids building the large CUDA image on the machine running `cdk deploy`. The build is started by a custom resource and continues after the deployment completes, so check its status before running the pipeline:
@@ -232,6 +232,22 @@ aws codebuild list-builds-for-project --project-name <SplatToolboxCodeBuild proj
 ```
 
 Left at `false`, the image is built locally during `cdk deploy`.
+
+#### Image build
+
+The sync makes two changes to the upstream Dockerfile's build settings, and fails the synthesis when the Dockerfile no longer has the lines they change:
+
+-   **GPU architectures.** The image compiles its CUDA code for the GPUs the compute environment launches only: compute capability 8.6 (G5, NVIDIA A10G) and 8.9 (G6, NVIDIA L4). Its CUDA code does not run on other GPU families.
+-   **Compile jobs.** Every compile step runs at most `VAMS_BUILD_JOBS` parallel jobs. The CodeBuild build sets it to one job per 6 GiB of the build's memory (`VAMS_BUILD_GIB_PER_JOB` in the buildspec), at most one per vCPU and at least one, and prints the count, the memory and the vCPUs in its log (`Compile jobs ...`). The count follows the host CodeBuild gives the build, not the compute type alone. A local Docker build passes no value and uses 4 jobs. The bound is declared just before the first compile step, so a build with another job count than the cached image's rebuilds the compile steps and reuses the layers above them.
+
+The CodeBuild project runs on `BUILD_GENERAL1_XLARGE` and allows a build 8 hours. That host builds the image faster and with more memory headroom than `BUILD_GENERAL1_LARGE`, which also builds it, with 2 compile jobs. A build with no Docker layer cache compiles every CUDA extension of the image. To trade build time against memory, override `VAMS_BUILD_GIB_PER_JOB` when you start a build:
+
+```bash
+aws codebuild start-build --project-name <SplatToolboxCodeBuild project> \
+    --environment-variables-override name=VAMS_BUILD_GIB_PER_JOB,value=8,type=PLAINTEXT
+```
+
+A build started by hand pushes the content-addressed tag the deployment set, so the job definition uses its image.
 
 ## Infrastructure Components
 

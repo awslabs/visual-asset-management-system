@@ -74,11 +74,12 @@ tools/VamsIamRoles/
     test_write_paths.py     # refused trusts on every write path (validate, apply, removal, diff/finalize/narrow, audit), live trust before permissions, own identity pool, owner tag
     test_export.py          # export, export directory as input, tamper refusals, two-file (no cdk.out) run, roles-applied.json
     test_aws_commands.py    # validate, apply, audit, finalize, narrow: idempotence, removals, guard, partitions, errors
+    test_role_tags.py       # per-role tags from the sidecar (#1735): plan, apply, export, diff; the commercial-runtime-buckets golden's tags
     fixtures/
       example-config.json   # synthetic VAMS config the golden bundles come from (account 111111111111)
-      build_golden.py       # reduces a real cdk.out to a golden bundle
+      build_golden.py       # reduces a real cdk.out to a golden bundle (and its vams-iam-role-bundle.json sidecar)
       regenerate_expected.py# rewrites golden/*/expected after an intended output change
-      golden/<cell>/        # trimmed cdk.out + expected/{plan.json,plan.mapping.json,plan.review.md}
+      golden/<cell>/        # trimmed cdk.out (+ sidecar) + expected/{plan.json,plan.mapping.json,plan.review.md}
 ```
 
 ---
@@ -123,8 +124,14 @@ tools/VamsIamRoles/
     template) to the roles, template resources and keys the tool reads. The GovCloud and EU Sovereign cells are the same
     values on `config.template.govcloud.json` and `config.template.eusovereign.json` with each `<...>` placeholder
     replaced (the certificate id by an all-zero UUID); the all-pipelines cell enables the pipelines that need no external
-    credential. After an intended output change run `python tests/fixtures/regenerate_expected.py` and review the diff of
-    `expected/`.
+    credential. The `commercial-runtime-buckets` cell is `example-config.json` with `app.assetBuckets.runtimeRegistration`
+    on (no other Region): it keeps the synth's `vams-iam-role-bundle.json`, reduced to the cell's roles, so its plan pins
+    the run-time bucket access tags of each role (`test_role_tags.py`; the generated bucket policy is checked against that
+    plan in `backend/tests/common/test_bucketAccessPolicyPrecreatedGolden.py`). Its roles are the feature-based choice
+    plus, with `build_golden.py --add`, the create, download, bucket service, validation, rules reconcile and canary
+    roles. The GovCloud and EU Sovereign tags are checked by the in-process synth in
+    `infra/test/security/iamRoleBundleRuntimeBucketTags.test.ts`. After an intended output change run
+    `python tests/fixtures/regenerate_expected.py` and review the diff of `expected/`.
 9.  **Docs and steering move with the tool**: a new or changed command, option, exit code or output file updates
     `README.md`, the docs-site user guide (`documentation/docusaurus-site/docs/deployment/precreated-iam-roles-tool.md`, and the step table on `precreated-iam-roles.md`),
     this file, the root `CLAUDE.md` tool list, `CHANGELOG.md` and `documentation/docusaurus-site/docs/additional/revisions.md`.

@@ -19,7 +19,11 @@ exercised through the ``model_manager`` fixture, because the copies have diverge
 four of five is the same defect with a smaller blast radius.
 """
 
+import fnmatch
+import os
+import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -97,3 +101,98 @@ class TestBackupReachesS3WhenThisRunsWeightsArePresent:
                                          repos=("nvidia/Cosmos-Reason2-8B",))
 
         assert not _synced_to_s3(recorder), "an uncached run must skip the backup, not sync"
+
+
+REPO = "nvidia/Cosmos-Reason2-2B"
+REPO_DIR = "hub/models--nvidia--Cosmos-Reason2-2B"
+WEIGHTS = f"{REPO_DIR}/snapshots/abc123/model.safetensors"
+# FoundationFlow never wrote ``blobs`` to its backup, and its one checkpoint lies in no ``blobs`` folder.
+COPIES_THAT_STORED_BLOBS = ["cosmos-predict2.5", "cosmos-reason2", "cosmos-transfer2.5", "cosmos3", "gr00t-n1-7"]
+
+
+class _DirectoryBackedS3:
+    """A ``subprocess.run`` stand-in for ``aws s3 ls`` and ``aws s3 sync`` that keeps buckets in a directory.
+
+    It follows the documented sync behaviour the backup relies on: links are followed, filters are relative to
+    the source root, ``*`` also matches ``/``, and the last matching filter decides."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def _local(self, path):
+        return self.root / path[len("s3://"):] if path.startswith("s3://") else Path(path)
+
+    def __call__(self, argv, *args, **kwargs):
+        assert argv[:2] == ["aws", "s3"]
+        if argv[2] == "ls":
+            count = len(_files(self._local(argv[3])))
+            return subprocess.CompletedProcess(argv, 0, stdout=f"Total Objects: {count}\n", stderr="")
+        assert argv[2] == "sync" and argv[5] == "--quiet"
+        source, destination, filters = self._local(argv[3]), self._local(argv[4]), argv[6:]
+        for name in _files(source):
+            included = True
+            for option, pattern in zip(filters[::2], filters[1::2]):
+                if fnmatch.fnmatch(name, pattern):
+                    included = {"--exclude": False, "--include": True}[option]
+            if included:
+                (destination / name).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(source / name, destination / name)
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+
+def _files(root):
+    """Every file below ``root``, links included, as sorted relative names."""
+    return sorted(path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file())
+
+
+def _add_download(hf_home, name="model.safetensors"):
+    """One file as a finished HuggingFace download leaves it: a blob, and a snapshot entry linking to it."""
+    repo_dir = hf_home / REPO_DIR
+    blob = repo_dir / "blobs" / f"hash-of-{name.replace('/', '-')}"
+    entry = repo_dir / "snapshots" / "abc123" / name
+    for path in (blob, entry, repo_dir / "refs" / "main"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(b"weights")
+    entry.symlink_to(os.path.relpath(blob, entry.parent))
+    (repo_dir / "refs" / "main").write_text("abc123")
+
+
+@pytest.mark.unit
+class TestEachCachedFileIsStoredOnce:
+    """The sync follows the snapshot links, so with ``blobs`` in it every file is stored twice (#3276)."""
+
+    @pytest.fixture
+    def s3(self, model_manager, tmp_path, monkeypatch):
+        monkeypatch.setattr(model_manager.subprocess, "run", _DirectoryBackedS3(tmp_path / "s3"))
+        return tmp_path / "s3" / "bucket" / model_manager.S3_HF_CACHE_PREFIX
+
+    def test_backup_and_restore_hold_one_copy_and_the_check_hits(self, model_manager, s3, tmp_path):
+        _add_download(tmp_path / "efs")
+        model_manager.backup_cache_to_s3(str(tmp_path / "efs"), "bucket", repos=(REPO,))
+        assert _files(s3) == [f"{REPO_DIR}/refs/main", WEIGHTS]
+
+        fresh = tmp_path / "fresh"
+        model_manager.ensure_models_cached(str(fresh), "bucket", repos=(REPO,))
+        assert _files(fresh) == [f"{REPO_DIR}/refs/main", WEIGHTS]
+        assert (fresh / WEIGHTS).read_bytes() == b"weights" and not (fresh / WEIGHTS).is_symlink()
+        assert model_manager._has_cached_models(str(fresh), (REPO,))
+
+    @pytest.mark.parametrize("model_manager", COPIES_THAT_STORED_BLOBS, indirect=True)
+    def test_a_restore_leaves_out_the_blobs_of_an_older_backup(self, model_manager, s3, tmp_path):
+        _add_download(s3)
+        assert any("/blobs/" in name for name in _files(s3))
+
+        model_manager.ensure_models_cached(str(tmp_path / "fresh"), "bucket", repos=(REPO,))
+        assert _files(tmp_path / "fresh") == [f"{REPO_DIR}/refs/main", WEIGHTS]
+
+    @pytest.mark.parametrize("model_manager", COPIES_THAT_STORED_BLOBS, indirect=True)
+    def test_a_blobs_folder_of_the_repository_itself_is_kept(self, model_manager, s3, tmp_path):
+        _add_download(tmp_path / "efs")
+        _add_download(tmp_path / "efs", "assets/blobs/shape.json")
+        expected = [f"{REPO_DIR}/refs/main", f"{REPO_DIR}/snapshots/abc123/assets/blobs/shape.json", WEIGHTS]
+
+        model_manager.backup_cache_to_s3(str(tmp_path / "efs"), "bucket", repos=(REPO,))
+        assert _files(s3) == expected
+
+        model_manager.ensure_models_cached(str(tmp_path / "fresh"), "bucket", repos=(REPO,))
+        assert _files(tmp_path / "fresh") == expected
