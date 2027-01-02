@@ -528,7 +528,8 @@ def test_promote_into_a_folder_that_holds_files_is_refused_and_copies_nothing(wo
 
 
 @pytest.mark.parametrize("folder", ["out/", "/out", "/../a2/", "/.vams-catalog/", "/.vams-catalog/tables/", "/a//b/", "/a/./",
-                                    "/a\x01/", "/", "/.VAMS-CATALOG/x/"])
+                                    "/a\x01/", "/", "/.VAMS-CATALOG/x/", "/data/.vams-catalog/x/",
+                                    "/a/.vams-catalog/"])
 def test_promote_refuses_a_destination_outside_the_asset_or_in_the_catalog_folder(world, folder):
     world.asset()
     job = started(world)
@@ -552,6 +553,25 @@ def test_promote_skips_blocked_names_nested_keys_and_existing_files_with_reasons
     assert {s["key"]: s["reason"] for s in body["skipped"]} == {
         "b.exe": "extensionNotAllowed", "c.previewFile.png": "previewNameReserved", "d.png": "nestedAssetPath",
         "e.png": "destinationExists"}
+
+
+def test_promote_skips_an_output_whose_key_has_a_system_owned_folder_at_any_depth(world):
+    world.asset()
+    job = started(world)
+    world.finish(job["jobId"], outputs=["ok.png", "x/.vams-catalog/y.png"])
+    body = _body(run(promote_event(job["jobId"], {"destinationFolder": "/out/"})))
+    assert body["copied"] == ["ok.png"]
+    assert {s["key"]: s["reason"] for s in body["skipped"]} == {"x/.vams-catalog/y.png": "reservedFolder"}
+
+
+def test_two_promotions_of_one_job_both_keep_their_history_entry(world):
+    world.asset()
+    job = started(world)
+    world.finish(job["jobId"])
+    assert run(promote_event(job["jobId"], {"destinationFolder": "/one/"}))["statusCode"] == 200
+    assert run(promote_event(job["jobId"], {"destinationFolder": "/two/"}))["statusCode"] == 200
+    folders = [p["destinationFolder"] for p in world.row(job["jobId"])["promotions"]]
+    assert folders == ["/one/", "/two/"]
 
 
 def test_promote_of_selected_keys_only_and_unknown_keys_refused(world):
