@@ -11,6 +11,7 @@ import os
 import time
 
 import boto3
+from botocore.exceptions import ClientError
 import pytest
 from moto import mock_aws
 
@@ -131,6 +132,42 @@ class TestPromotion:
         assert sfn.started == ["E0", "E1", "E2"]
         counter = eq.get_counter(queue, eq.LANE_USER)
         assert (counter["inFlight"], counter["queued"]) == (2, 2)
+
+    def test_a_throttled_start_is_tried_again_inline(self, env, monkeypatch):
+        p, queue, main, sfn, _ = env
+        monkeypatch.setattr(p.time, "sleep", lambda _s: None)
+        real = sfn.start_execution
+        calls = []
+
+        def flaky(stateMachineArn, name, input):  # noqa: N803
+            calls.append(name)
+            if len(calls) < 3:
+                raise ClientError({"Error": {"Code": "ThrottlingException"}}, "StartExecution")
+            return real(stateMachineArn, name, input)
+
+        monkeypatch.setattr(sfn, "start_execution", flaky)
+        _launch(queue, main, "E0")
+        p.lambda_handler({"action": "promote"}, None)
+        assert len(calls) == 3 and sfn.started == ["E0"]
+        assert _status(main, "E0")["executionStatus"] == "RUNNING"
+
+    def test_a_run_stopped_outside_vams_releases_its_locks_with_its_slot(self, env):
+        p, queue, main, sfn, released_locks = env
+        _launch(queue, main, "E0")
+        p.lambda_handler({"action": "promote"}, None)
+        event = {"source": "aws.states", "detail-type": "Step Functions Execution Status Change",
+                 "detail": {"name": "E0", "status": "ABORTED", "executionArn": "arn:exec:E0"}}
+        p.lambda_handler(event, None)
+        assert released_locks == [("E0", "wf")]
+
+    def test_a_successful_run_leaves_its_locks_to_the_output_finalizer(self, env):
+        p, queue, main, sfn, released_locks = env
+        _launch(queue, main, "E0")
+        p.lambda_handler({"action": "promote"}, None)
+        event = {"source": "aws.states", "detail-type": "Step Functions Execution Status Change",
+                 "detail": {"name": "E0", "status": "SUCCEEDED", "executionArn": "arn:exec:E0"}}
+        p.lambda_handler(event, None)
+        assert released_locks == []
 
     def test_a_status_change_for_a_run_with_no_slot_changes_nothing(self, env):
         p, queue, main, sfn, _ = env

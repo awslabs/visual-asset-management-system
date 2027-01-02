@@ -2913,7 +2913,7 @@ const CORE_FIELDS: FieldMeta[] = [
         section: "workflows",
         advanced: true,
         min: 1,
-        help: "A run still queued after this long ends TIMED_OUT.",
+        help: "A run still queued after this long ends TIMED_OUT. Up to 168 (7 days).",
     },
     {
         path: "app.workflows.executionQueue.fairness",
