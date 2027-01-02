@@ -31,7 +31,11 @@ export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
 export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
     useAssetDataCatalog: {
         enabled: false,
-        launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
+        launcher: {
+            maxConcurrency: 5,
+            batchingWindowSeconds: 60,
+            launchRate: { perAssetPerMinute: 6, perWorkflowPerMinute: 60 },
+        },
         catalog: {
             distributedMapMaxConcurrency: 10,
             maxLambdaExtractFileSizeMb: 2048,
@@ -53,7 +57,7 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
 };
 
 /**
- * Keeps the add-on off in a restricted-partition preset (GovCloud, EU Sovereign); no preset turns it on
+ * Keeps the add-on off in a restricted-partition preset (GovCloud, EU Sovereign); no preset turns it on.
  * `getConfig()` treats a configuration with no block as off.
  */
 export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShape): void {
@@ -87,6 +91,22 @@ const RANGES: ReadonlyArray<{
         min: 0,
         max: 900,
         help: "Whole number from 0 to 900. How long the first upload of an asset's waiting catalog run is delayed, so the uploads that follow join that one run. Each asset has at most one catalog run in flight and one waiting.",
+    },
+    {
+        ruleId: "data-catalog-launcher-launch-rate-per-asset",
+        key: "launcher.launchRate.perAssetPerMinute",
+        label: "Data Catalog: launch limit per asset (per minute)",
+        min: 0,
+        max: 6000,
+        help: "Whole number from 0 (unlimited) to 6000. Most catalog runs the launcher starts per minute for one asset. A launch over the limit waits and is tried again; nothing is dropped. Default 6.",
+    },
+    {
+        ruleId: "data-catalog-launcher-launch-rate-per-workflow",
+        key: "launcher.launchRate.perWorkflowPerMinute",
+        label: "Data Catalog: launch limit for the workflow (per minute)",
+        min: 0,
+        max: 6000,
+        help: "Whole number from 0 (unlimited) to 6000. Most catalog runs the launcher starts per minute for the whole workflow. A launch over the limit waits and is tried again; nothing is dropped. Default 60. It binds only when launcher concurrency is raised well above 5.",
     },
     {
         ruleId: "data-catalog-distributed-map-max-concurrency",

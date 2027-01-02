@@ -33,6 +33,10 @@ The state machine runs these steps: the gate, the schema step (which plans the r
 
 The four image functions share one container image (built with local Docker, or in AWS CodeBuild with `catalog.useCodeBuild`), installed from a hashed `requirements.txt` exported from `uv.lock` and run as a non-root user. Every client comes from one module, with the adaptive retry configuration; the one exception is the invoke of `openPipeline`, which makes a single attempt (the call starts a run and is not safe to repeat) and retries only a throttle the function never ran for. The build in CodeBuild has a 45 minute project timeout, which bounds a running build only. A build waiting in the CodeBuild queue is bounded by the project's queue timeout (8 hours by default) instead, so a stuck queue fails the deployment at the 55 minute wait of the build step, and the build can still start later. That is harmless, because the next deployment builds again. No function reads AWS Systems Manager Parameter Store, and none names an AWS Region: names and settings arrive as environment variables.
 
+## Launch limits
+
+The launcher bounds how fast runs start: `launcher.maxConcurrency` launch slots (5), the workflow execution queue's system lane, and `launcher.launchRate` (6 runs a minute per asset and 60 for the workflow by default, 0 for unlimited). A launch over a limit waits and is tried again, never dropped. [Throughput and Capacity](throughput.md#launch-limits) gives the reasoning and the values.
+
 ## Gate checks
 
 The first step of every run reads the asset row, the asset's bucket registration and the asset's catalog-state record, and refuses the run at the first check that fails. The refusal is recorded as the run's outcome (a failure with one of the codes below and a fixed sentence that names no key or value) and the run ends without doing work. A run's reason and run id come from its launch context when the launcher started it, and are fixed (`direct`) when it was started by hand; a context value that is not valid is refused with `DataCatalogTemplateValueInvalid`.

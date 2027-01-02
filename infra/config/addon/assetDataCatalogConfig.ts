@@ -18,12 +18,35 @@ import type { Config } from "../config";
 // ============================================================================================
 
 /**
+ * The launch limits of the catalog workflow when `launcher.launchRate` is absent: the most runs the launcher starts
+ * per minute for one asset and for the whole workflow (0 is unlimited, as for the other shipped workflows).
+ *
+ * With the shipped `launcher.maxConcurrency` of 5 the slot rows hold at most 5 runs at once, so these limits do not
+ * bind there. They bind a deployment that raises `maxConcurrency` (up to 1000): 60 runs a minute is one run per
+ * second, about 600 concurrent extraction functions at one minute per run (the distributed map runs 10 at a time),
+ * which stays inside Lambda's default account concurrency of 1,000. 6 per asset per minute is above the one run
+ * a minute the 60 s upload batching window produces and below a reprocess loop. See
+ * planning/feature-3000-workflow-execution-queue/specs/2026-12-31-catalog-launch-limits.md.
+ */
+export const ASSET_DATA_CATALOG_DEFAULT_LAUNCH_RATE = {
+    perAssetPerMinute: 6,
+    perWorkflowPerMinute: 60,
+};
+
+/** The largest launch limit; equals `MAX_LAUNCH_RATE` in config.ts and the backend's `launchThrottle.MAX_LAUNCH_RATE`. */
+const MAX_CATALOG_LAUNCH_RATE = 6000;
+
+/**
  * Defaults for `app.addons.useAssetDataCatalog`, each applied when its own field is absent. `enabled`
  * is not listed: it is false when absent, so a configuration with no block deploys none of the add-on.
  * The shipped `config.json` and every template set it to false; an operator turns the add-on on.
  */
 const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
-    launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
+    launcher: {
+        maxConcurrency: 5,
+        batchingWindowSeconds: 60,
+        launchRate: { ...ASSET_DATA_CATALOG_DEFAULT_LAUNCH_RATE },
+    },
     catalog: {
         distributedMapMaxConcurrency: 10,
         maxLambdaExtractFileSizeMb: 2048,
@@ -80,6 +103,13 @@ export interface ConfigAssetDataCatalog {
          * one run (per-asset micro-batching). 0 to 900 (the SQS message delay bound).
          */
         batchingWindowSeconds: number;
+        /**
+         * Launch limits of the catalog workflow, in runs per minute: one asset, and the whole workflow. 0 is
+         * unlimited. The launcher takes each launch against them just before it calls executeWorkflow; a launch over
+         * a limit waits and is tried again (like a launch that finds no free slot), it is never dropped. Sent to the
+         * workflow's registration on every deploy, so the stored `systemConfig.launchRate` is this value.
+         */
+        launchRate: { perAssetPerMinute: number; perWorkflowPerMinute: number };
     };
     catalog: {
         distributedMapMaxConcurrency: number;
@@ -117,7 +147,18 @@ export function applyAssetDataCatalogDefaults(config: Config): void {
         const defaults = ASSET_DATA_CATALOG_DEFAULTS[group] as Record<string, unknown>;
         for (const key of Object.keys(defaults)) {
             if (filled[key] == undefined) {
-                filled[key] = defaults[key];
+                filled[key] =
+                    typeof defaults[key] === "object"
+                        ? { ...(defaults[key] as object) }
+                        : defaults[key];
+            } else if (
+                typeof defaults[key] === "object" &&
+                typeof filled[key] === "object" &&
+                filled[key] !== null &&
+                !Array.isArray(filled[key])
+            ) {
+                // A nested block with one field set keeps the default of the other.
+                filled[key] = { ...(defaults[key] as object), ...(filled[key] as object) };
             }
         }
         (block as unknown as Record<string, unknown>)[group] = filled;
@@ -197,6 +238,35 @@ export function validateAssetDataCatalogConfig(config: Config): void {
     // Each range first, so an out-of-range value's message names its own key.
     integerInRange("launcher.maxConcurrency", launcher.maxConcurrency, 2, 1000);
     integerInRange("launcher.batchingWindowSeconds", launcher.batchingWindowSeconds, 0, 900);
+    const launchRate = launcher.launchRate as unknown as Record<string, unknown> | null;
+    if (typeof launchRate !== "object" || launchRate === null || Array.isArray(launchRate)) {
+        throw new Error(
+            "Configuration Error: app.addons.useAssetDataCatalog.launcher.launchRate must be an object with " +
+                `perAssetPerMinute and perWorkflowPerMinute. Received: ${JSON.stringify(
+                    launchRate
+                )}`
+        );
+    }
+    for (const key of Object.keys(launchRate)) {
+        if (key !== "perAssetPerMinute" && key !== "perWorkflowPerMinute") {
+            throw new Error(
+                `Configuration Error: app.addons.useAssetDataCatalog.launcher.launchRate.${key} is not a launch ` +
+                    "limit. Use perAssetPerMinute and perWorkflowPerMinute."
+            );
+        }
+    }
+    integerInRange(
+        "launcher.launchRate.perAssetPerMinute",
+        launchRate.perAssetPerMinute,
+        0,
+        MAX_CATALOG_LAUNCH_RATE
+    );
+    integerInRange(
+        "launcher.launchRate.perWorkflowPerMinute",
+        launchRate.perWorkflowPerMinute,
+        0,
+        MAX_CATALOG_LAUNCH_RATE
+    );
     integerInRange(
         "catalog.distributedMapMaxConcurrency",
         catalog.distributedMapMaxConcurrency,
