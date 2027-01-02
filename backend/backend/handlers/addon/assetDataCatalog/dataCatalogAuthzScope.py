@@ -113,6 +113,9 @@ class ScopeResult:
     warnings: Tuple[str, ...]
     scope_digest: str
     metrics: Dict[str, float]
+    # The ids of the assets the scope names, in enumeration order. Set by ``build_database_scope`` (a logical-table
+    # union needs each asset's id, which a scope key does not give back); empty for an asset scope or no assets.
+    asset_ids: Tuple[str, ...] = ()
 
 
 def scope_digest(scope: CompileScope) -> str:
@@ -352,10 +355,14 @@ def _authorize_database(claims_and_roles: Dict[str, Any], database_id: str, enfo
 
 def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mode: str, *, max_assets: int,
                          catalog_table, asset_table_name: str, dynamodb, enforcer=None,
-                         clock: Callable[[], float] = time.monotonic) -> ScopeResult:
+                         clock: Callable[[], float] = time.monotonic, require_explicit: bool = False) -> ScopeResult:
     """The scope of a database query for this caller. Raises ``DataCatalogScopeForbidden`` when the
     caller may not read the database or none of its assets, ``DataCatalogScopeTooLarge`` for an aggregate over the
-    cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full."""
+    cap or the budget, and ``DataCatalogScopeUnavailable`` when the scope cannot be decided in full.
+
+    ``require_explicit`` is for a query that must name its assets (the logical-table union): a caller of any class
+    then gets the first ``max_assets`` readable assets and ``truncated:assets`` over the cap, never the
+    whole-database scope."""
     if mode not in _MODES:
         raise ValueError("mode must be aggregate, rows or files")
     if isinstance(max_assets, bool) or not isinstance(max_assets, int) or max_assets < 1:
@@ -418,7 +425,7 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
     if over_cap or over_budget:
         if mode == MODE_AGGREGATE:
             raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
-        if scope_class == SCOPE_FULL:
+        if scope_class == SCOPE_FULL and not require_explicit:
             scope = CompileScope(kind="database", db_key=db_key(database_id), all_assets_in_database=True)
             result_count = candidate_count
         else:
@@ -430,13 +437,15 @@ def build_database_scope(claims_and_roles: Dict[str, Any], database_id: str, mod
                                database_id=database_id)
             scope = _database_scope(database_id, kept)
             result_count = len(kept)
-        result = _result(scope, scope_class, result_count, candidate_count, warnings, decider, started)
+        result = _result(scope, scope_class, result_count, candidate_count, warnings, decider, started,
+                         asset_ids=tuple(kept) if scope.asset_keys else ())
         return result
 
     if not kept:
         return _result(None, scope_class, 0, candidate_count, warnings, decider, started, database_id=database_id)
     scope = _database_scope(database_id, kept)
-    return _result(scope, scope_class, len(kept), candidate_count, warnings, decider, started)
+    return _result(scope, scope_class, len(kept), candidate_count, warnings, decider, started,
+                   asset_ids=tuple(kept))
 
 
 def _database_scope(database_id: str, asset_ids: List[str]) -> CompileScope:
@@ -452,6 +461,9 @@ class CountResult:
 
     count: int
     truncated: bool
+    # The ids of the assets counted (at most ``max_assets``), for the database schema route's table counts. Never
+    # returned to a caller and never a query scope.
+    asset_ids: Tuple[str, ...] = ()
 
 
 def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_id: str, *, max_assets: int,
@@ -475,6 +487,7 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
     decider = _CandidateDecider(database_id, enforcer) if scope_class == SCOPE_PARTIAL else None
 
     seen: Set[str] = set()
+    counted: List[str] = []
     count = 0
     truncated = False
     enumeration_start = clock()
@@ -502,16 +515,17 @@ def count_readable_cataloged_assets(claims_and_roles: Dict[str, Any], database_i
                     count = max_assets
                     truncated = True
                     break
+                counted.append(asset_id)
             if truncated:
                 break
     logger.info("Counted readable catalogued assets", extra={"scopeClass": scope_class, "count": count,
                                                              "truncated": truncated})
-    return CountResult(count=count, truncated=truncated)
+    return CountResult(count=count, truncated=truncated, asset_ids=tuple(counted))
 
 
 def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, candidate_count: int,
             warnings: List[str], decider: Optional[_CandidateDecider], started: float,
-            database_id: Optional[str] = None) -> ScopeResult:
+            database_id: Optional[str] = None, asset_ids: Tuple[str, ...] = ()) -> ScopeResult:
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     casbin_ms = (decider.casbin_seconds * 1000.0) if decider is not None else 0.0
     metrics = {
@@ -525,7 +539,7 @@ def _result(scope: Optional[CompileScope], scope_class: str, asset_count: int, c
     logger.info("Built database query scope", extra=dict(metrics, scopeClass=scope_class))
     digest = scope_digest(scope) if scope is not None else _empty_digest(database_id or "")
     return ScopeResult(scope=scope, scope_class=scope_class, asset_count=asset_count, candidate_count=candidate_count,
-                       warnings=tuple(warnings), scope_digest=digest, metrics=metrics)
+                       warnings=tuple(warnings), scope_digest=digest, metrics=metrics, asset_ids=asset_ids)
 
 
 # --------------------------------------------------------------------------------------------------------------

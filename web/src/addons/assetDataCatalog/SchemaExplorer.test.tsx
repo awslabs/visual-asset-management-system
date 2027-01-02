@@ -168,3 +168,28 @@ describe("SchemaExplorer", () => {
         expect(onSelectTable).toHaveBeenCalledWith("file_index");
     });
 });
+
+describe("SchemaExplorer logical tables", () => {
+    const logical = { ...readings, table: "imu", source: "parquet", assetCount: 3 };
+
+    test("names how many readable assets hold a table", () => {
+        render(<SchemaExplorer tables={[logical]} />);
+        expect(screen.getByText(/3 assets you may read hold this table/)).toBeTruthy();
+    });
+
+    test("canSelect hides Query this table for file_index only", () => {
+        const onSelect = jest.fn();
+        render(
+            <SchemaExplorer
+                tables={[logical]}
+                onSelectTable={onSelect}
+                canSelect={(name) => name !== "file_index"}
+            />
+        );
+        expandAll();
+        const buttons = screen.getAllByRole("button", { name: "Query this table" });
+        expect(buttons).toHaveLength(1);
+        fireEvent.click(buttons[0]);
+        expect(onSelect).toHaveBeenCalledWith("imu");
+    });
+});

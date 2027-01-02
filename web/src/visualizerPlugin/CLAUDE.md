@@ -452,6 +452,14 @@ The viewer reads the main file and every referenced file from a presigned S3 URL
 
 ---
 
+## Trajectory Overlay (`overlays/`)
+
+A recorded path (one frame, at most 5,000 points, nanosecond times, metres) that a 3D viewer MAY draw over its scene (#3190). `trajectoryOverlay.ts` is the contract and the one published path (`setTrajectory` validates and refuses a bad path, a second publish replaces the first); `trajectoryPlayhead.ts` is the only file that connects a time cursor (the shared playhead of #3274 through `setSharedPlayhead`, else the overlay's own cursor); `trajectoryScene.ts` draws into a three.js scene and returns a disposable handle; `TrajectoryOverlayControl.tsx` is the switch, text summary and cursor slider (renders nothing without a path).
+
+-   Only `ThreeJSViewerComponent.tsx` uses it (one effect after the material library, one control). Other viewers stay unchanged; a test pins that the control renders nothing without a path.
+-   Overlay nodes carry `userData.vamsOverlay`; the viewer's material library and scene statistics skip them. Keep that mark on anything the overlay adds.
+-   The publisher derives no permission and has no network access here: the Data Catalog add-on reads the path through the authorized query routes.
+
 ## Stacking Over the Scene
 
 `core/viewerLayers.ts` holds the one stacking scale for what a viewer draws over its scene,

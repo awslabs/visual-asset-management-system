@@ -37,6 +37,10 @@ function projectionText(item: Projection): string {
         const fn = item.fn === "countDistinct" ? "count distinct" : item.fn;
         return `${fn}(${target}) as ${item.as}`;
     }
+    if (item.kind === "bucket") {
+        const size = item.unit ? `one ${item.unit}` : `${item.width ?? 1} units`;
+        return `time bucket of ${refText(item.ref)}, ${size} wide, as ${item.as}`;
+    }
     return item.as ? `${refText(item.ref)} as ${item.as}` : refText(item.ref);
 }
 

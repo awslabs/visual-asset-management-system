@@ -24,6 +24,10 @@ jest.mock("./useDataCatalogQuery", () => ({
     useDataCatalogQuery: jest.fn(),
     readQueryHistory: jest.fn(),
 }));
+jest.mock("./TimeSeriesView", () => ({
+    __esModule: true,
+    default: (props: any) => <div data-testid="ts-view">{props.table.table}</div>,
+}));
 jest.mock("./QueryBuilder", () => ({
     __esModule: true,
     default: (props: any) => (
@@ -42,6 +46,8 @@ jest.mock("./SchemaExplorer", () => ({
     default: (props: any) => (
         <button
             data-has-select={String(Boolean(props.onSelectTable))}
+            data-file-index-selectable={String(props.canSelect?.("file_index") ?? true)}
+            data-logical-selectable={String(props.canSelect?.("imu") ?? true)}
             onClick={() => props.onSelectTable?.("sensor")}
         >
             explorer
@@ -230,13 +236,39 @@ describe("DataCatalogPanel run state", () => {
         expect(start).toHaveBeenCalledWith({ table: "t", limit: 7 });
     });
 
-    test("the explorer of a database scope has no Query this table action", async () => {
+    test("the explorer of a database scope offers Query this table on logical tables, not file_index", async () => {
         mockHook.mockReturnValue({ state: stateOf({}), start, cancel, retry, refresh });
         render(<DataCatalogPanel scope={{ kind: "database", databaseId: "db1" }} tables={[]} />);
         await act(async () => {
             await Promise.resolve();
         });
-        expect(screen.getByText("explorer").getAttribute("data-has-select")).toBe("false");
+        const explorer = screen.getByText("explorer");
+        expect(explorer.getAttribute("data-file-index-selectable")).toBe("false");
+        expect(explorer.getAttribute("data-logical-selectable")).toBe("true");
+    });
+
+    test("a table with a time axis and a number gets a Time series button that opens the view", async () => {
+        mockHook.mockReturnValue({ state: stateOf({}), start, cancel, retry, refresh });
+        const sensor = {
+            table: "sensor",
+            columns: [
+                { name: "t", type: "bigint" },
+                { name: "v", type: "double" },
+            ],
+        };
+        render(
+            <DataCatalogPanel scope={{ kind: "database", databaseId: "db1" }} tables={[sensor]} />
+        );
+        await act(async () => {
+            await Promise.resolve();
+        });
+        // file_index is selected first: no button.
+        expect(screen.queryByRole("button", { name: "Time series" })).toBeNull();
+        fireEvent.click(screen.getByText("explorer"));
+        const button = screen.getByRole("button", { name: "Time series" });
+        expect(screen.queryByTestId("ts-view")).toBeNull();
+        fireEvent.click(button);
+        expect(await screen.findByTestId("ts-view")).toHaveTextContent("sensor");
     });
 
     test("a host's onRestoreRequest shapes a recent query before the form gets it", async () => {

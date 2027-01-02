@@ -23,6 +23,8 @@ import {
     type DataCatalogResultsPage,
 } from "./api/assetDataCatalogAPIService";
 import Synonyms from "../../synonyms";
+import { coverageSentence, excludedSentences } from "./assetCoverage";
+import type { AssetsExcluded } from "./assetCoverage";
 import { DATA_CATALOG_API_ROUTES, assetDataCatalogTabHref } from "./constants";
 import { formatCellText, toCsv } from "./csvExport";
 import type { DataCatalogQueryRequest } from "./dslTypes";
@@ -119,6 +121,10 @@ interface Props {
     /** The warnings of the start response (the asset or database query start route). */
     startWarnings?: string[];
     dataScannedInBytes?: number;
+    /** A logical-table query: the assets read, the assets the caller may read that hold the table, and what was left out. */
+    assetsIncluded?: number;
+    assetsHolding?: number;
+    assetsExcluded?: AssetsExcluded;
     /** Names of the assets in a database query's rows; an id without a name shows as the id. */
     assetNames?: Record<string, { name?: string }>;
     requestAssetNames?: (assetIds: string[]) => void;
@@ -131,6 +137,9 @@ export default function QueryResultsTable({
     scope,
     startWarnings,
     dataScannedInBytes,
+    assetsIncluded,
+    assetsHolding,
+    assetsExcluded,
     assetNames,
     requestAssetNames,
 }: Props): JSX.Element {
@@ -210,6 +219,8 @@ export default function QueryResultsTable({
     const rows = page?.rows ?? [];
     const warningCodes = Array.from(new Set([...(startWarnings ?? []), ...(page?.warnings ?? [])]));
     const hasNext = Boolean(page?.NextToken);
+    // Only a database query that read a logical table has an asset count.
+    const coverage = scope.assetId ? undefined : coverageSentence(assetsIncluded, assetsHolding);
 
     // A database query (no asset in its scope) names each asset beside its id.
     const assetColumn = scope.assetId ? -1 : columns.findIndex((c) => c.name === "asset_id");
@@ -391,6 +402,16 @@ export default function QueryResultsTable({
                     rest.
                 </StatusIndicator>
             )}
+            {coverage && (
+                <Box color="text-body-secondary" data-testid="data-catalog-asset-coverage">
+                    {coverage}
+                </Box>
+            )}
+            {excludedSentences(assetsExcluded).map((text) => (
+                <StatusIndicator key={text} type="warning">
+                    {text}
+                </StatusIndicator>
+            ))}
             {dataScannedInBytes !== undefined && (
                 <Box color="text-body-secondary">{`Data scanned: ${formatBytes(
                     dataScannedInBytes
