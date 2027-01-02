@@ -81,6 +81,32 @@ describe("no unsuppressed AwsSolutions finding in the add-on stack", () => {
         expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
     });
 
+    test.each([
+        ["commercial", false],
+        ["govcloud", true],
+    ] as [TemplateName, boolean][])(
+        "%s with every ROS 2 compute sub-switch on (the batch job definition and its own role, kms %s)",
+        (name, kms) => {
+            const s = synthTemplate(name, {
+                nag: true,
+                mutate: (c: any) => {
+                    enableAssetDataCatalog(c);
+                    c.app.useKmsCmkEncryption.enabled = kms;
+                    c.app.useGlobalVpc.enabled = true;
+                    const block = c.app.addons.useAssetDataCatalog;
+                    for (const n of ["cameraExtraction", "pointCloudExtraction", "conversion"])
+                        block.ros2[n].enabled = true;
+                    block.catalog.useFargateExtractor = true;
+                },
+                mutateKey: `assetDataCatalogNagRos2-${name}-${kms}`,
+            });
+            expect(s.countOfType("AWS::Batch::JobDefinition")).toBe(2);
+            expect(s.infos.some((i) => IN_ADDON_STACK.test(i.path))).toBe(true);
+            const findings = s.errors.filter((e) => IN_ADDON_STACK.test(e.path));
+            expect(findings.map((e) => `${e.path}: ${e.message}`)).toEqual([]);
+        }
+    );
+
     test("commercial with the image built in CodeBuild, the Fargate extractor and the shared key", () => {
         const s = synthTemplate("commercial", {
             nag: true,

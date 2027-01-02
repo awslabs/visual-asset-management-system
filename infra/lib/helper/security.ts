@@ -6,6 +6,7 @@
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as crypto from "crypto";
+import { CATALOG_FOLDER_NAME } from "../../common/addonSystemFolders";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as logs from "aws-cdk-lib/aws-logs";
@@ -1509,11 +1510,17 @@ export function runtimeBucketAccessTagsOf(scope: IConstruct): Map<string, Record
  * - `catalogStage`: `catalogWrite` without the versioning and encryption checks and without version deletes: it
  *   reads, lists versions and writes new objects under a `.vams-catalog/` folder segment (a step that stages parts and
  *   never removes one).
+ * - `catalogRos2Stage`: the isolated ROS 2 batch job's grant. It reads and lists versions like `catalogStage`
+ *   and writes new objects only under a `.vams-catalog/ros2/` folder segment (the job's own run folder, which the job
+ *   code confines to `.vams-catalog/ros2/<run>/`); the mode writes nothing under `.vams-catalog/tables/` and deletes nothing. That holds for the role only if the role holds
+ *   no other catalog write: give this mode to a role of its own (the ROS 2 job's `Ros2JobRole` does), never to the
+ *   extractor's job role, which holds `catalogStage`.
  */
 export type CatalogBucketAccessMode =
     | "queryRead"
     | "catalogWrite"
     | "catalogStage"
+    | "catalogRos2Stage"
     | "subscriberRead";
 
 /**
@@ -1602,7 +1609,7 @@ export function grantCatalogAccessToAllAssetBuckets(
     for (const { tagKey, tagValue } of addonTagsOfGrantMode(mode)) {
         tagRuntimeBucketAddonAccess(granteeRole, tagKey, tagValue);
     }
-    const write = mode === "catalogWrite" || mode === "catalogStage";
+    const write = mode === "catalogWrite" || mode === "catalogStage" || mode === "catalogRos2Stage";
     const deletesVersions = mode === "catalogWrite";
     const listVersions = mode !== "queryRead";
     const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];
@@ -1630,7 +1637,11 @@ export function grantCatalogAccessToAllAssetBuckets(
         // staged parts, which the handlers put under `.vams-catalog/tables/<table>/<run>/`; the other write modes keep
         // the whole `.vams-catalog/` segment (the commit also writes the file index and copies, the prune deletes).
         const catalogSegment =
-            mode === "catalogStage" ? "/.vams-catalog/tables/*" : "/.vams-catalog/*";
+            mode === "catalogStage"
+                ? `/${CATALOG_FOLDER_NAME}/tables/*`
+                : mode === "catalogRos2Stage"
+                ? `/${CATALOG_FOLDER_NAME}/ros2/*`
+                : `/${CATALOG_FOLDER_NAME}/*`;
         const catalogObjects = records.map((record) =>
             record.bucket.arnForObjects(`${catalogBasePrefix(record.prefix)}*${catalogSegment}`)
         );
@@ -1689,10 +1700,10 @@ export function grantCatalogAccessToAllAssetBuckets(
             appliesTo.push(
                 // The base prefix is literal (no `*` or `?`), so a wildcard prefix stays a finding.
                 {
-                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/\\.vams-catalog/(?:tables/)?\\*$/g",
+                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/\\.vams-catalog/(?:tables/|ros2/)?\\*$/g",
                 },
                 {
-                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/\\.vams-catalog/(?:tables/)?\\*$/g",
+                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/\\.vams-catalog/(?:tables/|ros2/)?\\*$/g",
                 }
             );
         }

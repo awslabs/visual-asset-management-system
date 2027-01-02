@@ -1,0 +1,344 @@
+# Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# SPDX-License-Identifier: Apache-2.0
+
+"""The AWS Batch (Fargate) entry of the ROS 2 compute sub-features (``CATALOG_RUN_MODE=ros2``).
+
+One job runs one *kind* of work on one source file version: ``camera`` (camera topics to an image set),
+``pointCloud`` (PointCloud2 topics to a point cloud), ``conversion`` (``.db3`` and ``.mcap`` conversion, split and
+merge). This module is the shared frame. It
+validates the request, bounds the work and confines every write; a kind's code is a *handler* registered for it.
+
+Contract (the submitter and the handlers rely on it):
+
+* ``CATALOG_ROS2_JOB_S3_URI``: the job request, JSON, under the auxiliary bucket's ``pipelines/`` prefix::
+
+      {"kind": "camera", "run": "r-1", "databaseId": "db", "assetId": "a1",
+       "source": {"bucket": "b", "key": "base/a1/bag.mcap", "versionId": "v"},
+       "outputBucket": "b", "outputPrefix": "base/a1/.vams-catalog/ros2/r-1/",
+       "caps": {"maxFramesPerRun": 100}}
+
+  ``source.key`` must lie in the same asset folder as ``outputPrefix``, whose last three segments are
+  ``catalog``, ``ros2`` and the run id. ``source.versionId`` is required: a read names the version it was planned
+  on. ``caps`` may only lower the deployment's caps.
+* ``CATALOG_RESULT_S3_URI``: the result, JSON, same prefix: ``{"status": "succeeded" | "failed" | "capped",
+  "reason": <code>, "kind", "run", "outputs": [{"key", "bytes"}], "stats": {...}}``. The job exits 0 for every
+  outcome it records, including ``failed`` and ``capped``; it exits 1 only when it could not read the request or
+  write the result, so the submitter's error path (Batch state ``FAILED``) sees a job with no result.
+* The deployment's caps and the kinds that are on come from ``CATALOG_ROS2_*`` variables
+  (``infra/config/addon/assetDataCatalogRos2Config.ts``, ``ROS2_JOB_ENVIRONMENT``). A kind with no variables is
+  off and is refused with ``kindNotEnabled``.
+* A handler is ``handler(ctx) -> dict`` (stats), registered with ``register(kind)``. ``ctx.deadline.check()`` must
+  be called between units of work; ``ctx.put_output(name, body)`` is the only way to write; ``ctx.open_source()``
+  is the only way to read the source. A cap that is hit raises ``CapExceeded`` and the job records ``capped``.
+* No payload byte, topic name or file name is logged: logs carry the kind, the run id and a reason code.
+"""
+
+import importlib
+import json
+import os
+import re
+import sys
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import catalogClients
+import manifestHelper
+from customLogging.logger import safeLogger
+
+logger = safeLogger(service="Ros2Job")
+
+KINDS = ("camera", "pointCloud", "conversion")
+
+# Per kind: the cap names the job takes, with the environment variable each deployment cap is read from. Kept in
+# step with ROS2_JOB_ENVIRONMENT in assetDataCatalogRos2Config.ts (a test compares them).
+CAP_ENVIRONMENT: Dict[str, Dict[str, str]] = {
+    "camera": {
+        "maxFramesPerRun": "CATALOG_ROS2_CAMERA_MAX_FRAMES",
+        "maxPixelsPerFrame": "CATALOG_ROS2_CAMERA_MAX_PIXELS",
+        "maxBytesPerRun": "CATALOG_ROS2_CAMERA_MAX_BYTES",
+        "maxSecondsPerRun": "CATALOG_ROS2_CAMERA_MAX_SECONDS",
+    },
+    "pointCloud": {
+        "maxPointsPerCloud": "CATALOG_ROS2_POINTCLOUD_MAX_POINTS",
+        "maxCloudsPerRun": "CATALOG_ROS2_POINTCLOUD_MAX_CLOUDS",
+        "maxBytesPerRun": "CATALOG_ROS2_POINTCLOUD_MAX_BYTES",
+        "maxSecondsPerRun": "CATALOG_ROS2_POINTCLOUD_MAX_SECONDS",
+    },
+    "conversion": {
+        "maxBytesPerRun": "CATALOG_ROS2_CONVERSION_MAX_BYTES",
+        "maxSecondsPerRun": "CATALOG_ROS2_CONVERSION_MAX_SECONDS",
+    },
+}
+
+# The modules that register a kind's handler, imported once at start. A kind whose module is absent has no handler.
+HANDLER_MODULES: Tuple[str, ...] = ()
+
+RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+OUTPUT_NAME = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,3}\Z")
+MAX_REQUEST_BYTES = 64 * 1024
+MAX_OUTPUTS = 200_000
+
+
+class JobRefused(Exception):
+    """The request is not acceptable. ``code`` is the reason recorded in the result."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+class CapExceeded(Exception):
+    """A deployment or request cap was reached. ``code`` names it (for example ``maxFramesPerRun``)."""
+
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass
+class Deadline:
+    """The wall-clock cap of one run, from ``maxSecondsPerRun``. ``check()`` raises ``CapExceeded``."""
+
+    seconds: int
+    started: float = field(default_factory=time.monotonic)
+
+    def remaining(self) -> float:
+        return self.seconds - (time.monotonic() - self.started)
+
+    def check(self) -> None:
+        if self.remaining() <= 0:
+            raise CapExceeded("maxSecondsPerRun")
+
+
+def deployment_caps(kind: str, environ: Optional[Dict[str, str]] = None) -> Optional[Dict[str, int]]:
+    """The deployment's caps for ``kind``, or None when the kind is off. A kind that is listed but has a missing or
+    non-numeric cap variable is off too: a half-configured job must not run unbounded."""
+    environ = os.environ if environ is None else environ
+    enabled = [part for part in environ.get("CATALOG_ROS2_ENABLED_KINDS", "").split(",") if part]
+    if kind not in KINDS or kind not in enabled:
+        return None
+    caps: Dict[str, int] = {}
+    for name, variable in CAP_ENVIRONMENT[kind].items():
+        raw = environ.get(variable, "")
+        if not re.fullmatch(r"[0-9]{1,18}", raw) or int(raw) < 1:
+            return None
+        caps[name] = int(raw)
+    return caps
+
+
+def effective_caps(deployment: Dict[str, int], requested: Any) -> Dict[str, int]:
+    """The deployment's caps, lowered by the request's. A request can only lower a cap; a larger, unknown,
+    non-integer or boolean value is refused."""
+    if requested is None:
+        return dict(deployment)
+    if not isinstance(requested, dict):
+        raise JobRefused("capsInvalid")
+    caps = dict(deployment)
+    for name, value in requested.items():
+        if name not in deployment or isinstance(value, bool) or not isinstance(value, int):
+            raise JobRefused("capsInvalid")
+        if value < 1 or value > deployment[name]:
+            raise JobRefused("capAboveDeployment")
+        caps[name] = value
+    return caps
+
+
+@dataclass(frozen=True)
+class JobRequest:
+    kind: str
+    run: str
+    database_id: str
+    asset_id: str
+    source_bucket: str
+    source_key: str
+    source_version: str
+    output_bucket: str
+    output_prefix: str
+    requested_caps: Any
+
+
+def _text(value: Any, limit: int = 1024) -> str:
+    if not isinstance(value, str) or not value or len(value) > limit or "\x00" in value:
+        raise JobRefused("requestInvalid")
+    return value
+
+
+def _clean_key(value: Any) -> str:
+    """An S3 key with no empty, ``.`` or ``..`` segment, no leading slash and no control character."""
+    key = _text(value)
+    if key.startswith("/") or any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+        raise JobRefused("keyInvalid")
+    if any(part in ("", ".", "..") for part in key.rstrip("/").split("/")):
+        raise JobRefused("keyInvalid")
+    return key
+
+
+def parse_request(document: Any) -> JobRequest:
+    """Validates the request document. Everything that can place a read or a write is checked here."""
+    if not isinstance(document, dict):
+        raise JobRefused("requestInvalid")
+    kind = document.get("kind")
+    if kind not in KINDS:
+        raise JobRefused("kindUnknown")
+    run = document.get("run")
+    if not isinstance(run, str) or not RUN_ID.match(run):
+        raise JobRefused("runInvalid")
+    source = document.get("source")
+    if not isinstance(source, dict):
+        raise JobRefused("requestInvalid")
+    source_key = _clean_key(source.get("key"))
+    version = _text(source.get("versionId"), 256)
+    if version == "null":
+        raise JobRefused("versionRequired")
+    output_prefix = _clean_key(document.get("outputPrefix"))
+    parts = output_prefix.rstrip("/").split("/")
+    if not output_prefix.endswith("/") or len(parts) < 4 or parts[-3:-1] != [".vams-catalog", "ros2"] or parts[-1] != run:
+        raise JobRefused("outputPrefixInvalid")
+    asset_folder = "/".join(parts[:-3]) + "/"
+    if not source_key.startswith(asset_folder) or source_key.startswith(output_prefix):
+        raise JobRefused("sourceOutsideAsset")
+    return JobRequest(
+        kind=kind, run=run, database_id=_text(document.get("databaseId"), 256),
+        asset_id=_text(document.get("assetId"), 256), source_bucket=_text(source.get("bucket"), 256),
+        source_key=source_key, source_version=version, output_bucket=_text(document.get("outputBucket"), 256),
+        output_prefix=output_prefix, requested_caps=document.get("caps"))
+
+
+class JobContext:
+    """What a handler gets: the request, the effective caps, the deadline, a bounded reader and a confined writer."""
+
+    def __init__(self, client: Any, request: JobRequest, caps: Dict[str, int], deadline: Deadline):
+        self.client = client
+        self.request = request
+        self.caps = caps
+        self.deadline = deadline
+        self.outputs: List[Dict[str, Any]] = []
+        self.bytes_written = 0
+
+    def source_size(self) -> int:
+        """The size of the source version, from a head request."""
+        head = self.client.head_object(Bucket=self.request.source_bucket, Key=self.request.source_key,
+                                       VersionId=self.request.source_version)
+        size = int(head["ContentLength"])
+        return size
+
+    def open_source(self, start: Optional[int] = None, end: Optional[int] = None) -> Any:
+        """The streaming body of the source version, optionally a byte range (inclusive ``end``)."""
+        self.deadline.check()
+        args: Dict[str, Any] = {"Bucket": self.request.source_bucket, "Key": self.request.source_key,
+                                "VersionId": self.request.source_version}
+        if start is not None:
+            args["Range"] = f"bytes={int(start)}-{'' if end is None else int(end)}"
+        return self.client.get_object(**args)["Body"]
+
+    def put_output(self, name: str, body: bytes) -> str:
+        """Writes one object under the run's output folder and counts it against the byte cap. ``name`` is one to
+        four ``/``-separated segments of letters, digits, ``.``, ``_`` and ``-``, none of them ``.`` or ``..``."""
+        self.deadline.check()
+        if not isinstance(name, str) or not OUTPUT_NAME.match(name) or any(p in (".", "..") for p in name.split("/")):
+            raise JobRefused("outputNameInvalid")
+        if len(self.outputs) >= MAX_OUTPUTS:
+            raise CapExceeded("maxOutputs")
+        cap = self.caps.get("maxBytesPerRun")
+        if cap is not None and self.bytes_written + len(body) > cap:
+            raise CapExceeded("maxBytesPerRun")
+        key = self.request.output_prefix + name
+        self.client.put_object(Bucket=self.request.output_bucket, Key=key, Body=body,
+                               ACL="bucket-owner-full-control")
+        self.bytes_written += len(body)
+        self.outputs.append({"key": key, "bytes": len(body)})
+        return key
+
+
+Handler = Callable[[JobContext], Dict[str, Any]]
+HANDLERS: Dict[str, Handler] = {}
+
+
+def register(kind: str) -> Callable[[Handler], Handler]:
+    """Registers the handler of ``kind``; a module of ``HANDLER_MODULES`` calls it at import."""
+    if kind not in KINDS:
+        raise ValueError(f"unknown kind {kind}")
+
+    def wrap(handler: Handler) -> Handler:
+        HANDLERS[kind] = handler
+        return handler
+
+    return wrap
+
+
+def run_request(client: Any, document: Any, environ: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """Runs one request and returns the result document. Refusals and caps are recorded, never raised."""
+    kind = document.get("kind") if isinstance(document, dict) else None
+    run = document.get("run") if isinstance(document, dict) else None
+    result: Dict[str, Any] = {"kind": kind if kind in KINDS else None, "run": run if isinstance(run, str)
+                              and RUN_ID.match(run) else None, "outputs": [], "stats": {}}
+    ctx: Optional[JobContext] = None
+    try:
+        request = parse_request(document)
+        deployment = deployment_caps(request.kind, environ)
+        if deployment is None:
+            raise JobRefused("kindNotEnabled")
+        handler = HANDLERS.get(request.kind)
+        if handler is None:
+            raise JobRefused("handlerNotAvailable")
+        caps = effective_caps(deployment, request.requested_caps)
+        ctx = JobContext(client, request, caps, Deadline(caps["maxSecondsPerRun"]))
+        result["stats"] = handler(ctx) or {}
+        result.update(status="succeeded", reason="")
+    except JobRefused as refusal:
+        result.update(status="failed", reason=refusal.code)
+    except CapExceeded as cap:
+        result.update(status="capped", reason=cap.code)
+    except Exception as error:  # noqa: BLE001 - a handler fault is recorded by type only, never by message
+        result.update(status="failed", reason="handlerError", errorType=type(error).__name__)
+    if ctx is not None:
+        result["outputs"] = ctx.outputs
+    return result
+
+
+def _aux_location(uri: str) -> Tuple[str, str]:
+    """The auxiliary bucket and key of a job object; it must lie under the bucket's ``pipelines/`` prefix. This
+    module does not import ``extractFile``: it needs none of the tabular libraries that module loads."""
+    bucket, key = manifestHelper.parse_s3_uri(uri)
+    if not bucket or bucket != os.environ.get("ASSET_AUXILIARY_BUCKET_NAME") or not key.startswith("pipelines/"):
+        raise ValueError("the job's object is not under the auxiliary bucket")
+    return bucket, key
+
+
+def load_handlers() -> None:
+    for module in HANDLER_MODULES:
+        importlib.import_module(module)
+
+
+def main() -> int:
+    try:
+        client = catalogClients.client("s3")
+        job_bucket, job_key = _aux_location(os.environ["CATALOG_ROS2_JOB_S3_URI"])
+        result_bucket, result_key = _aux_location(os.environ["CATALOG_RESULT_S3_URI"])
+        body = client.get_object(Bucket=job_bucket, Key=job_key)["Body"].read(MAX_REQUEST_BYTES + 1)
+        if len(body) > MAX_REQUEST_BYTES:
+            raise ValueError("request too large")
+        try:
+            document = json.loads(body)
+        except ValueError:
+            document = None
+        load_handlers()
+        result = run_request(client, document)
+        client.put_object(Bucket=result_bucket, Key=result_key,
+                          Body=json.dumps(result, separators=(",", ":")).encode("utf-8"),
+                          ContentType="application/json")
+        logger.info("Ran one ROS 2 job", kind=result.get("kind"), run=result.get("run"),
+                    status=result["status"], reason=result.get("reason", ""))
+        return 0
+    except Exception:  # noqa: BLE001 - no result could be written: the job fails and the submitter's error path runs
+        logger.exception("The ROS 2 job failed")
+        return 1
+
+
+if __name__ == "__main__":
+    # Started as `python -m ros2Job`: this copy is `__main__`, and the handler modules import `ros2Job`, a second
+    # copy, and register there. Hand over to the copy they register into, so `main` reads the registry that is filled.
+    import ros2Job as _registered
+
+    sys.exit(_registered.main())

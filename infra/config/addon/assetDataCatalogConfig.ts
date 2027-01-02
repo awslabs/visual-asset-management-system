@@ -14,6 +14,7 @@ import type { ConfigAssetDataCatalogRos2 } from "./assetDataCatalogRos2Config";
 import {
     applyAssetDataCatalogRos2Defaults,
     assetDataCatalogRos2VpcRequiringFeatures,
+    ROS2_COMPUTE_SWITCHES,
     validateAssetDataCatalogRos2Config,
 } from "./assetDataCatalogRos2Config";
 
@@ -193,11 +194,17 @@ export function validateAssetDataCatalogConfig(config: Config): void {
         );
     }
 
-    if (catalog.useFargateExtractor) {
+    // The isolated batch compute is turned on by a ROS 2 compute sub-switch (`deriveFargateExtractor`), never by
+    // this flag alone: a true here with every compute sub-switch off was set by hand.
+    if (
+        catalog.useFargateExtractor &&
+        !ROS2_COMPUTE_SWITCHES.some((name) => block.ros2[name]?.enabled === true)
+    ) {
         throw new Error(
-            "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true " +
-                "in this release: the Fargate extractor is not supported. Set it to false. Files above " +
-                "catalog.maxLambdaExtractFileSizeMb are skipped with the reason fileTooLargeForLambda."
+            "Configuration Error: app.addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be set " +
+                "to true by hand. The isolated batch compute is turned on by a ROS 2 compute sub-switch " +
+                "(app.addons.useAssetDataCatalog.ros2.cameraExtraction, pointCloudExtraction or " +
+                "conversion). Set it to false, or enable one of them."
         );
     }
 

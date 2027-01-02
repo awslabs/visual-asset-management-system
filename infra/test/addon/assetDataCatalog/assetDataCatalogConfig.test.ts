@@ -36,6 +36,7 @@ import {
     ROS2_CAP_RANGES,
     assetDataCatalogRos2FeatureSwitches,
     assetDataCatalogRos2VpcRequiringFeatures,
+    validateAssetDataCatalogRos2Config,
 } from "../../../config/addon/assetDataCatalogRos2Config";
 import { dataCatalogConfigEnvironment } from "../../../lib/nestedStacks/addon/assetDataCatalog/lambdaBuilder/assetDataCatalogFunctions";
 import { ADDON_APP_FEATURES } from "../../../common/addonAppFeatures";
@@ -288,33 +289,31 @@ const BUILDER_CASES: [string, (c: any) => void][] = [
         },
     ],
     [
-        "data-catalog-fargate-extractor-unavailable",
+        "data-catalog-fargate-extractor-by-hand",
         (c) => {
             A(c).catalog.useFargateExtractor = true;
         },
     ],
-    [
-        "data-catalog-ros2-cameraExtraction-unavailable",
-        (c) => {
-            A(c).ros2.cameraExtraction.enabled = true;
-        },
-    ],
-    [
-        "data-catalog-ros2-pointCloudExtraction-unavailable",
-        (c) => {
-            A(c).ros2.pointCloudExtraction.enabled = true;
-        },
-    ],
-    [
-        "data-catalog-ros2-conversion-unavailable",
-        (c) => {
-            A(c).ros2.conversion.enabled = true;
-        },
-    ],
+    ...["cameraExtraction", "pointCloudExtraction", "conversion"].map(
+        (name): [string, (c: any) => void] => [
+            `data-catalog-ros2-${name}-needs-addon`,
+            (c) => {
+                A(c).enabled = false;
+                A(c).ros2[name].enabled = true;
+            },
+        ]
+    ),
     [
         "data-catalog-ros2-rangeReads-unavailable",
         (c) => {
             A(c).ros2.rangeReads.enabled = true;
+        },
+    ],
+    [
+        "data-catalog-ros2-compute-eusovereign",
+        (c) => {
+            c.env.region = "eusc-de-east-1";
+            A(c).ros2.conversion.enabled = true;
         },
     ],
     [
@@ -529,18 +528,31 @@ describe("validation", () => {
         expect(warn.mock.calls.some(([m]) => /export-controlled/.test(String(m)))).toBe(false);
     });
 
-    test("the Fargate extractor is refused while it is not supported in the release", () => {
+    test("the Fargate extractor cannot be set to true by hand; a compute sub-switch turns it on", () => {
         const set = (vpc: boolean, enabled = true) =>
             resolve((c) => {
                 A(c).enabled = enabled;
                 A(c).catalog.useFargateExtractor = true;
                 c.app.useGlobalVpc.enabled = vpc;
             });
-        const refusal = /useFargateExtractor cannot be true in this release/;
+        const refusal = /useFargateExtractor cannot be set to true by hand/;
         expect(set(true)).toThrow(refusal);
         expect(set(false)).toThrow();
         // The setting is not read while the add-on is off.
         expect(set(false, false)).not.toThrow();
+        // A compute sub-switch derives it, whatever the hand-set value was.
+        for (const hand of [true, false]) {
+            const cfg = resolve((c) => {
+                A(c).catalog.useFargateExtractor = hand;
+                A(c).ros2.conversion.enabled = true;
+                c.app.useGlobalVpc.enabled = true;
+            })();
+            expect(block(cfg).catalog.useFargateExtractor).toBe(true);
+        }
+    });
+
+    test("with every compute sub-switch off the derived value stays false", () => {
+        expect(block(resolve(() => undefined)()).catalog.useFargateExtractor).toBe(false);
     });
 
     test("the lane reports the Fargate extractor as a VPC-requiring feature", () => {
@@ -730,7 +742,7 @@ describe("ConfigBuilder mirror", () => {
     test("every data catalog builder rule is registered", () => {
         const registered = RULES.map((r) => r.id);
         for (const id of ids) expect(registered).toContain(id);
-        expect(new Set(ids).size).toBe(23);
+        expect(new Set(ids).size).toBe(24);
     });
 
     test.each(BUILDER_CASES)(
@@ -812,7 +824,7 @@ describe("core configuration files name no data catalog key", () => {
 });
 
 describe("ROS 2 sub-switches", () => {
-    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion", "rangeReads"];
+    const COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion"];
 
     test("health statistics are on and every compute sub-switch is off by default", () => {
         const ros2 = block(resolve(() => undefined)()).ros2 as any;
@@ -830,13 +842,71 @@ describe("ROS 2 sub-switches", () => {
         expect(ros2.healthStats.enabled).toBe(true);
     });
 
-    test.each(COMPUTE)("%s cannot be switched on in this release", (name) => {
+    test.each(COMPUTE)("%s switches on with the global VPC on and needs that VPC", (name) => {
+        const on = resolve((c) => {
+            c.app.useGlobalVpc.enabled = true;
+            A(c).ros2[name].enabled = true;
+        })();
+        expect((block(on).ros2 as any)[name].enabled).toBe(true);
+        expect(block(on).catalog.useFargateExtractor).toBe(true);
+        expect(addonVpcRequiringFeatures(on)).toContain(`addons.useAssetDataCatalog.ros2.${name}`);
         expect(
             resolve((c) => {
-                c.app.useGlobalVpc.enabled = true;
+                c.app.useGlobalVpc.enabled = false;
                 A(c).ros2[name].enabled = true;
             })
-        ).toThrow(new RegExp(`ros2\\.${name}\\.enabled needs .*useFargateExtractor`));
+        ).toThrow(/VPC/);
+    });
+
+    test.each(COMPUTE)("%s is refused in the EU Sovereign partition", (name) => {
+        // The rest of an eusc configuration has its own requirements, so the check runs on the block alone.
+        const stub: any = JSON.parse(JSON.stringify(commercialTemplate));
+        applyAssetDataCatalogDefaults(stub);
+        stub.env.partition = "aws-eusc";
+        stub.app.addons.useAssetDataCatalog.enabled = true;
+        stub.app.addons.useAssetDataCatalog.ros2[name].enabled = true;
+        expect(() => validateAssetDataCatalogRos2Config(stub)).toThrow(
+            /aws-eusc partition is unverified/
+        );
+        stub.env.partition = "aws";
+        expect(() => validateAssetDataCatalogRos2Config(stub)).not.toThrow();
+    });
+
+    test("range reads cannot be switched on: it has no feature yet, and its caps still validate", () => {
+        for (const enabled of [true]) {
+            for (const addon of [true, false]) {
+                expect(
+                    resolve((c) => {
+                        c.app.useGlobalVpc.enabled = true;
+                        A(c).enabled = addon;
+                        A(c).ros2.rangeReads.enabled = enabled;
+                    })
+                ).toThrow(
+                    /rangeReads\.enabled is true, but rangeReads has no feature in this release/
+                );
+            }
+        }
+        const off = resolve((c) => {
+            A(c).ros2.rangeReads.maxBagBytes = 128 * 1024 ** 3;
+        })();
+        expect(block(off).catalog.useFargateExtractor).toBe(false);
+        expect(
+            resolve((c) => {
+                A(c).ros2.rangeReads.maxBagBytes = 1;
+            })
+        ).toThrow(/rangeReads\.maxBagBytes must be a whole number from/);
+    });
+
+    test("the shipped templates keep every compute sub-switch off, so the batch compute is off", () => {
+        for (const template of [
+            commercialTemplate,
+            govcloudTemplate,
+            eusovereignTemplate,
+        ] as any[]) {
+            const ros2 = template.app.addons.useAssetDataCatalog.ros2;
+            for (const name of [...COMPUTE, "rangeReads"]) expect(ros2[name].enabled).toBe(false);
+            expect(template.app.addons.useAssetDataCatalog.catalog.useFargateExtractor).toBe(false);
+        }
     });
 
     test.each(COMPUTE)("%s on under an add-on that is off is refused", (name) => {
