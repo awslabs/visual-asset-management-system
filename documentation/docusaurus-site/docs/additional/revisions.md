@@ -62,6 +62,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Added:**
 
+-   **Links, saved views and asset overlay for the Time series view.** Copy link puts the settings in the page address, saved views stay in the browser, and a database's page can draw one line per asset. (issue #3182)
 -   **Time series view in the Data Catalog query form.** Server-side time buckets (average, minimum and maximum), one line per group up to 12, zoom that asks for finer buckets, a legend, tooltip, CSV, PNG and SVG export, keyboard operation and a data table. (issue #3182)
 -   **Time buckets in Data Catalog queries.** A `bucket` projection returns the start of each time bucket (a width in the column's unit for an integer time column, or second, minute, hour or day for a timestamp), so minimum, maximum and average per bucket come from the server. (issue #3182)
 -   **One table across many assets.** A Data Catalog database query can name one table (for example `imu`) and read it across every readable asset that holds it, for producers that create one asset per recording. Rows carry `asset_id` and `asset_name`; columns are merged by name; assets with a clashing column type or outside a time range are left out and counted in the answer; the database schema route lists these tables with the number of readable assets that hold each; a table that every readable holder reads in place is refused with the reason `tableNotJoinable` instead of "Unknown table". (issue #3181)
