@@ -352,7 +352,7 @@ def promote_lane(lane, cfg, deadline):
 def _expire_stale_queued(lane, cfg):
     now = int(time.time())
     expired = 0
-    for row in eq.list_queued(_queue(), lane):
+    for row in eq.list_queued(_queue(), lane, attributes=eq.SWEEP_QUEUED_ATTRIBUTES):
         if now - _epoch(row.get("enqueuedAt", "")) <= cfg.max_wait_seconds:
             continue
         main_item = _main_row(row["executionId"], row.get("workflowDatabaseId", ""), row.get("workflowId", ""))
@@ -389,7 +389,7 @@ def _reclaim_slots(lane, now=None):
     are bounded per tick; the window moves each minute so no row is left out of reach."""
     now = int(now if now is not None else time.time())
     reclaimed = 0
-    rows = sorted(eq.list_running(_queue(), lane), key=lambda r: int(r.get("acquiredAt", now)))
+    rows = sorted(eq.list_running(_queue(), lane, attributes=eq.SWEEP_RUNNING_ATTRIBUTES), key=lambda r: int(r.get("acquiredAt", now)))
     rows = [r for r in rows if now - int(r.get("acquiredAt", now)) >= SWEEP_MIN_AGE_SECONDS]
     to_describe = []
     for row in rows:
@@ -412,7 +412,10 @@ def _reclaim_slots(lane, now=None):
             arn = eq.execution_arn_for(row.get("stateMachineArn", ""), execution_id)
         if not arn:
             if status == eq.EXECUTION_STATUS_QUEUED and age > REDRIVE_AFTER_SECONDS and "stateMachineArn" in row:
-                _start(lane, row, execution_id)
+                # The sweep read a projection; a redrive needs the whole row (it still holds its input).
+                full_row = eq.get_run_row(_queue(), lane, execution_id)
+                if full_row:
+                    _start(lane, full_row, execution_id)
             continue
         to_describe.append((execution_id, main_item, arn))
     if len(to_describe) > MAX_SWEEP_DESCRIBES_PER_LANE:
