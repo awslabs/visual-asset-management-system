@@ -159,7 +159,7 @@ describe("ApiBuilder3 follows either switch", () => {
         expect(apiPaths(s).filter((p) => p.startsWith("/audit"))).toEqual([]);
     });
 
-    test("both off builds no ApiBuilder3", () => {
+    test("both off still builds ApiBuilder3, with the core jobs service only", () => {
         const s = synthTemplate("commercial", {
             mutate: (c: any) => {
                 setRegistration(false)(c);
@@ -167,7 +167,15 @@ describe("ApiBuilder3 follows either switch", () => {
             },
             mutateKey: "runtime-buckets-off-audit-off",
         });
-        expect(apiBuilder3Keys(s)).toEqual([]);
+        // ApiBuilder3 is built in every deployment since it holds the core Jobs service.
+        expect(apiBuilder3Keys(s).length).toBeGreaterThan(0);
+        expect(bucketFunctions(s)).toHaveLength(0);
+        expect(
+            s.where(
+                "AWS::Lambda::Function",
+                (r) => r.properties.Handler === "handlers.jobs.jobsService.lambda_handler"
+            )
+        ).toHaveLength(1);
     });
 });
 

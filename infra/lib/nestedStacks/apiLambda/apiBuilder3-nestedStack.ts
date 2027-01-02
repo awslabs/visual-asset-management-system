@@ -7,6 +7,7 @@ import { Construct } from "constructs";
 import { NestedStack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
+import * as lambda from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
@@ -15,6 +16,7 @@ import {
     buildBucketValidationFunction,
     BUCKET_REGISTRATION_ROUTES,
 } from "../../lambdaBuilder/bucketFunctions";
+import { buildJobsService, JOB_ROUTES } from "../../lambdaBuilder/jobsFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
 
@@ -38,7 +40,8 @@ export interface ApiBuilder3NestedStackProps {
 /**
  * ApiBuilder3NestedStack
  *
- * Third backend API nested stack. It holds the audit log search service and its five `/audit`
+ * Third backend API nested stack. It holds the core Jobs service and its `/jobs` routes (every
+ * deployment), the audit log search service and its five `/audit`
  * routes, and the run-time bucket registration service and its `/buckets/register` and
  * `/buckets/{bucketId}` routes, each only when its switch is on. With `useGlobalVpc.useForAllLambdas` on, every function carries a VpcConfig block and a
  * security group, so a template body grows fast, and CloudFormation refuses a change set for a body
@@ -59,10 +62,33 @@ export interface ApiBuilder3NestedStackProps {
  * where a function is built.
  */
 export class ApiBuilder3NestedStack extends NestedStack {
+    /**
+     * The core jobs service. core-stack.ts gives it ADDON_FEATURES_ENABLED: it registers an add-on job kind
+     * only while the kind's switch is listed, and with no variable none is registered.
+     */
+    public readonly jobsService: lambda.Function;
+
     constructor(parent: Construct, name: string, props: ApiBuilder3NestedStackProps) {
         super(parent, name);
 
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
+
+        // The core Jobs framework's service: every deployment, no switch (inert until a kind registers).
+        const jobsService = (this.jobsService = buildJobsService(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        ));
+        for (const route of JOB_ROUTES) {
+            attachFunctionToApi(this, jobsService, {
+                routePath: route.routePath,
+                method: route.method,
+                registry: registry,
+            });
+        }
 
         if (props.auditSearchEnabled) {
             const auditLogService = buildAuditLogService(

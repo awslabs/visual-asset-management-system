@@ -138,6 +138,16 @@ export const ZIP_DOWNLOAD_ASSET_INDEX = "AssetIndex";
 export const AUDIT_LOG_OPEN_QUERIES_INDEX = "OpenQueriesIndex";
 
 /**
+ * Indexes of JobsStorageTable (core Jobs framework): the caller's jobs newest first, and the jobs of
+ * one asset (`databaseId#assetId`). Must equal OWNER_INDEX and SCOPE_INDEX in
+ * backend/backend/common/jobs/store.py.
+ */
+export const JOBS_OWNER_INDEX = "ByOwnerIndex";
+export const JOBS_SCOPE_INDEX = "ByScopeIndex";
+/** Sparse, keys only: a job is in it while it is open. Counts the open-job cap exactly. */
+export const JOBS_OWNER_OPEN_INDEX = "ByOwnerOpenIndex";
+
+/**
  * Top-level auxiliary-bucket prefix of Download as Zip archives. Mirrored as
  * AUXILIARY_PREPARED_DOWNLOADS_PREFIX in backend/backend/common/s3PathPatterns.py.
  */
@@ -265,6 +275,9 @@ export interface storageResources {
         largeObjectCopyJobsStorageTable: dynamodb.Table; // PK jobId; TTL expiresAt; copy jobs + ingestion batch rows of the large object copy engine
         zipDownloadRequestsStorageTable: dynamodb.Table; // PK userId, SK requestId; GSIs UserAssetIndex, AssetIndex; TTL expiresAt; Download as Zip jobs
         auditLogQueriesStorageTable?: dynamodb.Table; // PK queryId; sparse GSI OpenQueriesIndex; TTL expiresAt; audit log search handles. Built whatever app.auditLogging.search.enabled says (reused when search is turned off and on)
+        // Built in StorageResourcesBuilder2 and merged into this object by the core stack, so it is
+        // optional here: PK jobId; GSIs ByOwnerIndex, ByScopeIndex; TTL expiresAt; the core Jobs framework
+        jobsStorageTable?: dynamodb.Table;
         // Compliance tables
         complianceSchemaStorageTable: dynamodb.Table;
         complianceAssetStateStorageTable: dynamodb.Table;

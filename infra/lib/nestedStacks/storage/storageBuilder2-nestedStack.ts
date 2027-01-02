@@ -11,15 +11,21 @@ import * as kms from "aws-cdk-lib/aws-kms";
 import * as Config from "../../../config/config";
 import { suppressCdkNagErrorsByGrantReadWrite } from "../../helper/security";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
-import type { storageResources } from "./storageBuilder-nestedStack";
+import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
+import {
+    JOBS_OWNER_INDEX,
+    JOBS_OWNER_OPEN_INDEX,
+    JOBS_SCOPE_INDEX,
+    type storageResources,
+} from "./storageBuilder-nestedStack";
 import { dynamodbTableDefaultProps } from "./storageTableDefaults";
 
 /**
- * The members of `storageResources.dynamo` that are built in StorageResourcesBuilder2 (none yet).
+ * The members of `storageResources.dynamo` that are built in StorageResourcesBuilder2 (the jobs table).
  * Declare each new table once, in the `storageResources.dynamo` interface, and add its key to this
  * `Pick`, so a consumer reads it from the same object whichever stack built it.
  */
-export type Storage2DynamoTables = Pick<storageResources["dynamo"], never>;
+export type Storage2DynamoTables = Pick<storageResources["dynamo"], "jobsStorageTable">;
 
 /** What StorageResourcesBuilder2 hands back; the core stack merges it into `storageResources`. */
 export interface storage2Resources {
@@ -88,12 +94,47 @@ export class StorageResourcesBuilder2NestedStack extends NestedStack {
             props.config,
             kmsKey
         );
-        void dynamodbDefaultProps;
 
-        // New tables go here (build each with `...dynamodbDefaultProps`), and their names register with
-        // `props.resourceNameRegistry.register({ paramKey, value })` before the ResourceNames stack is
-        // constructed (core-stack.ts builds this stack directly after StorageResourcesBuilder).
-        this.storage2Resources = { dynamo: {} };
+        // The core Jobs framework's table (#3340): one row per job of any registered kind, owned by its
+        // requester. Built in every deployment whatever any feature switch says (the framework is core and
+        // inert until a kind registers), so its name never changes and a retained table is never orphaned.
+        // PK jobId (a time-sortable id); TTL expiresAt (open jobs 30 days, a finished job its kind's
+        // retention); ByOwnerIndex lists a user's jobs newest first, ByScopeIndex lists one asset's jobs
+        // (written only on rows that carry a scopeKey), ByOwnerOpenIndex counts open jobs. Encrypted with the shared CMK when
+        // app.useKmsCmkEncryption is on (dynamodbDefaultProps); RETAIN like every VAMS table, auto-named.
+        const jobsStorageTable = new dynamodb.Table(this, "JobsStorageTable", {
+            ...dynamodbDefaultProps,
+            partitionKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            timeToLiveAttribute: "expiresAt",
+        });
+        jobsStorageTable.addGlobalSecondaryIndex({
+            indexName: JOBS_OWNER_INDEX,
+            partitionKey: { name: "ownerUserId", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
+        jobsStorageTable.addGlobalSecondaryIndex({
+            indexName: JOBS_SCOPE_INDEX,
+            partitionKey: { name: "scopeKey", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.ALL,
+        });
+        // Sparse and keys only: `ownerOpenKey` (`ownerUserId#kind`) is on a row while the job is QUEUED or
+        // RUNNING and removed in the write that ends it, so one read counts a user's open jobs of a kind
+        // exactly (the open-job cap). A keys-only index is not rewritten when a job's content changes.
+        jobsStorageTable.addGlobalSecondaryIndex({
+            indexName: JOBS_OWNER_OPEN_INDEX,
+            partitionKey: { name: "ownerOpenKey", type: dynamodb.AttributeType.STRING },
+            sortKey: { name: "jobId", type: dynamodb.AttributeType.STRING },
+            projectionType: dynamodb.ProjectionType.KEYS_ONLY,
+        });
+        props.resourceNameRegistry.register({
+            paramKey: RESOURCE_PARAM_KEYS.dynamoTables.jobsStorage,
+            value: jobsStorageTable.tableName,
+        });
+
+        // Further new tables go here the same way (`...dynamodbDefaultProps`, then register the name).
+        this.storage2Resources = { dynamo: { jobsStorageTable } };
 
         // Same IAM wildcard-shape suppressions as StorageResourcesBuilder; a no-op while the stack has
         // no grant, and in place for the first table.

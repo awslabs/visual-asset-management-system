@@ -276,6 +276,7 @@ const sidebars: SidebarsConfig = {
                         "api/subscriptions",
                         "api/compliance",
                         "api/audit",
+                        "api/jobs",
                         "api/auth",
                         "api/addon",
                     ],

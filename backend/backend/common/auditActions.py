@@ -26,6 +26,12 @@ from common.apiRoutes import (
     API_AUDIT_QUERIES,
     API_AUDIT_QUERY_BY_ID,
     API_AUDIT_QUERY_EXPORT,
+    API_JOBS,
+    API_JOBS_ALL_USERS,
+    API_JOBS_KINDS,
+    API_JOB_BY_ID,
+    API_JOB_CANCEL,
+    API_JOB_OUTPUT_URL,
     ALL_API_ROUTES,
     API_AMPLIFY_CONFIG,
     API_ARCHIVE_ASSET,
@@ -542,6 +548,18 @@ CORE_AUDIT_ROUTE_ACTIONS: Dict[RouteMethod, AuditSpec] = {
         DELETE: spec("auditQueryStop", "auditQuery"),
     }),
     **route_entries(API_AUDIT_QUERY_EXPORT, {GET: spec("auditQueryExport", "auditQuery", KIND_DOWNLOAD)}),
+    # Jobs (core Jobs framework). Create and cancel are writes; the list, the shared view, the kind
+    # list and a single job are reads that record the request only.
+    **route_entries(API_JOBS, {
+        GET: read("jobList", "job"),
+        POST: spec("jobCreate", "job"),
+    }),
+    **route_entries(API_JOBS_KINDS, {GET: read("jobKindList", "job")}),
+    **route_entries(API_JOBS_ALL_USERS, {GET: read("jobListAllUsers", "job")}),
+    **route_entries(API_JOB_BY_ID, {GET: read("jobGet", "job")}),
+    **route_entries(API_JOB_CANCEL, {POST: spec("jobCancel", "job")}),
+    # An output link is a download: recorded also with recordReads off, naming the job and the output.
+    **route_entries(API_JOB_OUTPUT_URL, {POST: spec("jobOutputUrl", "job", KIND_DOWNLOAD)}),
 }
 
 _HEAD_REASON = "returns object headers only, no content; the GET of the same file is recorded"
