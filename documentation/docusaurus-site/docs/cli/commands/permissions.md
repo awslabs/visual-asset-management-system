@@ -447,6 +447,8 @@ Pre-built templates are available in `documentation/permissionsTemplates/`:
 | `compliance-global-admin.json` | `GLOBAL` compliance schema management, read-only compliance across every database; runs `GLOBAL` workflows (execute route and reads only) so it can save pipeline rules                                            |
 | `audit-reader.json`            | Search and read the audit log groups matching `ALLOWED_GROUPS` (default `.*`); variables `ROLE_NAME` and `ALLOWED_GROUPS`                                                                                          |
 
+A template import creates constraints for the role it names and never edits the constraints a role already holds. A role built from an older Database Admin, Database User, Database Read-Only or Global Read-Only template lacks the favorites constraints (`GET /favorites` and the favorite mark); add them with `vamscli role constraint create` as the upgrade guide section [v2.8.0 and later: permissions for usage metrics and favorites](../../deployment/update-the-solution.md#v280-and-later-permissions-for-usage-metrics-and-favorites) shows, rather than importing the template again.
+
 ### Template JSON format
 
 ```json

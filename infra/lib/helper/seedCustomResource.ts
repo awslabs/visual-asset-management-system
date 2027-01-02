@@ -31,7 +31,7 @@ export const SEED_CUSTOM_RESOURCE_SERVICE_TIMEOUT = Duration.minutes(10);
  * are written only where the row does not exist or carries no listing key yet, so a change to their content
  * does not reach a deployment that already has them, whatever this value is.
  */
-export const AUTH_DEFAULTS_SEED_TIMESTAMP = "2026-12-03T00:00:00.000Z";
+export const AUTH_DEFAULTS_SEED_TIMESTAMP = "2026-12-26T00:00:00.000Z";
 
 /**
  * The time part of the listing key (`userListKey`, `<time>#<userId>`) of the two seeded user-role rows.
