@@ -241,6 +241,8 @@ def get_asset_id_by_name(ctx: click.Context, database_id: str,
         output_warning(f"Asset not found: {asset_name}", json_output)
         return None
         
+    except GlobalInfrastructureError:
+        raise
     except Exception as e:
         output_warning(f"Error searching for asset {asset_name}: {e}", json_output)
         return None
@@ -309,6 +311,8 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
         except click.ClickException as e:
             output_warning(f"glbassetcombine Click exception for {source_name}: {e.message}", json_output)
             return None
+        except GlobalInfrastructureError:
+            raise
         except Exception as e:
             output_warning(f"glbassetcombine failed for {source_name}: {e}", json_output)
             return None
@@ -327,6 +331,8 @@ def download_glb_for_node(ctx: click.Context, api_client: APIClient, database_id
             output_warning(f"No combined_glb_path in result for asset: {source_name}", json_output)
             return None
         
+    except GlobalInfrastructureError:
+        raise
     except Exception as e:
         output_warning(f"Error getting combined GLB for {source_name}: {e}", json_output)
         return None
@@ -541,6 +547,8 @@ def combine_bom_hierarchy_optimized(ctx: click.Context,
         
         return output_path
         
+    except GlobalInfrastructureError:
+        raise
     except Exception as e:
         output_warning(f"Error in optimized BOM combining: {e}", json_output)
         return None
@@ -683,6 +691,8 @@ def bomassemble(ctx, json_file, database_id, local_path, keep_temp_files,
                         output_warning(f"Root node {root_id} returned path but file doesn't exist: {combined_glb}", json_output)
                 else:
                     output_warning(f"Failed to assemble root node {root_id} - returned None", json_output)
+            except GlobalInfrastructureError:
+                raise
             except Exception as e:
                 output_warning(f"Error assembling root node {root_id}: {e}", json_output)
         
