@@ -37,6 +37,8 @@ tools/VamsCLI/
       auth.py                # Login, change-password, forgot-password, logout, status, refresh, set-override, routes (API route listing)
       apiKey.py              # API key management (admin: list/get/create/update/delete) + 'user' sub-group (self-service own keys)
       zip_download.py        # Download as Zip jobs (create, list, get, download, cancel, delete); the archive URL is streamed, never printed (`--verbose` shows it with its signature and token masked)
+      favorites.py           # favorites add|remove|list: the caller's own favorites, gated on FEATURE_USAGEMETRICS (#3146)
+      usage_metrics.py       # 'assets metrics' and 'file metrics' (usage counters), registered on the assets and file groups in main.py (#3146)
       assets.py              # Asset CRUD operations + lifecycle history lookup (history)
       assetsExport.py        # 'assets export' sub-command, registered on the assets group in assets.py
       asset_version.py       # Asset version management (list, get, create, update, archive, unarchive, revert)
@@ -120,7 +122,7 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 bucket, tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, favorites
 ```
 
 The add-on groups are registered from `commands/addon/` (`ADDON_COMMANDS`): `edh` (EDH Workstations). See [Add-on Commands](#add-on-commands).
@@ -142,6 +144,8 @@ Comment and subscription cover the comments and subscriptions APIs:
 -   `comment list|get|add|update|delete` -- every command takes `-d/--database-id` and `-a/--asset-id` (two databases may hold assets with the same asset ID). `list` takes `-v/--asset-version-id` as a query filter; `add` sends the version in the body and reports the `commentId` the API generates; `get`, `update` and `delete` address a comment by its own `-c/--comment-id`
 -   `subscription create|update|delete|unsubscribe|check` -- each takes a required `-d/--database-id`, sent as `databaseId` in the body
 -   `subscription list|create|update|delete|unsubscribe|check` -- every command acts only for the signed-in user: `create` and `unsubscribe` take only the caller's own user ID (`unsubscribe` removes only that entry, through its own route), `list` and `check` show only the caller, and the API refuses `update` and `delete` with 403 for every caller
+
+Favorites and usage metrics (#3103, #3146): `favorites add|remove|list` (`commands/favorites.py`) are gated on `FEATURE_USAGEMETRICS` with `USAGE_METRICS_DISABLED_MESSAGE`. `add` and `remove` are idempotent and report `changed`; a 409 at the per-user cap is `FavoriteLimitError`; a 404 with the body "Not found" (any 404 on `remove` and `list`) means favorites are off on the server although the profile says on, and is `FavoritesDisabledError` (`FAVORITES_UNAVAILABLE_MESSAGE`); with `--include-metrics` a missing `metrics` prints `unavailable`; `list` shows only the caller's own favorites (`--page-size` is the API's `maxItems`, `--max-items` the CLI-side total with `--auto-paginate`). `search assets|files|nlp` take `--downloads-min`/`--downloads-max` (Total Downloads range; keyword search turns them into a `query_string` filter by `_usage_filter_clauses`, natural-language search sends `totalDownloadsMin`/`totalDownloadsMax`), `assets` and `nlp --entity-type asset` take `--last-upload-from`/`--last-upload-to`, `files` and `nlp` take `--include-metrics` (a file hit's `isFavorite` is its asset's star), and `nlp` takes `--favorites-only` (gated on `FEATURE_USAGEMETRICS`; works without OpenSearch). `assets metrics ASSET_ID -d DB` and `file metrics -d DB -a ASSET` (`commands/usage_metrics.py`) read the metrics routes, which deploy with or without the switch, and show `lastBy` only when the API returns it. `--include-metrics` on `database list`, `file list` and `favorites list` sends `includeMetrics=true`; each item carries `metrics`, or `null` when its counter read failed. `download_asset_file`, `download_asset_files_bulk` and `download_asset_preview` take a `download_context` keyword (`standard` is the default and is not sent; `viewer` or `preview`), and the preview fetches of `assets download` send `preview`. `assets list` takes `--favorites-only` (sends `favoritesOnly=true`; refused before any request when `FEATURE_USAGEMETRICS` is off, with `USAGE_METRICS_DISABLED_MESSAGE`) and `--include-metrics` (sends `includeMetrics=true`, not gated: a deployment with the switch off returns no usage keys and the text output says so through `metrics_supported`). Text output shows `Favorite`, `Favorites` and `Usage Metrics`, with `unavailable` for a null value; an empty favorites page with a token says more remain (`tests/test_assets_list_usage.py`). `search assets` takes `--favorites-only` and `--include-metrics`, `search files` takes `--favorites-only` (both refused before any request when `FEATURE_USAGEMETRICS` is off; `tests/test_search_usage_metrics.py`). The download resume flag is not part of this change. The CLI and MCP versions were not rolled: no command, flag or JSON shape the MCP server uses changed.
 
 Zip-download covers the Download as Zip (prepared downloads) API:
 
@@ -1233,6 +1237,7 @@ constant is a gate no command can name, and an extra one names a gate no deploym
 | `FEATURE_ZIPDOWNLOADS`                            | `"ZIPDOWNLOADS"`                  | Download as Zip              |
 | `FEATURE_AUDITLOGSEARCH`                          | `"AUDITLOGSEARCH"`                | Audit Log Search             |
 | `FEATURE_RUNTIMEBUCKETS`                          | `"RUNTIMEBUCKETS"`                | Run-time bucket registration |
+| `FEATURE_USAGEMETRICS`                            | `"USAGEMETRICS"`                  | Usage metrics                |
 | `FEATURE_EDH_WORKSTATIONS` (`addon_constants.py`) | `"EDH_WORKSTATIONS"`              | EDH Workstations add-on      |
 | `FEATURE_EDH_CONTAINERS` (`addon_constants.py`)   | `"EDH_CONTAINERS"`                | EDH container jobs           |
 | `FEATURE_EDH_AMI_RECIPES` (`addon_constants.py`)  | `"EDH_AMI_RECIPES"`               | EDH AMI recipe builds        |

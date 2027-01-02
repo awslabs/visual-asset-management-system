@@ -60,8 +60,10 @@ The core groups are registered in `main.py` via `cli.add_command()`:
 setup, auth, assets, asset-version, asset-links, file, profile, database,
 bucket, tag, tag-type, metadata, metadata-schema, comment, subscription, features,
 search, sync, workflow, pipeline, execution, industry, user, role, api-key,
-zip-download, compliance, audit
+zip-download, compliance, audit, favorites
 ```
+
+`favorites` (`add`, `remove`, `list`) manages the caller's own favorites and is gated on `FEATURE_USAGEMETRICS`; `assets metrics` and `file metrics` (module `commands/usage_metrics.py`, registered on the `assets` and `file` groups in `main.py`) read the usage counters. The three download methods of `APIClient` take a `download_context` keyword (`standard`, not sent, `viewer`, `preview`).
 
 `zip-download` (`create`, `list`, `get`, `download`, `cancel`, `delete`) drives the Download as Zip API. It is
 gated on `FEATURE_ZIPDOWNLOADS` from the profile's feature switches first and the API's 404 body second, and

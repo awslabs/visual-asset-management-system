@@ -55,13 +55,18 @@ vamscli assets list [OPTIONS]
 | `--max-items`         | INTEGER | No       | Maximum total items (only with `--auto-paginate`) |
 | `--starting-token`    | TEXT    | No       | Token for manual pagination                       |
 | `--auto-paginate`     | Flag    | No       | Automatically fetch all items                     |
+| `--favorites-only`    | Flag    | No       | List only your own favorite assets                |
+| `--include-metrics`   | Flag    | No       | Add usage counters, your star and favorite count  |
 | `--json-output`       | Flag    | No       | Output raw JSON response                          |
 
 ```bash
 vamscli assets list -d my-database
 vamscli assets list -d my-database --auto-paginate --json-output
 vamscli assets list -d my-database --show-archived
+vamscli assets list --favorites-only --include-metrics
 ```
+
+`--favorites-only` lists only your own favorites that you can read (with `-d`, only that database's) and needs the deployment's `USAGEMETRICS` feature switch. Favorites come back in database, then asset ID order. A page can be short, or even empty, while a next token is shown, because favorites you can no longer read are left out; `--auto-paginate` follows the tokens for you. `--include-metrics` adds each asset's usage counters, whether you starred it and how many users did; a value shown as `unavailable` could not be read and is not zero. Without the switch, `--include-metrics` adds nothing. See [Favorites](favorites.md).
 
 ---
 
@@ -516,9 +521,32 @@ A `--tree-view` listing walks at most 100 levels and 10,000 assets. When it reac
 
 ---
 
+## assets metrics
+
+Show the usage counters of an asset: downloads (`dl`), viewer downloads (`dlViewer`), uploads (`ul`), workflow runs (`wf`) and favorites (`fav`). Each metric has a count, the number of files delivered where the metric counts files, and the time it last happened. The last user is shown only when you may also edit the asset. An asset with no recorded activity shows zero counts. You need read access to the asset; an asset you cannot read gives the same "not found" error as a missing one. For the per-file counters see `file metrics` in [File Commands](files.md). The asset is a positional argument here, as in the other `assets` commands (`assets get`, `assets archive`), and a `-a`/`--asset` option in `file metrics`, as in the other `file` commands.
+When the deployment has usage metrics turned off (`app.usageMetrics.enabled` false), the API answers "Not found" and the command stops with "Usage Metrics Unavailable" and the setting to check, not with an asset-not-found message. The same applies to `vamscli file metrics`.
+
+```bash
+vamscli assets metrics ASSET_ID [OPTIONS]
+```
+
+| Option             | Type | Required | Description                      |
+| ------------------ | ---- | -------- | -------------------------------- |
+| `ASSET_ID`         | TEXT | Yes      | Asset ID (argument)              |
+| `-d`, `--database` | TEXT | Yes      | Database ID containing the asset |
+| `--json-output`    | FLAG | No       | Output raw JSON response         |
+
+```bash
+vamscli assets metrics my-asset -d my-db
+vamscli assets metrics my-asset -d my-db --json-output
+```
+
+---
+
 ## Related Pages
 
 -   [File Commands](files.md)
+-   [Favorites Commands](favorites.md)
 -   [Metadata Commands](metadata.md)
 -   [Database Commands](database.md)
 -   [Search Commands](search.md)

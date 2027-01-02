@@ -24,6 +24,16 @@ from common.deployTimeValues import DeployTimeKeys, resolve_together
 from common.databaseAccess import DatabaseAccessManager  # noqa: F401 -- the search routes' pre-filter, also addressed as handlers.osSemanticSearch.search.DatabaseAccessManager
 from common.apiRoutes import API_SEARCH, API_SEARCH_SIMPLE
 from common.validators import validate
+from common.usageMetrics import usage_metrics_enabled
+from common.usageMetricsIndex import field_names as usage_field_names, all_field_names as all_usage_field_names
+from common.usageMetricsRegistry import ENTITY_ASSET, ENTITY_FILE
+from common.searchUsage import (
+    FavoritesUnavailable,
+    add_filter,
+    caller_favorite_assets,
+    favorites_filter_clause,
+    mark_favorite_hits,
+)
 from common.searchTerms import (
     MAX_SEARCH_TERMS, TOO_MANY_TERMS_MESSAGE, distinct_words, request_fields_sent, validate_query_clauses, keyword_contains_clauses, parse_search_terms,
     value_copy_contains_clause,
@@ -524,7 +534,7 @@ class FieldClassifier:
         'date_asset_version_createdate', 'str_asset_version_comment',
         'bool_has_asset_children', 'bool_has_asset_parents', 'bool_has_assets_related',
         'bool_archived', 'str_rectype', '_id', '_score'
-    }
+    } | set(usage_field_names(ENTITY_ASSET))
     
     # Core fields for file index
     FILE_CORE_FIELDS = {
@@ -532,7 +542,7 @@ class FieldClassifier:
         'str_bucketname', 'str_bucketprefix', 'str_fileext', 'date_lastmodified',
         'num_filesize', 'str_etag', 'str_s3_version_id', 'bool_archived',
         'list_tags', 'str_rectype', '_id', '_score'
-    }
+    } | set(usage_field_names(ENTITY_FILE))
     
     EXCLUDED_PREFIXES = ['VAMS_', '_']  # Skip these entirely
     METADATA_PREFIX = 'MD_'  # Metadata fields prefix (both asset and file)
@@ -998,6 +1008,27 @@ SORT_TIEBREAKER_FIELDS = {
     ASSET_INDEX: ("str_databaseid.keyword", "str_assetid.keyword", "bool_archived"),
     FILE_INDEX: ("str_databaseid.keyword", "str_assetid.keyword", "bool_archived", "str_key.keyword"),
 }
+
+
+_USAGE_FIELDS = frozenset(all_usage_field_names())
+
+
+def usage_sort_entry(item: Any) -> Any:
+    """A sort entry on a usage field with `missing: _last` and an `unmapped_type`; any other entry unchanged."""
+    if isinstance(item, str):
+        if item not in _USAGE_FIELDS:
+            return item
+        field, config = item, {"order": "asc"}
+    elif isinstance(item, dict) and len(item) == 1:
+        field, config = next(iter(item.items()))
+        if field not in _USAGE_FIELDS:
+            return item
+        config = dict(config) if isinstance(config, dict) else {"order": str(config)}
+    else:
+        return item
+    config.setdefault("missing", "_last")
+    config.setdefault("unmapped_type", "date" if field.startswith("date_") else "long")
+    return {field: config}
 
 
 def with_unique_tiebreaker(sort: List[Any], index_type: str) -> List[Any]:
@@ -1661,6 +1692,14 @@ class DualIndexQueryBuilder:
         # Build file query
         file_query = self._build_index_query(request, accessible_databases, "file")
 
+        # Only the caller's own favorites (#3103), read now from the favorites table; never stored per user
+        # in the index. The authorization filters below still apply on top.
+        if getattr(request, "favoritesOnly", False):
+            pairs = caller_favorite_assets(claims_and_roles["tokens"][0])
+            clause = favorites_filter_clause(pairs)
+            asset_query = add_filter(asset_query, clause)
+            file_query = add_filter(file_query, clause)
+
         # Restrict both to the caller's asset permissions (read by the handler and the processor)
         asset_query, file_query, self.authz_filters, self.fallback_queries = apply_search_authz_filters(
             asset_query, file_query, claims_and_roles
@@ -2047,6 +2086,10 @@ class DualIndexQueryBuilder:
         if not sanitized_sort:
             logger.info(f"[Sort] No valid sort items, using default _score")
             sanitized_sort = ["_score"]
+
+        # A usage counter (#3103) sorts assets without activity last, and an asset-only field (num_um_fav_count)
+        # sorts the file index as if absent instead of failing it.
+        sanitized_sort = [usage_sort_entry(item) for item in sanitized_sort]
 
         # A unique last key, so pages cut from separate requests neither repeat nor skip a record
         sanitized_sort = with_unique_tiebreaker(sanitized_sort, index_type)
@@ -3051,6 +3094,16 @@ def _log_search(event: Dict[str, Any], request_model: Any, processed_response: A
                request_parameters=_search_request_parameters(request_model))
 
 
+def attach_favorite_flags(processed_response: Any, user_id: str) -> None:
+    """Set `isFavorite` on the asset hits of a processed search page (includeMetrics, #3103)."""
+    hit_models = list(getattr(getattr(processed_response, "hits", None), "hits", None) or [])
+    hit_dicts = [model.dict(by_alias=True) for model in hit_models]
+    mark_favorite_hits(hit_dicts, user_id)
+    for model, hit in zip(hit_models, hit_dicts):
+        if "isFavorite" in hit:
+            setattr(model, "isFavorite", hit["isFavorite"])
+
+
 def handle_post_request(event: Dict[str, Any], search_manager: DualIndexSearchManager, 
                        query_builder: DualIndexQueryBuilder, response_processor: DualIndexResponseProcessor,
                        claims_and_roles: Dict[str, Any],
@@ -3084,6 +3137,10 @@ def handle_post_request(event: Dict[str, Any], search_manager: DualIndexSearchMa
         
         # Parse and validate request model
         request_model = parse(body, model=SearchRequestModel)
+
+        # Favorites live behind the usage metrics switch (#3103), as the favorites routes do.
+        if request_model.favoritesOnly and not usage_metrics_enabled():
+            return general_error(status_code=404, body={'message': 'Not found'}, event=event)
         
         # The per-hit checks record an audit entry for each refused hit; they are written together
         # when the search ends rather than one CloudWatch call per hit
@@ -3104,6 +3161,9 @@ def handle_post_request(event: Dict[str, Any], search_manager: DualIndexSearchMa
                 checks_cut_short=checks_cut_short
             )
 
+        if request_model.includeMetrics and usage_metrics_enabled():
+            attach_favorite_flags(processed_response, claims_and_roles["tokens"][0])
+
         _log_search(event, request_model, processed_response)
         # by_alias so `_shards` serializes under the OpenSearch key rather than the
         # pydantic-legal field name it has to be declared with.
@@ -3115,6 +3175,10 @@ def handle_post_request(event: Dict[str, Any], search_manager: DualIndexSearchMa
     except VAMSGeneralErrorResponse as v:
         logger.exception(f"VAMS error: {v}")
         return general_error(body={'message': str(v)}, event=event)
+    except FavoritesUnavailable as e:
+        # The caller's favorites could not be read: an error, never an empty favorites result.
+        logger.exception(f"Favorites read failed for a favoritesOnly search ({e})")
+        return internal_error(event=event)
     except Exception as e:
         logger.exception(f"Error handling POST request: {e}")
         return internal_error(event=event)

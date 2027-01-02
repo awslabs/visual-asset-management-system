@@ -65,6 +65,41 @@ export const getValueCopyProperties = (indexType: "asset" | "file") => ({
         : {}),
 });
 
+/**
+ * Usage counter fields (#3103), the names backend `common/usageMetricsIndex.field_specs` derives from the
+ * metric registry (`backend/tests/common/test_usageMetricsIndex.py` fails when the two drift). Counts are
+ * long; last times are dates in the format the counter rows store (ISO 8601 with milliseconds and `Z`), which
+ * the dynamic `date_*` template would refuse. The last actor is never indexed. Added to a new index with its
+ * schema and to an existing one by putMapping on every deploy (new fields only, so no reindex is needed).
+ */
+const USAGE_DATE_FORMAT = "strict_date_optional_time||epoch_millis";
+const USAGE_ASSET_COUNTS = [
+    "num_um_dl_count",
+    "num_um_dl_filecount",
+    "num_um_dlviewer_count",
+    "num_um_dlviewer_filecount",
+    "num_um_ul_count",
+    "num_um_wf_count",
+    "num_um_fav_count",
+];
+const USAGE_ASSET_DATES = [
+    "date_um_dl_last",
+    "date_um_dlviewer_last",
+    "date_um_ul_last",
+    "date_um_wf_last",
+];
+const USAGE_FILE_COUNTS = ["num_um_dl_count", "num_um_dlviewer_count"];
+const USAGE_FILE_DATES = ["date_um_dl_last", "date_um_dlviewer_last"];
+
+export const getUsageMetricsProperties = (indexType: "asset" | "file") => {
+    const counts = indexType === "asset" ? USAGE_ASSET_COUNTS : USAGE_FILE_COUNTS;
+    const dates = indexType === "asset" ? USAGE_ASSET_DATES : USAGE_FILE_DATES;
+    const properties: Record<string, { type: string; format?: string }> = {};
+    for (const name of counts) properties[name] = { type: "long" };
+    for (const name of dates) properties[name] = { type: "date", format: USAGE_DATE_FORMAT };
+    return properties;
+};
+
 const getDualIndexMappingSchema = (
     indexType: "asset" | "file",
     numberOfReplicas: number,
@@ -140,6 +175,7 @@ const getDualIndexMappingSchema = (
                     type: "geo_shape",
                 },
                 ...getValueCopyProperties(indexType),
+                ...getUsageMetricsProperties(indexType),
             } as any,
         },
         settings: {
@@ -430,7 +466,10 @@ export const handler: Handler = async function (event: any) {
                     await client.indices.putMapping({
                         index: indexInfo.name,
                         body: {
-                            properties: getValueCopyProperties(indexInfo.type as "asset" | "file"),
+                            properties: {
+                                ...getValueCopyProperties(indexInfo.type as "asset" | "file"),
+                                ...getUsageMetricsProperties(indexInfo.type as "asset" | "file"),
+                            },
                         } as any,
                     });
                     mappingNote = "; value-copy fields ensured";

@@ -24,6 +24,7 @@ The following options appear on nearly every command and are not repeated in ind
 | `bucket`                                                                         | List bucket registrations; register, update, set up, validate, enable, disable and delete buckets added at run time | [Bucket](commands/bucket.md)                                            |
 | `assets`, `asset-version`, `asset-links`, `assets export`, `assets download`     | Asset CRUD, version management, relationship links, export, and download                                            | [Assets](commands/assets.md)                                            |
 | `zip-download`                                                                   | Create, list, get, download, cancel, and delete background zip, tar, and tar.gz archives                            | [Zip Downloads](commands/zip-downloads.md)                              |
+| `favorites`                                                                      | Add, remove and list your favorite assets                                                                           | [Favorites](commands/favorites.md)                                      |
 | `file`                                                                           | Upload, list, info, create-folder, move, copy, archive, unarchive, delete, revert, set-primary                      | [Files](commands/files.md)                                              |
 | `sync file`                                                                      | Push/pull directory synchronization with an asset, transferring only changed files                                  | [Sync](commands/sync.md)                                                |
 | `tag`, `tag-type`                                                                | Tag and tag type management for asset categorization                                                                | [Tags](commands/tags.md)                                                |
@@ -83,6 +84,16 @@ vamscli zip-download list
 vamscli zip-download download -d my-db -a my-asset -r <requestId> --output ./asset.zip
 ```
 
+### Favorites and Usage Metrics
+
+```bash
+vamscli favorites add -d my-db -a my-asset
+vamscli favorites list --include-metrics
+vamscli assets list --favorites-only --include-metrics
+vamscli assets metrics my-asset -d my-db
+vamscli file metrics -d my-db -a my-asset
+```
+
 ### Directory Synchronization
 
 ```bash
@@ -96,6 +107,8 @@ vamscli sync file pull ./models -d my-db -a my-asset --allow-modify
 ```bash
 vamscli search simple -q "training" --entity-types asset
 vamscli search nlp -q "rusty pipe near the north tank"
+vamscli search nlp -q "pump" --favorites-only --include-metrics --downloads-min 5
+vamscli search assets --downloads-max 10 --last-upload-from 2026-12-01
 vamscli metadata asset list -d my-db -a my-asset
 vamscli metadata-schema list -d my-database -e assetMetadata
 ```

@@ -1528,7 +1528,7 @@ class TestAssetDownloadCommand:
             assert '✓ Download completed successfully!' in result.output
             
             # Verify API call
-            mocks['api_client'].download_asset_preview.assert_called_once_with('test-database', 'test-asset')
+            mocks['api_client'].download_asset_preview.assert_called_once_with('test-database', 'test-asset', download_context='preview')
     
     @patch('vamscli.commands.assets.asyncio.run', new_callable=CoroutineClosingMock)
     def test_download_with_file_previews(self, mock_asyncio_run, cli_runner, assets_command_mocks):
@@ -1858,6 +1858,9 @@ class TestAssetDownloadCommand:
             assert result.exit_code == 0
             assert '✓ Shareable links generated successfully!' in result.output
             assert 'asset_preview' in result.output
+            # The shareable-link path sends the preview context too (an asset preview is never counted)
+            mocks['api_client'].download_asset_preview.assert_called_once_with(
+                'test-database', 'test-asset', download_context='preview')
     
     def test_download_missing_local_path(self, cli_runner, assets_command_mocks):
         """Test download command without local path for actual download."""
