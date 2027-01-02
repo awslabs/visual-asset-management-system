@@ -146,6 +146,20 @@ describe("status header", () => {
         ).toBeTruthy();
     });
 
+    test("the failure detail shows as text: the count of objects, no name", () => {
+        const detail =
+            "3 objects in the asset's .vams-catalog/ folder are not catalog files. Remove them; the next run or a reprocess recovers the asset.";
+        seed({
+            catalogStatus: "failed",
+            failureReason: "DataCatalogFolderConflict",
+            failureDetail: detail,
+        });
+        const { container } = renderTab();
+        const shown = screen.getByTestId("data-catalog-failure-detail");
+        expect(shown.textContent).toBe(detail);
+        expect(container.querySelector("img")).toBeNull();
+    });
+
     test("an unknown failure code gets the generic text", () => {
         seed({ catalogStatus: "failed", failureReason: "Whatever" });
         renderTab();

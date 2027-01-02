@@ -165,12 +165,14 @@ describe("the prune function", () => {
             for (const resource of st.resources)
                 expect(resource).toMatch(/\/\*\/\.vams-catalog\/\*$/);
         }
-        // DynamoDB: exact calls, no stream, no write beyond UpdateItem.
+        // DynamoDB: exact calls, no stream, no write beyond UpdateItem and the conditional DeleteItem of a dropped
+        // table's row and of a `DROPPED#` record (state table only; no PutItem, no BatchWriteItem).
         const dynamo = statements
             .flatMap((st) => st.actions)
             .filter((a) => a.startsWith("dynamodb:"));
         expect(dynamo.sort()).toEqual(
             [
+                "dynamodb:DeleteItem",
                 "dynamodb:GetItem",
                 "dynamodb:GetItem",
                 "dynamodb:Query",

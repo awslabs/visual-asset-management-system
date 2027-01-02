@@ -52,7 +52,8 @@ def register(
     @tool_result
     def get_asset_data_catalog_status(database_id: str, asset_id: str) -> Dict[str, Any]:
         """Use to see whether an asset's data catalog is built and current. Returns `catalogStatus`
-        (notEnabled, building, ready, deregistered, failed), `failureReason`, the last build's
+        (notEnabled, building, ready, deregistered, failed), `failureReason` and, when the pipeline recorded one, `failureDetail` (plain text naming the cause; for a
+        folder conflict how many objects in the asset's .vams-catalog/ folder are not catalog files, never their names), the last build's
         `lastCatalogCompletedAt` and the asset's `tables`. When the catalog is ready but only `file_index` exists,
         `noTableReason` says why: `dataFilesAtAssetRoot` (with `rootDataFileCount`; a root file never forms a
         table, so move the files to a folder under the asset), `dataFilesSkipped` (with `folderDataFileCount`; the

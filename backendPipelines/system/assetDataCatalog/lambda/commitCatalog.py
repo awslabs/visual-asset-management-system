@@ -178,6 +178,13 @@ def _aux_key(uri: str) -> str:
     return key
 
 
+def tables_left_schema(table_rows: Dict[str, Any], declared: Set[str], handled: Set[str]) -> List[str]:
+    """The committed tables the run's schema no longer declares, sorted: each has a ``TABLE#`` row but is neither
+    declared nor already written or deregistered by this run. ``file_index`` always stays."""
+    return sorted(name for name in table_rows
+                  if name not in declared and name not in handled and name != catalogLayout.FILE_INDEX_TABLE)
+
+
 def _read_planning_document(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     uri = (state.get("schema") or {}).get("documentS3Key") or ""
     if not uri:
@@ -272,6 +279,9 @@ class _Commit:
         self.in_place_registered: Dict[str, Optional[Dict[str, Any]]] = {}
         # The tables of the planning document: an earlier invocation that crashed may have registered any of them.
         self.declared: Set[str] = set()
+        self.document_read = False
+        # Committed tables the planning document no longer declares: their rows and Glue tables go with the commit.
+        self.tables_left_schema: List[str] = []
         self.in_place_names: Set[str] = set()
         self.registered_names: Set[str] = set()
         self.swap_time = int(time.time())
@@ -359,6 +369,20 @@ class _Commit:
     def _send_cleanup(self) -> None:
         delayedCleanup.send_delete_superseded(sqs, ASSET_SYNC_QUEUE_URL, self.database_id, self.asset_id,
                                               self.swap_time, MAX_QUERY_RUNTIME_SECONDS)
+
+    def _send_continuation(self, counts: Dict[str, Any]) -> None:
+        """A run that planned its item cap and left files for a later run asks for the next run now, so the index
+        and tables converge without waiting for the reconcile sweep. Only a run that committed at least one file
+        asks, so a run whose files all fail ends the chain; the sweep still holds the ``coverageCheckDue`` mark."""
+        left = int(counts.get("leftForLaterRun", 0) or 0)
+        progress = sum(int(counts.get(name, 0) or 0) for name in ("extracted", "reused", "checked", "indexOnly"))
+        if left <= 0 or progress <= 0:
+            return
+        try:
+            delayedCleanup.send_continue_run(sqs, ASSET_SYNC_QUEUE_URL, self.database_id, self.asset_id, left)
+        except Exception as error:
+            logger.warning("The continuation message was not sent; the sweep continues the asset",
+                           errorType=type(error).__name__)
 
     # -- the run -----------------------------------------------------------------------------------------------
     def execute(self) -> Dict[str, Any]:
@@ -466,6 +490,8 @@ class _Commit:
         generation = int(record.get("generation", 0))
         decls = {table["name"]: table for table in (document or {}).get("tables") or []}
         self.declared = set(decls)
+        # Only a run that read its planning document knows which tables the schema still declares.
+        self.document_read = isinstance((document or {}).get("tables"), list)
         self.in_place_names = {name for name, decl in decls.items() if decl.get("source") != "extract"}
         no_change = self._no_change(kept, tables_to_deregister, schema, record, hint_refresh)
         plan: Optional[catalogCommit.CommitPlan] = None
@@ -532,7 +558,8 @@ class _Commit:
         intent = {"outcome": OUTCOME_NO_CHANGE if no_change else OUTCOME_COMMITTED, "generationBefore": generation,
                   "tables": tables, "counts": counts, "writes": writes, "skipped": skips, "rows": asdict(rows),
                   "swapTime": self.swap_time, "reason": reason,
-                  "deleteTables": [t["table"] for t in tables if t["action"] == guardedCommit.ACTION_DEREGISTERED]}
+                  "deleteTables": [t["table"] for t in tables if t["action"] == guardedCommit.ACTION_DEREGISTERED]
+                  + list(self.tables_left_schema)}
         intent["appendTables"] = sorted(entry["table"] for entry in plan.tables if entry["path"] == "append") \
             if plan else []
         intent["before"] = self._before(record, index, updates, remove, rows, tables)
@@ -842,7 +869,13 @@ class _Commit:
                 index_row["supersededLocations"] = index_superseded
             rows.table_rows.append(index_row)
         deregistered = [e["table"] for e in entries if e["action"] == guardedCommit.ACTION_DEREGISTERED]
-        rows.deregistered_tables = deregistered
+        self.tables_left_schema = (
+            tables_left_schema(self.table_rows, self.declared, {r["recordKey"][len("TABLE#"):] for r in rows.table_rows}
+                               | set(deregistered))
+            if plan is not None and self.document_read else [])
+        # A table the schema no longer declares (a re-inference that kept fewer tables, the table limit, a folder that
+        # left the schema) loses its TABLE# row and its Glue table with this commit; it is no failure of the run.
+        rows.deregistered_tables = deregistered + self.tables_left_schema
         if (self.state.get("relativeFileKey") or "/") != "/":
             digest = hashlib.sha1(self.state["relativeFileKey"].encode("utf-8")).hexdigest()  # nosec B324 - a key
             rows.reprocess_record_keys.append("REPROCESS#" + digest)
@@ -866,6 +899,8 @@ class _Commit:
                 updates["failureReason"] = reason
             elif "failureReason" in record:
                 remove.append("failureReason")
+            if "failureDetail" in record:
+                remove.append("failureDetail")  # the text belongs to the earlier failure
             overflow = dict(plan.failed_overflow) if plan else {}
             if overflow:
                 updates["failedFilesUncounted"] = overflow
@@ -875,6 +910,8 @@ class _Commit:
             # A run that raised an unhandled error recorded the generic code and committed nothing; a run that finds
             # nothing to change is the success that returns the asset to ready. Any other code stays.
             remove.append("failureReason")
+            if "failureDetail" in record:
+                remove.append("failureDetail")
         if counts.get("skippedClaimed", 0) > 0 or counts.get("leftForLaterRun", 0) > 0:
             updates["coverageCheckDue"] = True
         if record.get("pendingWholeAssetRunId") == self.run_id:
@@ -1071,6 +1108,8 @@ class _Commit:
             except Exception as error:
                 cleanup_queued = False
                 logger.warning("The delayed cleanup message was not sent", errorType=type(error).__name__)
+        if intent["outcome"] == OUTCOME_COMMITTED:
+            self._send_continuation(intent.get("counts") or {})
         outcome = intent["outcome"]
         generation_before = int(intent["generationBefore"])
         generation_after = int((record or {}).get("generation", generation_before + 1))

@@ -181,7 +181,25 @@ def test_a_cleared_conflict_removes_the_failure_reason(enable):
     enable.script.listing = [page(ROOT + "raw/x.csv")]
     assert enable.module.reconcile_asset("db1", "a1") == "launched"
     record = enable.record()
-    assert "failureReason" not in record and record["generation"] == 1
+    assert "failureReason" not in record and "failureDetail" not in record and record["generation"] == 1
+
+
+def test_a_conflict_records_the_count_of_items_and_no_name_as_the_failure_detail(enable):
+    enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict", None, 8)
+    assert enable.module.reconcile_asset("db1", "a1") == "preflightFailed"
+    detail = enable.record()["failureDetail"]
+    assert detail.startswith("8 objects in the asset's .vams-catalog/ folder are not catalog files.")
+    assert "f0.txt" not in detail and ".txt" not in detail
+    # The same refusal again leaves the record as it is; another refusal replaces the text.
+    enable.module.reconcile_asset("db1", "a1")
+    assert enable.record()["failureDetail"] == detail
+    enable.module.run_preflight.return_value = PreflightResult(False, "catalogFolderConflict", None, 1)
+    enable.module.reconcile_asset("db1", "a1")
+    assert enable.record()["failureDetail"].startswith("1 object in the asset's .vams-catalog/ folder is not a catalog file.")
+    enable.module.run_preflight.return_value = PreflightResult(True, None)
+    enable.script.listing = [page(ROOT + "raw/x.csv")]
+    enable.module.reconcile_asset("db1", "a1")
+    assert "failureDetail" not in enable.record()
 
 
 def test_preflight_validator_is_the_backend_schema_parser(enable):

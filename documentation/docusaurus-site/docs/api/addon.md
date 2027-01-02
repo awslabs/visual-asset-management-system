@@ -1339,6 +1339,8 @@ Error bodies that carry a `code` use these UPPER_SNAKE values:
 
 The remaining codes belong to the query routes. The 409 answer is the one core answer for a disconnected bucket, `{"message": "The storage bucket of this asset is not connected to this deployment. ..."}`, returned by the asset schema and reprocess routes after the object-tier check and before any bucket read or write. The status and database schema routes read no bucket and keep answering for such an asset.
 
+`failureDetail` is set only next to a `failureReason`. It is plain text of at most 1,000 characters that names the cause; for `DataCatalogFolderConflict` it states how many objects in the asset's `.vams-catalog/` folder are not catalog files (`N objects in the asset's .vams-catalog/ folder are not catalog files`, `At least N objects` for a very large folder). It never contains an object name, or the name of another asset, bucket or account. To find the objects, list the asset's files and look in `.vams-catalog/`. A client shows the text as text and never as markup.
+
 The `failureReason` of the status route is a catalog pipeline code, never a `code`: `AssetNotSetForDataCatalog`, `DataCatalogFolderConflict`, `DataCatalogSchemaIncompatible`, `DataCatalogBucketKeyNotConfigured`, `DataCatalogAssetLocationNotSupported`, `DataCatalogCommitConflict`, `DataCatalogCommitFailed`, `DataCatalogAssetBucketCrossRegion`, `DataCatalogAssetBucketNotVersioned`, `DataCatalogTemplateValueInvalid`, `DataCatalogTableRegistrationFailed`, `DataCatalogGlueCatalogAccessDenied`, `DataCatalogAssetLocationShared` and `DataCatalogRunFailed`. `DataCatalogRunFailed` is the generic code of a run that ended on an error no step recorded (an unhandled failure): the asset shows `failed`, not `building`, until a later run commits or finds nothing to change.
 
 ### GET /addon/data-catalog/database/{databaseId}/assets/{assetId}/status
@@ -1358,6 +1360,7 @@ Needs `GET` on the asset. Always answers `200` for such a caller, including when
     "lastCatalogCompletedAt": "2026-11-07T12:00:00Z",
     "tables": [{ "table": "file_index", "source": "extract" }],
     "failureReason": null,
+    "failureDetail": null,
     "noTableReason": "dataFilesAtAssetRoot",
     "rootDataFileCount": 2,
     "folderDataFileCount": null

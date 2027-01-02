@@ -26,7 +26,7 @@ Assets in VAMS are organized into databases. If your administrator has already c
 
 4. Select **Create Database**.
 
-![Database listing page with databases](/img/database_page_20261109_v2.7.png)
+![A row of the Databases table, with the Compliance and Data Catalog links under the database name](/img/database_page_20261109_v2.7.png)
 
 :::tip
 Choose a descriptive database name that reflects the type of assets it will contain, such as `building-models` or `site-scans-2024`. The name becomes part of asset URLs and cannot be changed later.

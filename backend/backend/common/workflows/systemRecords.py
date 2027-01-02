@@ -61,7 +61,12 @@ _TEMPLATE_STORED_DEFAULTS = {
 }
 
 # A system workflow's trigger: the locked fields. `enabled` is free.
-TRIGGER_LOCKED_FIELDS = ("inputFileFilters", "defaultTemplateIds")
+# `excludeAssetCapabilities` is deploy-owned like the rest: an add-on contributes it to the shipped
+# triggers while its feature is on (the importer, which is exempt from this lock, re-asserts it each
+# deploy), and no API caller edits it.
+TRIGGER_LOCKED_FIELDS = ("inputFileFilters", "defaultTemplateIds", "excludeAssetCapabilities")
+# The locked trigger fields whose value is a list rather than a mapping.
+_TRIGGER_LIST_FIELDS = frozenset({"excludeAssetCapabilities"})
 
 
 def is_system_record(record) -> bool:
@@ -181,12 +186,14 @@ def _pattern_list(value):
     return [str(value)] if value else []
 
 
-def _normalized_trigger_config(input_file_filters, default_template_ids):
+def _normalized_trigger_config(input_file_filters, default_template_ids, exclude_asset_capabilities=None):
     """The comparable form of a trigger's locked fields: the shape build_file_upload_trigger_config
-    stores, with a missing allow/exclude read as empty and the pattern lists order-insensitive."""
+    stores, with a missing allow/exclude read as empty and the pattern lists order-insensitive. An
+    absent and an empty exclusion list compare equal, as they store the same."""
     config = build_file_upload_trigger_config(
         input_file_filters=dict(input_file_filters or {}) or None,
-        default_template_ids=dict(default_template_ids or {}) or None)
+        default_template_ids=dict(default_template_ids or {}) or None,
+        exclude_asset_capabilities=exclude_asset_capabilities)
     filters = config["inputFileFilters"]
     return {
         "inputFileFilters": {
@@ -194,6 +201,7 @@ def _normalized_trigger_config(input_file_filters, default_template_ids):
             "exclude": _pattern_list(filters.get("exclude")),
         },
         "defaultTemplateIds": dict(config["defaultTemplateIds"]),
+        "excludeAssetCapabilities": sorted(str(i) for i in config.get("excludeAssetCapabilities", [])),
     }
 
 
@@ -203,21 +211,25 @@ def trigger_locked_field_changed(raw_body, stored_config) -> Optional[str]:
     Reads the RAW request body: the request model defaults an absent field to an empty mapping, and an
     absent field here means "keep the stored value", not "blank it". A supplied field is compared with
     the stored triggerConfig after both are normalised the way the store writes them, so a client that
-    re-sends the stored trigger with only `enabled` flipped compares equal. A supplied value that is not
-    a mapping is a change (the request model rejects it as well)."""
+    re-sends the stored trigger with only `enabled` flipped compares equal. A supplied value of the wrong
+    type (not a mapping, or for a list field not a list) is a change (the request model rejects it as
+    well)."""
     body = raw_body or {}
     stored = stored_config or {}
     supplied = {}
     for field in TRIGGER_LOCKED_FIELDS:
         value = body.get(field)
+        expected_type = list if field in _TRIGGER_LIST_FIELDS else dict
         if value is None:
             supplied[field] = stored.get(field)
-        elif not isinstance(value, dict):
+        elif not isinstance(value, expected_type):
             return field
         else:
             supplied[field] = value
-    before = _normalized_trigger_config(stored.get("inputFileFilters"), stored.get("defaultTemplateIds"))
-    after = _normalized_trigger_config(supplied["inputFileFilters"], supplied["defaultTemplateIds"])
+    before = _normalized_trigger_config(stored.get("inputFileFilters"), stored.get("defaultTemplateIds"),
+                                        stored.get("excludeAssetCapabilities"))
+    after = _normalized_trigger_config(supplied["inputFileFilters"], supplied["defaultTemplateIds"],
+                                       supplied["excludeAssetCapabilities"])
     for field in TRIGGER_LOCKED_FIELDS:
         if before[field] != after[field]:
             return field

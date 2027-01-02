@@ -452,6 +452,8 @@ With run-time bucket registration on (`app.assetBuckets.runtimeRegistration.enab
 
 Bucket sync's `RecordsDropped` count (`VAMS/BucketSync`, `Reason`) has no alarm: each of its reasons is a designed outcome (a registration that is pending, disabled or deleted, a record of the other ingest path while a registration moves, a validation test object, or an object of a listed bucket outside every registered prefix).
 
+Two alarms watch the file-upload trigger dispatch queue (`<core stack name>-workflowTriggerDispatchQueueAge` and `<core stack name>-workflowTriggerDispatchDlq`); see [File-upload trigger dispatch](./workflow-trigger-dispatch.md).
+
 The alarm `<configuration name>-<app.baseStackName>-bucketSyncRejected` watches the same metric (Maximum, 5 minutes, at least one message) on the **BucketSyncRejected** queue. It is not a dead-letter queue alarm: a message in that queue is a record bucket sync refused by rule, and the file stays in Amazon S3, attributed to no asset. See [Bucket sync rejected-record queue holds messages](../troubleshooting/common-issues.md#bucket-sync-rejected-record-queue-holds-messages).
 
 One more alarm watches the large object copy engine:

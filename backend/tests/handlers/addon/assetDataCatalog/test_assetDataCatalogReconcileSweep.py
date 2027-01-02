@@ -453,6 +453,22 @@ def test_superseded_locations_past_the_grace_invoke_delete_superseded(sweep_env,
     assert prune_stub.payloads == []
 
 
+def seed_dropped(table, superseded_at):
+    st = dataCatalogState
+    h.ENV.state_table.put_item(Item={
+        **st.catalog_state_key("db1", "a1", f"DROPPED#{table}#aaaaaaaaaaaa"), "table": table,
+        "location": f".vams-catalog/tables/{table}/aaaaaaaaaaaa/", "supersededAt": superseded_at})
+
+
+def test_a_dropped_table_s_folder_past_the_grace_invokes_delete_superseded(sweep_env, prune_stub):
+    seed_dropped("u", NOW - 659)
+    invoke({"operation": "enqueue"})
+    assert prune_stub.payloads == []
+    seed_dropped("u", NOW - 661)
+    invoke({"operation": "enqueue"})
+    assert prune_stub.payloads == [{"operation": "deleteSuperseded", "databaseId": "db1", "assetId": "a1"}]
+
+
 # --------------------------------------------------------------------------------------------------------------
 # Open runs and append-pending
 # --------------------------------------------------------------------------------------------------------------

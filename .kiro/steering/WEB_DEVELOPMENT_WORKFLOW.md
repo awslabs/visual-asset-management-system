@@ -55,6 +55,11 @@ web/
       workflows/            # WorkflowsPage, WorkflowBuilder, PipelineOrderList, TriggersEditor (live),
                             #   TriggerDraftsEditor (create), TriggerList, TriggerForm, triggerDraft,
                             #   WorkflowSystemConfigFields, DagPreview, workflowValidation
+                            #   (TriggerForm's 'Skip assets with these capabilities' list is
+                            #   `excludeAssetCapabilities`, ids typed in and checked only for shape by
+                            #   `excludeCapabilitiesProblem`: the API decides. On a locked (system) trigger every
+                            #   `StringListInput` in the form gets `disabled`: entries show with no remove button, and
+                            #   the input and Add are disabled)
       executions/           # ExecutionsBoard, ExecutionDetailPage, ExecutionLogViewer,
                             #   ExecutionQuickView, ExecuteWorkflowModal, SubProcessesSection, StageTimeline,
                             #   logSearch, resourceTypeLabels (sub-process type labels; unknown types render

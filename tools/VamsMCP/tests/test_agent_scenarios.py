@@ -44,6 +44,7 @@ def test_kiro_names_and_a_plain_list_are_read():
 def test_the_file_and_feature_scenarios_expect_their_tools():
     assert check_transcript.check(["mcp__vams__list_asset_files", "mcp__vams__move_file"], "S6") == (True, [])
     assert check_transcript.check(["mcp__vams__list_features"], "S7") == (True, [])
+    assert check_transcript.check(["mcp__vams__get_asset_data_catalog_schema"], "S8") == (True, [])
     assert check_transcript.check(["mcp__vams__copy_file"], "S6")[0] is False
 
 

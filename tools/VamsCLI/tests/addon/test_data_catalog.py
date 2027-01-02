@@ -135,6 +135,19 @@ class TestDataCatalogCommands:
             json_result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1", "--json-output"])
             assert '"noTableReason": null' in json_result.output
 
+    def test_status_shows_the_failure_detail_as_plain_text(self, cli_runner, generic_command_mocks):
+        detail = "3 objects in the asset's .vams-catalog/ folder are not catalog files.\x1b[31m Remove them."
+        body = {"catalogStatus": "failed", "failureReason": "DataCatalogFolderConflict", "failureDetail": detail,
+                "tables": []}
+        with generic_command_mocks(MOCK_TARGET) as mocks:
+            mocks["api_client"].get_asset_data_catalog_status.return_value = body
+            result = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1"])
+            assert result.exit_code == 0, result.output
+            assert "Failure detail: 3 objects in the asset's .vams-catalog/ folder are not catalog files.?[31m Remove them." in result.output
+            assert "\x1b" not in result.output
+            as_json = cli_runner.invoke(cli, [GROUP, "status", "-d", "db1", "-a", "a1", "--json-output"])
+            assert "failureDetail" in as_json.output
+
     def test_status_says_why_folder_data_files_formed_no_table(self, cli_runner, generic_command_mocks):
         body = {"catalogStatus": "ready", "tables": [{"table": "file_index", "source": "extract"}],
                 "lastCatalogExecutionId": "e1", "noTableReason": "dataFilesSkipped", "folderDataFileCount": 3}

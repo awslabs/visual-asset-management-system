@@ -1001,11 +1001,16 @@ export const CATALOG_PRUNE_GLUE_ACTIONS = [
     ...CATALOG_PRUNE_GLUE_PARTITION_ACTIONS,
 ];
 
-/** The prune function's catalog-state calls: point reads, the `FILE#` and `TABLE#` queries, and conditional updates. */
+/**
+ * The prune function's catalog-state calls: point reads, the `FILE#`, `TABLE#` and `DROPPED#` queries, conditional
+ * updates, and the conditional deletes of a dropped table's `TABLE#` row and of a `DROPPED#` record once its
+ * folder is gone.
+ */
 export const CATALOG_PRUNE_STATE_CALLS = [
     "dynamodb:GetItem",
     "dynamodb:Query",
     "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
 ];
 
 /** What `buildAssetDataCatalogPruneFunction` takes. */
@@ -1065,6 +1070,9 @@ export function buildAssetDataCatalogPruneFunction(
         config.env.region,
         DATA_CATALOG_CATALOG_WRITE_NAG_REASON
     );
+    // No dynamodb:LeadingKeys condition: the state table's partition key is the asset's databaseId:assetId, a value
+    // of the invocation and not of the role, so a key list cannot name it. The bound is in the code: every delete is
+    // keyed from the invocation's own asset and is conditional (see prune_handler.py).
     fn.addToRolePolicy(
         dynamoStatement(CATALOG_PRUNE_STATE_CALLS, [
             dynamo.assetDataCatalogStateStorageTable.tableArn,

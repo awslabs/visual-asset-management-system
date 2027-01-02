@@ -488,3 +488,20 @@ class TestEffectiveObjectPolicies:
             authz_module.casbin_user_policy_map = {}
             authz_module.casbin_user_enforcer_map = {}
         assert lines == []
+
+
+# ---------------------------------------------------------------------------------------------
+# A list-valued constraint field is read from the constraint field constants, not from a fixed name list.
+
+
+def test_a_list_field_is_the_constraint_field_whose_sample_value_is_a_list(monkeypatch):
+    import sys
+
+    saf = sys.modules["common.searchAuthzFilter"]
+    constants = sys.modules["common.constants"]
+    assert saf._is_list_field("tags") is True
+    assert saf._is_list_field("assetName") is False
+    assert saf._is_list_field(["tags"]) is False
+    assert saf._is_list_field(None) is False
+    monkeypatch.setattr(constants, "PERMISSION_CONSTRAINT_FIELDS", {**constants.PERMISSION_CONSTRAINT_FIELDS, "labels": []})
+    assert saf._is_list_field("labels") is True

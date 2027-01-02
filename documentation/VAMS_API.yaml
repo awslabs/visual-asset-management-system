@@ -17269,6 +17269,11 @@ components:
                     type: string
                     nullable: true
                     description: "The catalog pipeline code (PascalCase) that failed the last run, never an error `code`."
+                failureDetail:
+                    type: string
+                    nullable: true
+                    maxLength: 1000
+                    description: "Plain text naming the cause, only with a `failureReason`. For `DataCatalogFolderConflict`: how many objects in the asset's .vams-catalog/ folder are not catalog files, as a count and never a name. Show it as text, never as markup."
                 noTableReason:
                     type: string
                     nullable: true
@@ -19571,6 +19576,14 @@ components:
                             description: "Maps each included pipeline to the template used when the trigger auto-launches, keyed by the composite '<pipelineDatabaseId>:<pipelineId>'."
                             additionalProperties:
                                 $ref: "#/components/schemas/id_regex"
+                        excludeAssetCapabilities:
+                            type: array
+                            description: "Capability ids that keep this trigger from firing: an upload to an asset that holds any of them launches nothing and writes no skipped-execution record. Absent or empty: the trigger fires as it always did. A manual run is not affected."
+                            maxItems: 16
+                            uniqueItems: true
+                            items:
+                                type: string
+                                pattern: '^[a-z][a-zA-Z0-9]{2,63}$'
                 enabled:
                     type: boolean
                     description: "Whether the trigger is enabled."
@@ -19597,6 +19610,14 @@ components:
                     description: "Maps each included pipeline to the template used when the trigger auto-launches, keyed by the composite '<pipelineDatabaseId>:<pipelineId>'."
                     additionalProperties:
                         $ref: "#/components/schemas/id_regex"
+                excludeAssetCapabilities:
+                    type: array
+                    description: "Capability ids that keep this trigger from firing for an asset that holds any of them (at most 16, no repeats). Omit the field to keep the stored list on a replace; send an empty list to clear it. Refused with 400 on a system workflow's trigger, which the deployment owns."
+                    maxItems: 16
+                    uniqueItems: true
+                    items:
+                        type: string
+                        pattern: '^[a-z][a-zA-Z0-9]{2,63}$'
                 enabled:
                     type: boolean
         # Role API Request/Response Schemas

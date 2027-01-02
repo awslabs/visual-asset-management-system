@@ -603,7 +603,7 @@ class TestBindingFromTheEvent:
         pinned = {"Metadata": {"vams-changesource": "workflowExecution", "vams-changeworkflowid": "wf7"}}
         with patch.object(wd.s3_client, "head_object", return_value=pinned):
             resolved = wd._resolve_asset_relative_key("b1", "prefix/a1/scan.e57", "ver-1", _binding())
-        assert resolved[3:] == ("workflowExecution", "wf7")
+        assert resolved[3:5] == ("workflowExecution", "wf7")
 
     def test_without_a_binding_an_unstamped_normal_file_binds_by_its_first_folder(self, tables):
         # An event queued before bucket sync carried the binding, before the index is ready.

@@ -495,7 +495,7 @@ The deletion also removes every user's zip downloads of the asset and stops one 
 
 The **Comments** tab provides a collaborative discussion space for each asset. Team members can leave notes, observations, or review feedback directly on the asset without needing external communication tools.
 
-![Asset comments tab with rich text editor](/img/view_asset_comments_tab_20261207_v2.7.png)
+![Asset comments tab with rich text editor; the Asset Metadata section is hidden on this tab](/img/view_asset_comments_tab_20261207_v2.7.png)
 
 ### Adding a Comment
 

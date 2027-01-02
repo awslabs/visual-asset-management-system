@@ -90,6 +90,7 @@ from .dataCatalogState import (
     catalog_state_key,
     catalog_state_table_name,
     current_catalog_instance_id,
+    catalog_failure_detail,
     derive_catalog_status,
     tables_are_registered,
     iso_at,
@@ -185,13 +186,28 @@ def _not_enabled(event: Dict[str, Any]) -> APIGatewayProxyResponseV2:
                                   "code": ERROR_CODE_DATA_CATALOG_NOT_ENABLED_FOR_ASSET}, event=event)
 
 
+# The most tables a status or asset schema answer lists: ``file_index`` and the schema's 64 (the ``max_items`` of
+# the response models; a test ties them). State rows past it are rows of tables that left the schema.
+MAX_LISTED_TABLES = 65
+
+
+def _within_listing_limit(items: List[Dict[str, Any]], what: str) -> List[Dict[str, Any]]:
+    """``items`` (``file_index`` first) cut to ``MAX_LISTED_TABLES``, so an answer is never refused for the number of
+    state rows. A cut is logged with the count only."""
+    if len(items) <= MAX_LISTED_TABLES:
+        return items
+    logger.warning(f"The {what} lists {MAX_LISTED_TABLES} of {len(items)} table rows; the rest are stale rows")
+    return items[:MAX_LISTED_TABLES]
+
+
 def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]]:
     summaries = []
     for record in table_records:
         key = record.get("recordKey", "")
         if key.startswith(TABLE_RECORD_PREFIX):
             summaries.append({"table": key[len(TABLE_RECORD_PREFIX):], "source": record.get("source", "")})
-    return sorted(summaries, key=lambda item: (item["table"] != FILE_INDEX_TABLE, item["table"]))
+    ordered = sorted(summaries, key=lambda item: (item["table"] != FILE_INDEX_TABLE, item["table"]))
+    return _within_listing_limit(ordered, "status")
 
 
 # The file extensions the catalog pipeline reads as table data (``_EXTENSION_KINDS`` of ``catalogInference.py``; a
@@ -343,6 +359,7 @@ def _status(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
         lastCatalogExecutionId=(record or {}).get("lastCatalogExecutionId"),
         lastCatalogCompletedAt=(record or {}).get("lastCatalogCompletedAt"),
         tables=tables, failureReason=failure_reason,
+        failureDetail=catalog_failure_detail(record, failure_reason),
         noTableReason=no_table_reason,
         rootDataFileCount=root_files if root_files else None,
         folderDataFileCount=folder_files if folder_files else None)
@@ -416,6 +433,11 @@ def _schema(event: Dict[str, Any], claims_and_roles: Dict[str, Any], database_id
     for record_item in sorted(table_records, key=lambda item: (item.get("recordKey") != TABLE_RECORD_PREFIX + FILE_INDEX_TABLE,
                                                                item.get("recordKey", ""))):
         logical = record_item["recordKey"][len(TABLE_RECORD_PREFIX):]
+        if live and logical != FILE_INDEX_TABLE and logical not in live:
+            continue  # a row of a table the live schema no longer declares (the next commit removes it)
+        if len(tables) >= MAX_LISTED_TABLES:
+            logger.warning(f"The schema lists {MAX_LISTED_TABLES} tables; further table rows are left out")
+            break
         try:
             glue_table = glue_client.get_table(DatabaseName=glue_database,
                                                Name=record_item.get("glueTableName", logical))["Table"]

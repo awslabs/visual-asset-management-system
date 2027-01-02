@@ -40,7 +40,7 @@ Map thumbnails are read only for the databases on screen, a few at a time, as yo
 
 The **Databases** page displays all databases you have access to in a searchable, sortable table.
 
-![Database listing page showing all databases in a searchable table](/img/database_page_20261109_v2.7.png)
+![A row of the Databases table, with the Compliance and Data Catalog links under the database name](/img/database_page_20261109_v2.7.png)
 
 ### Key Features
 

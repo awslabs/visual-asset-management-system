@@ -321,7 +321,8 @@ def validate_table_names(names: Any) -> None:
 # What the guard may have replaced on the ASSET record, and the type each value must have for an undo to write it back.
 UNDO_VALUE_TYPES = {"state": str, "lastCatalogExecutionId": str, "lastCatalogGeneration": int,
                     "lastCatalogCompletedAt": str, "dateModified": str, "schemaHash": str, "schemaSource": str,
-                    "schemaVersionId": str, "failureReason": str, "failedFilesUncounted": dict,
+                    "schemaVersionId": str, "failureReason": str, "failureDetail": str,
+                    "failedFilesUncounted": dict,
                     "coverageCheckDue": bool, "pendingWholeAssetRunId": str, "pendingWholeAssetReason": str,
                     "pendingSince": str, "plannedAt": str, "pendingReprocessRunId": str,
                     "pendingReprocessSince": str, "pendingLaunchSentAt": str, "nextWholeAssetRunId": str,

@@ -119,7 +119,8 @@ def test_a_hard_deleted_file_is_found_from_the_rows_alone(h):
     out = h.invoke({**REMOVE_B, "tableNames": []})
     assert out["outcome"] == "committed"
     assert w.source_keys_in(w.table_row("t")["location"]) == {w.keys.source_key("/a.csv")}
-    assert w.source_keys_in(w.table_row("u")["location"]) == set()
+    # The table that held only the removed file's parts is dropped, not rebuilt empty.
+    assert w.table_row("u") is None and "u" not in w.glue_tables
     assert w.index_keys() == ["/a.csv"]
 
 

@@ -11,6 +11,8 @@ interface StringListInputProps {
     onChange: (next: string[]) => void;
     placeholder?: string;
     ariaLabel?: string;
+    /** Read-only: the entries show, with no remove control, and the input and Add are disabled. */
+    disabled?: boolean;
 }
 
 /**
@@ -25,10 +27,12 @@ const StringListInput: React.FC<StringListInputProps> = ({
     onChange,
     placeholder,
     ariaLabel,
+    disabled = false,
 }) => {
     const [draft, setDraft] = useState("");
 
     const add = () => {
+        if (disabled) return;
         const entry = draft.trim();
         if (!entry || value.includes(entry)) {
             setDraft("");
@@ -55,12 +59,14 @@ const StringListInput: React.FC<StringListInputProps> = ({
                         }
                     }}
                     placeholder={placeholder}
-                    className="orch-outline flex-1 px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary"
+                    disabled={disabled}
+                    className="orch-outline flex-1 px-3 py-2 border border-border-input rounded bg-surface-input text-text-primary disabled:opacity-60"
                 />
                 <button
                     type="button"
                     onClick={add}
-                    className="orch-outline px-3 py-2 text-sm text-blue-600 dark:text-blue-400 border border-blue-600 dark:border-blue-400 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                    disabled={disabled}
+                    className="orch-outline px-3 py-2 text-sm text-blue-600 dark:text-blue-400 border border-blue-600 dark:border-blue-400 rounded hover:bg-blue-50 dark:hover:bg-blue-900/20 disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                 >
                     Add
                 </button>
@@ -73,14 +79,16 @@ const StringListInput: React.FC<StringListInputProps> = ({
                             className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded bg-surface-secondary text-text-primary font-mono"
                         >
                             {entry}
-                            <button
-                                type="button"
-                                aria-label={`Remove ${entry}`}
-                                onClick={() => remove(idx)}
-                                className="text-text-secondary hover:text-red-600 dark:hover:text-red-400"
-                            >
-                                ×
-                            </button>
+                            {!disabled && (
+                                <button
+                                    type="button"
+                                    aria-label={`Remove ${entry}`}
+                                    onClick={() => remove(idx)}
+                                    className="text-text-secondary hover:text-red-600 dark:hover:text-red-400"
+                                >
+                                    ×
+                                </button>
+                            )}
                         </li>
                     ))}
                 </ul>
