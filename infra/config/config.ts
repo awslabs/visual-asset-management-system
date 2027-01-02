@@ -2070,6 +2070,9 @@ export type ExecutionQueueConfig = {
  * boolean, the two caps are whole numbers of 0 or more (0 is unlimited), maxQueued and maxQueueWaitHours are whole
  * numbers of 1 or more, fairness is one of EXECUTION_QUEUE_FAIRNESS_MODES, and no other key is accepted.
  */
+/** The longest a queued run may wait (7 days), so a fairness group row outlives every run that waits on it. */
+export const EXECUTION_QUEUE_MAX_WAIT_HOURS = 168;
+
 export function resolveExecutionQueueConfig(config: { app: any }): void {
     const block = (config.app.workflows?.executionQueue ?? {}) as Record<string, unknown>;
     for (const key of Object.keys(block)) {
@@ -2102,6 +2105,14 @@ export function resolveExecutionQueueConfig(config: { app: any }): void {
     whole("systemMaxInFlight", 0);
     whole("maxQueued", 1);
     whole("maxQueueWaitHours", 1);
+    // A fairness group row lives 7 days (GROUP_ROW_TTL_SECONDS in the queue module); a longer wait would let a
+    // group row expire while its runs still wait and reset the group's place in the order.
+    if ((filled.maxQueueWaitHours as number) > EXECUTION_QUEUE_MAX_WAIT_HOURS) {
+        throw new Error(
+            `Configuration Error: app.workflows.executionQueue.maxQueueWaitHours must be ` +
+                `${EXECUTION_QUEUE_MAX_WAIT_HOURS} or less, not ${JSON.stringify(filled.maxQueueWaitHours)}.`
+        );
+    }
     if (!(EXECUTION_QUEUE_FAIRNESS_MODES as readonly unknown[]).includes(filled.fairness)) {
         throw new Error(
             `Configuration Error: app.workflows.executionQueue.fairness must be one of ` +

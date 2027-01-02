@@ -483,7 +483,10 @@ def record_execution_arn(table, lane: str, execution_id: str, execution_arn: str
     try:
         table.update_item(
             Key={PARTITION_KEY: lane, SORT_KEY: run_sort_key(execution_id)},
-            UpdateExpression="SET executionArn = :a", ConditionExpression="attribute_exists(#s)",
+            # The Step Functions input and state machine ARN are only needed to (re)start a run that has no ARN
+            # yet; once it is recorded they are dropped, so a long-lived slot row stays small.
+            UpdateExpression="SET executionArn = :a REMOVE sfnInput, stateMachineArn",
+            ConditionExpression="attribute_exists(#s)",
             ExpressionAttributeNames={"#s": SORT_KEY}, ExpressionAttributeValues={":a": execution_arn})
     except Exception as error:
         logger.warning(f"Could not record the execution ARN on the slot of {execution_id}: {error}")
@@ -491,29 +494,56 @@ def record_execution_arn(table, lane: str, execution_id: str, execution_arn: str
 
 # --- reads --------------------------------------------------------------------------------------------
 
+# The attributes the sweeper reads from queued and slot rows. The rows themselves can carry the whole Step
+# Functions input (up to 256 KB), which the sweeper never needs to read.
+SWEEP_QUEUED_ATTRIBUTES = ("sortKey", "executionId", "enqueuedAt", "workflowDatabaseId", "workflowId", "group")
+SWEEP_RUNNING_ATTRIBUTES = ("sortKey", "acquiredAt", EXPIRES_AT_ATTRIBUTE, "workflowDatabaseId", "workflowId",
+                            "executionArn", "stateMachineArn", "queueKey", "group")
+
+
+def _projection(attributes) -> dict:
+    """ProjectionExpression arguments with every name aliased (group and others are reserved words)."""
+    names = {f"#p{i}": name for i, name in enumerate(attributes)}
+    return {"ProjectionExpression": ", ".join(names), "ExpressionAttributeNames": names}
+
+
 def _query_prefix(table, lane: str, prefix: str, limit: Optional[int] = None, consistent: bool = True,
-                  keys_only: bool = False) -> List[dict]:
+                  attributes=None, count_only: bool = False):
+    """Rows of one lane under a sort-key prefix. `attributes` limits what is read; `count_only` returns the
+    number of rows (Select=COUNT, no item data is returned)."""
     items: List[dict] = []
+    count = 0
     kwargs = {"KeyConditionExpression": Key(PARTITION_KEY).eq(lane) & Key(SORT_KEY).begins_with(prefix),
               "ConsistentRead": consistent}
+    if count_only:
+        kwargs["Select"] = "COUNT"
+    elif attributes:
+        kwargs.update(_projection(attributes))
     if limit:
         kwargs["Limit"] = limit
     while True:
         page = table.query(**kwargs)
         items.extend(page.get("Items", []))
-        if (limit and len(items) >= limit) or "LastEvaluatedKey" not in page:
+        count += int(page.get("Count", len(page.get("Items", []))))
+        if (limit and (count if count_only else len(items)) >= limit) or "LastEvaluatedKey" not in page:
             break
         kwargs["ExclusiveStartKey"] = page["LastEvaluatedKey"]
+    if count_only:
+        return count
     return items[:limit] if limit else items
 
 
-def list_queued(table, lane: str, limit: Optional[int] = None) -> List[dict]:
+def list_queued(table, lane: str, limit: Optional[int] = None, attributes=None) -> List[dict]:
     """Queued rows in promotion order."""
-    return _query_prefix(table, lane, QUEUE_PREFIX, limit)
+    return _query_prefix(table, lane, QUEUE_PREFIX, limit, attributes=attributes)
 
 
-def list_running(table, lane: str) -> List[dict]:
-    return _query_prefix(table, lane, RUN_PREFIX)
+def list_running(table, lane: str, attributes=None) -> List[dict]:
+    return _query_prefix(table, lane, RUN_PREFIX, attributes=attributes)
+
+
+def count_queued(table, lane: str) -> int:
+    return _query_prefix(table, lane, QUEUE_PREFIX, count_only=True)
 
 
 def get_run_row(table, lane: str, execution_id: str) -> Optional[dict]:
@@ -547,23 +577,24 @@ def reconcile_counter(table, lane: str) -> Tuple[int, int]:
     # release or enqueue that lands between the reads moves the counter, the write is skipped, and the next
     # sweep reconciles from a consistent pair. The counter is never set from rows older than its own value.
     counter = get_counter(table, lane)
-    running = [r for r in list_running(table, lane) if int(r.get(EXPIRES_AT_ATTRIBUTE, now + 1)) >= now]
-    queued = list_queued(table, lane)
-    if counter["inFlight"] != len(running) or counter["queued"] != len(queued):
+    running = [r for r in list_running(table, lane, attributes=(SORT_KEY, EXPIRES_AT_ATTRIBUTE))
+               if int(r.get(EXPIRES_AT_ATTRIBUTE, now + 1)) >= now]
+    queued = count_queued(table, lane)
+    if counter["inFlight"] != len(running) or counter["queued"] != queued:
         try:
             table.update_item(
                 Key=_counter_key(lane), UpdateExpression="SET inFlight = :i, queued = :q",
                 ConditionExpression="(attribute_not_exists(inFlight) OR inFlight = :oi) AND "
                                     "(attribute_not_exists(queued) OR queued = :oq)",
-                ExpressionAttributeValues={":i": len(running), ":q": len(queued),
+                ExpressionAttributeValues={":i": len(running), ":q": queued,
                                            ":oi": counter["inFlight"], ":oq": counter["queued"]})
         except ClientError as error:
             if error.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
                 return counter["inFlight"], counter["queued"]
             raise
         logger.warning(f"Queue counter of lane {lane} corrected: inFlight {counter['inFlight']} -> "
-                       f"{len(running)}, queued {counter['queued']} -> {len(queued)}")
-    return len(running), len(queued)
+                       f"{len(running)}, queued {counter['queued']} -> {queued}")
+    return len(running), queued
 
 
 # --- promoter lease (bounds concurrent promoters) -----------------------------------------------------
