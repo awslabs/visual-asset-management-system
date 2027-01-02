@@ -41,6 +41,17 @@ def _retry_after_seconds(response) -> Optional[int]:
         return None
 
 
+def _error_reason(response) -> Optional[str]:
+    """The `reason` an error body carries beside its `code` (for example `tableNotJoinable` on a
+    DATA_CATALOG_QUERY_INVALID answer), or None. Never raises."""
+    try:
+        data = response.json() if getattr(response, "content", None) else None
+    except Exception:
+        return None
+    reason = data.get("reason") if isinstance(data, dict) else None
+    return reason if isinstance(reason, str) and reason else None
+
+
 def _raise_data_catalog_error(error: requests.exceptions.HTTPError) -> NoReturn:
     """Raise the typed error for a non-2xx answer: by the body's `code`, else by status."""
     from ..api_client import _api_error_code, _api_error_message
@@ -51,7 +62,12 @@ def _raise_data_catalog_error(error: requests.exceptions.HTTPError) -> NoReturn:
     code = _api_error_code(response)
     error_class = DATA_CATALOG_ERROR_CLASSES.get(code) if code else None
     if error_class is not None:
-        raise error_class(message, _retry_after_seconds(response)) from error
+        typed = error_class(message, _retry_after_seconds(response))
+        reason = _error_reason(response)
+        if reason:
+            # The API's reason, so --json-output (and the MCP tools) can tell refusals of one code apart.
+            typed.json_fields["reason"] = reason
+        raise typed from error
     if status == 429:
         # A registered refusal text that came without its code.
         raise RateLimitExceededError(message) from error
