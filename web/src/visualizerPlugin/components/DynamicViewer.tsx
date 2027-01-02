@@ -58,7 +58,8 @@ import {
     ViewerMode,
 } from "../core/PluginRegistry";
 import { describeExtensionToken } from "../core/extensionMatching";
-import { FileInfo } from "../core/types";
+import { DatasetContext, FileInfo } from "../core/types";
+import { datasetRefusalMessage } from "../core/viewerSelection";
 import { StylesheetManager } from "../core/StylesheetManager";
 import ViewerSelector from "./ViewerSelector";
 
@@ -78,6 +79,8 @@ export interface DynamicViewerProps {
     /** Which surface this render serves. "compare" filters to compare-capable viewers and passes
      *  the ordered `files` to the viewer as compareFiles. Defaults to "visualize" (unchanged path). */
     mode?: ViewerMode;
+    /** Dataset mode only: the dataset's time window and per-file start times, handed to the viewer. */
+    datasetContext?: DatasetContext;
 }
 
 export const DynamicViewer: React.FC<DynamicViewerProps> = ({
@@ -93,6 +96,7 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
     hideFullscreenControls = false,
     sizingMode = "viewport",
     mode = "visualize",
+    datasetContext,
 }) => {
     const [selectedViewerId, setSelectedViewerId] = useState<string | null>(null);
     const [compatibleViewers, setCompatibleViewers] = useState<ViewerPluginMetadata[]>([]);
@@ -116,6 +120,19 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
     // compatibility effect and the viewer's own effects see a stable reference between renders.
     const compareFiles = useMemo<FileInfo[] | undefined>(() => {
         if (mode !== "compare") {
+            return undefined;
+        }
+        return files.map((file) => ({
+            ...file,
+            assetId: file.assetId ?? assetId,
+            databaseId: file.databaseId ?? databaseId,
+        }));
+    }, [mode, files, assetId, databaseId]);
+
+    // Dataset entries with their owning database/asset resolved, as for compare: an entry that does
+    // not name its own pair takes the caller's top-level pair, never files[0]'s.
+    const datasetFiles = useMemo<FileInfo[] | undefined>(() => {
+        if (mode !== "dataset") {
             return undefined;
         }
         return files.map((file) => ({
@@ -156,7 +173,16 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
         console.log("Finding viewers for:", { fileExtensions, isMultiFile, isPreviewMode, mode });
 
         const viewerMetadata =
-            mode === "compare"
+            mode === "dataset"
+                ? registry.getCompatibleViewers(
+                      fileExtensions,
+                      isMultiFile,
+                      isPreviewMode,
+                      "dataset",
+                      undefined,
+                      files.length
+                  )
+                : mode === "compare"
                 ? registry.getCompatibleViewers(
                       fileExtensions,
                       isMultiFile,
@@ -174,7 +200,13 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
             // no-extension matching token is named in words, never shown as-is.
             const fileTypes = fileExtensions.map(describeExtensionToken).join(", ");
             const errorMessage =
-                mode === "compare"
+                mode === "dataset"
+                    ? datasetRefusalMessage(
+                          registry.getAllPluginMetadata().map((m) => m.config),
+                          fileExtensions,
+                          files.length
+                      ) ?? `No compatible dataset viewers found for file types: ${fileTypes}`
+                    : mode === "compare"
                     ? `No compatible compare viewers found for file types: ${fileTypes}`
                     : isMultiFile
                     ? `No compatible multi-file viewers found for file types: ${fileTypes}`
@@ -308,11 +340,11 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
     // Compare mode does not use this: each compare entry is resolved individually (see compareFiles),
     // so the viewer receives the caller's top-level pair untouched and must never read files[0]'s.
     const effectiveAssetId =
-        mode === "compare"
+        mode === "compare" || mode === "dataset"
             ? assetId
             : (files.length === 1 ? files[0].assetId : files[0]?.assetId) ?? assetId;
     const effectiveDatabaseId =
-        mode === "compare"
+        mode === "compare" || mode === "dataset"
             ? databaseId
             : (files.length === 1 ? files[0].databaseId : files[0]?.databaseId) ?? databaseId;
 
@@ -403,7 +435,11 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
                     <Grid gridDefinition={[{ colspan: 6 }, { colspan: 6 }]}>
                         <Box>
                             <Header variant="h2">
-                                {mode === "compare" ? "Compare" : "Visualizer"}
+                                {mode === "compare"
+                                    ? "Compare"
+                                    : mode === "dataset"
+                                    ? "Dataset"
+                                    : "Visualizer"}
                             </Header>
                         </Box>
                         <Box textAlign="right">
@@ -486,7 +522,11 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
                                                         : undefined
                                                 }
                                                 multiFiles={files.length > 1 ? files : undefined}
-                                                fileInfo={files.length === 1 ? files[0] : undefined}
+                                                fileInfo={
+                                                    files.length === 1 && mode !== "dataset"
+                                                        ? files[0]
+                                                        : undefined
+                                                }
                                                 versionId={
                                                     files.length === 1
                                                         ? files[0].versionId
@@ -499,6 +539,11 @@ export const DynamicViewer: React.FC<DynamicViewerProps> = ({
                                                 isPreviewFile={isPreviewMode}
                                                 compareMode={mode === "compare"}
                                                 compareFiles={compareFiles}
+                                                datasetMode={mode === "dataset"}
+                                                datasetFiles={datasetFiles}
+                                                datasetContext={
+                                                    mode === "dataset" ? datasetContext : undefined
+                                                }
                                                 customParameters={
                                                     loadedViewer.config.customParameters
                                                 }

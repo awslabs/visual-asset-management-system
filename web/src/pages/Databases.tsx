@@ -22,6 +22,7 @@ import { useRuntimeConfig } from "../context/RuntimeConfigContext";
 import { readAssetCapabilities } from "../common/assetCapabilities";
 import { useAllowedRoutesByDatabase } from "../features/orchestration/permissions/useAllowedRoutes";
 import { routeDisabledReason } from "../features/orchestration/permissions/routeDisabledReason";
+import { addonDatabaseLinks } from "../addons/addonDatabaseLinks";
 
 // The API route the database compliance page reads; the column linking to it is shown only
 // when the caller may call it.
@@ -82,6 +83,16 @@ export default function Databases() {
     const noOpenSearch = config?.featuresEnabled?.includes(featuresEnabled.NOOPENSEARCH);
     const showComplianceFor = (row: any) =>
         canFor(row?.databaseId, "GET", COMPLIANCE_STATE_DATABASE_API_ROUTE);
+    // The links add-ons add beneath a row's name: the add-on is on, the row allows its capability
+    // (a field of the API's row), and the listing allows its route for that database.
+    const databaseLinksFor = (row: any) =>
+        addonDatabaseLinks.filter(
+            (entry) =>
+                entry.isEnabled() &&
+                Array.isArray(row?.allowedAssetCapabilities) &&
+                row.allowedAssetCapabilities.includes(entry.capabilityId) &&
+                canFor(row?.databaseId, entry.route.method, entry.route.path)
+        );
     const canEditRow = (row: any) => canFor(row?.databaseId, "PUT", DATABASE_BY_ID_API_ROUTE);
     const canDeleteRow = (row: any) => canFor(row?.databaseId, "DELETE", DATABASE_BY_ID_API_ROUTE);
     const showMetadataFor = (row: any) =>
@@ -104,7 +115,9 @@ export default function Databases() {
             (row: any) =>
                 `${row?.databaseId}:${showComplianceFor(row)}:${showMetadataFor(
                     row
-                )}:${nameLinkTargetFor(row)}`
+                )}:${nameLinkTargetFor(row)}:${databaseLinksFor(row)
+                    .map((entry) => entry.id)
+                    .join(",")}`
         )
         .join("|");
     // Edit and Delete Selected are shown when the unscoped listing allows them, or any row's does.
@@ -124,6 +137,7 @@ export default function Databases() {
                 showCompliance: showComplianceFor,
                 showMetadata: showMetadataFor,
                 nameLinkTarget: nameLinkTargetFor,
+                extraLinks: databaseLinksFor,
                 items: databaseRows,
                 capabilityRegistry,
             }),

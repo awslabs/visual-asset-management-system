@@ -1949,6 +1949,12 @@ global_settings:
           line_end: 750
           value_sha1_prefix: "6dadf75a"
           reason: test fixture, the SHA-256 of a sample file
+        - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING
+          path: web/e2e/fixtures/viewer-samples.json
+          line_start: 763
+          line_end: 763
+          value_sha1_prefix: "de82a664"
+          reason: test fixture, the SHA-256 of a sample file
 
         # Build pins: commit, tree, wheel and download hashes that lock a source build or download.
         - rule_id: SECRET-HEX-HIGH-ENTROPY-STRING

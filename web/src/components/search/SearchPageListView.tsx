@@ -42,7 +42,7 @@ import { appCache } from "../../services/appCache";
 import { paginationLabels, tableSelectionLabels } from "../../common/helpers/labels";
 import FileViewerModal from "../filemanager/modals/FileViewerModal";
 import { FileInfo } from "../../visualizerPlugin/core/types";
-import { ViewerMode } from "../../visualizerPlugin/core/PluginRegistry";
+import { SelectionViewerMode } from "../../visualizerPlugin/core/PluginRegistry";
 import { EYE_ICON_SVG } from "../../visualizerPlugin/components/EyeIconSvg";
 import { useViewerRegistryReady } from "../../visualizerPlugin/core/useViewerRegistryReady";
 import {
@@ -737,9 +737,9 @@ function SearchPageListView({
     const [showViewerModal, setShowViewerModal] = useState(false);
     // Which mode FileViewerModal opens in. "Compare Selected" opens directly on the compare surface;
     // "View Selected" opens on visualize. The in-modal toggle lets the user flip either way after.
-    const [viewerInitialMode, setViewerInitialMode] = useState<ViewerMode>("visualize");
+    const [viewerInitialMode, setViewerInitialMode] = useState<SelectionViewerMode>("visualize");
 
-    const openViewer = (files: FileInfo[], initialMode: ViewerMode = "visualize") => {
+    const openViewer = (files: FileInfo[], initialMode: SelectionViewerMode = "visualize") => {
         const viewable = files.filter((f) => !!f.key);
         if (viewable.length === 0) {
             onShowToast?.("Nothing to preview", "No selected files can be visualized");

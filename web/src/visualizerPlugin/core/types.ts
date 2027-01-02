@@ -40,6 +40,30 @@ export interface ViewerPluginConfig {
      * `compareOnly` is set, which removes the viewer from the visualize path altogether.
      */
     compareMode?: CompareModeConfig;
+    /**
+     * Optional dataset-mode capability. When present and `enabled`, this viewer is offered in
+     * dataset mode ("mode" === "dataset" in PluginRegistry.getCompatibleViewers): it opens up to
+     * `maxFiles` files of its types as one dataset. A viewer without this block is never offered
+     * there; the visualize path ignores the block.
+     */
+    datasetMode?: DatasetModeConfig;
+}
+
+export interface DatasetModeConfig {
+    /** Whether this viewer participates in dataset mode at all. */
+    enabled: boolean;
+    /** The most files one dataset may hold (1 to 1500, the bulk download route's key cap). */
+    maxFiles: number;
+}
+
+/** What a dataset carries beyond its files: the time window and where each file starts. */
+export interface DatasetContext {
+    /** The window to show, in nanoseconds since the epoch, as decimal strings (exact in BigInt). */
+    timeRange?: { startNs: string; endNs: string };
+    /** Start time of each file in nanoseconds since the epoch, keyed by FileInfo.key. */
+    fileStartNs?: Record<string, string>;
+    /** An opaque id of whatever produced the dataset; core never reads it. */
+    sourceId?: string;
 }
 
 export interface CompareModeConfig {
@@ -101,6 +125,15 @@ export interface ViewerPluginProps {
      *  `compareMode.allowCrossAsset`; each asset is authorized independently, so a viewer must handle a
      *  per-entry 401/403/410 without collapsing the other entries. */
     compareFiles?: FileInfo[];
+    /** True when the viewer is rendered in dataset mode. Viewers that declare `datasetMode.enabled`
+     *  read `datasetFiles`; dataset mode leaves `fileInfo` unset. */
+    datasetMode?: boolean;
+    /** The ordered files of the dataset (dataset mode only), each fully resolved
+     *  {databaseId, assetId, key, versionId?}. `key` is the file's path in its asset with its
+     *  leading `/`, sent to the bulk download route as given. */
+    datasetFiles?: FileInfo[];
+    /** The dataset's time window and per-file start times (dataset mode only). */
+    datasetContext?: DatasetContext;
 }
 
 export interface FileInfo {

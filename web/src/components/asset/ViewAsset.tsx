@@ -504,6 +504,11 @@ export default function ViewAsset() {
                                             onTabChange={handleTabChange}
                                             onActiveTabChange={setActiveTabId}
                                             onVersionsChanged={handleVersionsChanged}
+                                            isDistributable={
+                                                assetLoaded
+                                                    ? asset.isDistributable === true
+                                                    : undefined
+                                            }
                                         />
 
                                         {/* Metadata - New MetadataV2 Component */}

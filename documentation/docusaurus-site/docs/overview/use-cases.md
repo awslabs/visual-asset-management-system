@@ -107,6 +107,7 @@ VAMS provides centralized management of simulation assets with the NVIDIA Isaac 
 -   API and CLI access for CI/CD integration with robotics development pipelines
 -   Metadata schemas for tracking simulation parameters and training configurations
 -   EDH Workstations add-on for GPU desktops with NVIDIA Isaac Sim and the VAMS Isaac Sim connector pre-installed, and for containerized simulation jobs
+-   Asset Data Catalog add-on for querying the Parquet, CSV and MCAP files of robot runs with Amazon Athena
 
 ---
 
@@ -125,6 +126,7 @@ VAMS serves as the central asset repository for digital twin 3D models, with the
 -   Garnet Framework addon for NGSI-LD digital twin knowledge graph synchronization
 -   Physna Sync addon for VAMS->Physna data sync to support 3D/CAD AI geometric 3D searching in Physna
 -   EDH Workstations addon for launching Amazon DCV desktops next to the assets they work on, optionally with the user's VAMS CLI signed in on the desktop
+-   Asset Data Catalog addon for querying the tabular files and logs of an asset with Amazon Athena
 -   Asset versioning with alias naming for tracking as-built model revisions
 -   Cross-database asset linking for connecting related twin representations
 -   Multiple viewer plugins for visualizing different aspects of the digital twin
@@ -145,7 +147,7 @@ VAMS provides a unified library for all visual and media assets with dedicated v
 
 **Key features used:**
 
--   26 viewer plugins covering 3D, BIM/IFC, video, audio, image, document, and data formats
+-   29 viewer plugins covering 3D, BIM/IFC, video, audio, image, document, and data formats
 -   3D Preview Thumbnail pipeline for generating animated GIF previews of 3D assets
 -   Media Preview Thumbnail pipeline for previews of reference photos, TGA and TIFF textures and capture video (optional)
 -   Comment system with rich text for collaborative asset review

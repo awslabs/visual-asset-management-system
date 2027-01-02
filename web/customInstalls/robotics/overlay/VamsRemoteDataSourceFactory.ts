@@ -24,7 +24,12 @@ import { expandVideoSeekBackfill } from "@lichtblick/suite-base/players/Iterable
 import type { Player } from "@lichtblick/suite-base/players/types";
 
 import { withScrubbedErrors } from "./ScrubbedIterableSource";
-import { extensionOf, fileNameFromUrl, takeSignedUrls } from "./vamsSourceSafety";
+import {
+    createUrlExpiryNotifier,
+    extensionOf,
+    fileNameFromUrl,
+    takeSignedUrls,
+} from "./vamsSourceSafety";
 
 type RemoteExtension = ".bag" | ".mcap";
 
@@ -84,7 +89,12 @@ export class VamsRemoteDataSourceFactory implements IDataSourceFactory {
         const source = withScrubbedErrors(
             new WorkerSerializedIterableSource({ initWorker: initWorkers[extension], initArgs }),
             urls,
-            names
+            names,
+            // A refused read means the presigned links expired: tell the VAMS page that frames the
+            // app, which mints fresh links and reloads it. The message carries no URL.
+            createUrlExpiryNotifier((message) =>
+                window.parent.postMessage(message, window.location.origin)
+            )
         );
 
         // No urlParams: the app writes a player's urlParams back into the address bar, and with

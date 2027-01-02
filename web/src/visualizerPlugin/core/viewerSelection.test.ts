@@ -13,7 +13,9 @@
 
 import {
     admitsCompareSelection,
+    admitsDatasetSelection,
     admitsVisualizeSelection,
+    datasetRefusalMessage,
     availableViewerModes,
     compareContextForSelection,
     hasCompareViewer,
@@ -486,5 +488,86 @@ describe("shipped viewerConfig.json: files without an extension (#1198)", () => 
     it("leaves files with an extension exactly as before", () => {
         expect(idsAdmitting([".txt"], false)).toEqual(["text-viewer"]);
         expect(idsAdmitting([".json"], false).sort()).toEqual(["cesium-viewer", "text-viewer"]);
+    });
+});
+
+describe("dataset mode selection", () => {
+    const dataset = (overrides: Partial<ViewerPluginConfig> = {}) =>
+        viewer({
+            supportedExtensions: [".mp4"],
+            datasetMode: { enabled: true, maxFiles: 3 },
+            ...overrides,
+        });
+    const all: ViewerPluginConfig[] = [
+        ...(shippedConfig as unknown as ViewerConfig).viewers,
+        ...(shippedAddonConfig as unknown as ViewerConfig).viewers,
+    ];
+
+    it("admits one to maxFiles files of a listed type", () => {
+        expect(admitsDatasetSelection(dataset(), [".mp4"], 1)).toBe(true);
+        expect(admitsDatasetSelection(dataset(), [".mp4"], 3)).toBe(true);
+        expect(admitsDatasetSelection(dataset(), [".mp4"], 0)).toBe(false);
+        expect(admitsDatasetSelection(dataset(), [".mp4"], 4)).toBe(false);
+    });
+
+    it("refuses an unlisted type, a disabled block and a missing block", () => {
+        expect(admitsDatasetSelection(dataset(), [".mp4", ".png"], 2)).toBe(false);
+        expect(
+            admitsDatasetSelection(
+                dataset({ datasetMode: { enabled: false, maxFiles: 3 } }),
+                [".mp4"],
+                1
+            )
+        ).toBe(false);
+        expect(admitsDatasetSelection(dataset({ datasetMode: undefined }), [".mp4"], 1)).toBe(
+            false
+        );
+    });
+
+    it("an extensionless set is admitted by a viewer that lists the token", () => {
+        const config = viewer({
+            supportedExtensions: [".txt", NO_EXTENSION],
+            datasetMode: { enabled: true, maxFiles: 3 },
+        });
+        expect(admitsDatasetSelection(config, [NO_EXTENSION], 2)).toBe(true);
+    });
+
+    it("an entry without the block is never offered", () => {
+        all.filter((c) => !c.datasetMode).forEach((c) =>
+            expect(admitsDatasetSelection(c, c.supportedExtensions.slice(0, 1), 1)).toBe(false)
+        );
+    });
+
+    it("adding a datasetMode block leaves the visualize and compare admissions unchanged", () => {
+        all.forEach((c) => {
+            const withBlock = { ...c, datasetMode: { enabled: true, maxFiles: 5 } };
+            const ext = c.supportedExtensions.slice(0, 1);
+            expect(admitsVisualizeSelection(withBlock, ext, false)).toBe(
+                admitsVisualizeSelection(c, ext, false)
+            );
+            expect(admitsCompareSelection(withBlock, ext, twoDistinctFiles)).toBe(
+                admitsCompareSelection(c, ext, twoDistinctFiles)
+            );
+        });
+    });
+
+    it("names the cap when the set is too large", () => {
+        expect(datasetRefusalMessage([dataset()], [".mp4"], 1501)).toBe(
+            "This selection has 1501 files (.mp4); the viewers for these files open at most 3. Select fewer files."
+        );
+        const big = dataset({ datasetMode: { enabled: true, maxFiles: 1500 } });
+        expect(datasetRefusalMessage([big], [".mp4"], 1501)).toBe(
+            "This selection has 1501 files (.mp4); the viewers for these files open at most 1500. Select fewer files."
+        );
+        expect(datasetRefusalMessage([big], [".mp4"], 1500)).toBeNull();
+        expect(datasetRefusalMessage([big], [".png"], 2000)).toBeNull();
+    });
+
+    it("names the extensionless token in words", () => {
+        const config = viewer({
+            supportedExtensions: [NO_EXTENSION],
+            datasetMode: { enabled: true, maxFiles: 2 },
+        });
+        expect(datasetRefusalMessage([config], [NO_EXTENSION], 3)).toContain("(no extension)");
     });
 });

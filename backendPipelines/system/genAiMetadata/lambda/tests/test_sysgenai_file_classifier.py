@@ -102,11 +102,12 @@ class TestAllowList:
                                       | set(fc.ADDITIONAL_POINTCLOUD_EXTENSIONS))
         assert {".avi", ".flv", ".wmv"} <= set(fc.ADDITIONAL_EXTENSIONS)
 
-    def test_exclusions_are_the_robotics_logs_and_the_extensionless_token(self):
+    def test_exclusions_are_the_robotics_logs_the_extensionless_token_and_parquet(self):
         # The Robotics Data Viewer's formats have no extractor; each one classifies `other`. The catalog's
         # "(none)" token is a file without an extension, which classifies `other` from its empty extension.
+        # `.parquet` is a columnar table with no extractor.
         assert fc.NO_EXTENSION_TOKEN == "(none)"
-        assert fc.EXCLUDED_EXTENSIONS == {".mcap", ".bag", ".db3", ".ulg", ".ulog", fc.NO_EXTENSION_TOKEN}
+        assert fc.EXCLUDED_EXTENSIONS == {".mcap", ".bag", ".db3", ".ulg", ".ulog", fc.NO_EXTENSION_TOKEN, ".parquet"}
         assert fc.EXCLUDED_EXTENSIONS <= catalog_extensions()
         for extension in fc.EXCLUDED_EXTENSIONS:
             assert extension not in fc.ALLOW_LIST and extension not in fc.EXTENSION_CLASSES

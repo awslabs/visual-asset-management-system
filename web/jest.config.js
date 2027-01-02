@@ -20,7 +20,7 @@ module.exports = {
     // A file matching ANY ignore pattern is excluded from transformation, so a
     // single pattern must exempt every ESM package that needs transforming.
     transformIgnorePatterns: [
-        "/node_modules/(?!(@cloudscape-design|d3-[^/]+|internmap|react-leaflet|@react-leaflet|axios|geotiff|quick-lru)/)",
+        "/node_modules/(?!(@cloudscape-design|d3-[^/]+|internmap|react-leaflet|@react-leaflet|axios|geotiff|quick-lru|hyparquet)/)",
     ],
     moduleNameMapper: {
         // axios ships ESM by default, which jest cannot load, so it is mapped to a CommonJS build.

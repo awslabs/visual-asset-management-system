@@ -35,7 +35,7 @@ VAMS leverages Amazon S3 as its storage layer, providing 99.999999999% (11 nines
 
 ## Interactive Visualization
 
-VAMS includes 26 built-in viewer plugins that allow users to visualize a wide range of 3D, media, and document file formats directly in the browser, without requiring specialized desktop software or file downloads.
+VAMS includes 29 built-in viewer plugins that allow users to visualize a wide range of 3D, media, and document file formats directly in the browser, without requiring specialized desktop software or file downloads.
 
 -   View 3D meshes (GLTF, GLB, OBJ, FBX, STL, and more) with the Three.js viewer, including scene graph navigation, material editing, and transform controls
 -   Explore point clouds (E57, LAS, LAZ) through the Potree viewer with octree-based streaming
@@ -128,6 +128,6 @@ VAMS is designed as an open, extensible platform that development teams can cust
 -   Plugin-based viewer architecture for adding custom visualization capabilities
 -   Pipeline and workflow system for integrating custom processing logic
 -   REST API layer for building custom applications and integrations
--   Addon framework (e.g., Garnet Framework, Physna Sync, EDH Workstations) for connecting VAMS to external systems
+-   Addon framework (e.g., Garnet Framework, Physna Sync, EDH Workstations, Asset Data Catalog) for connecting VAMS to external systems
 -   CDK-based infrastructure for customizing deployment topology and AWS service configuration
 -   Configurable metadata schemas for adapting data models to domain-specific requirements

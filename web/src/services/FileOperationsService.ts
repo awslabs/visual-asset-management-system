@@ -207,6 +207,11 @@ export const deleteAssetPreview = async (
 // Backend cap on file keys per bulk download request; larger sets page locally
 export const MAX_DOWNLOAD_KEYS_PER_REQUEST = 1500;
 
+// The sentence the bulk download route answers with (400) when the response it built is over its
+// size budget (downloadAsset.py, MAX_DOWNLOAD_RESPONSE_BYTES); a caller splits the keys and retries.
+export const BULK_DOWNLOAD_TOO_LARGE_MESSAGE =
+    "Download request too large; split the keys across several requests";
+
 // Pause before re-checking a bulk chunk whose request failed, so a throttled chunk is not
 // immediately conceded to the per-file fallback.
 export const BULK_URL_CHUNK_RETRY_DELAY_MILLIS = 1000;
@@ -216,6 +221,47 @@ export interface BulkDownloadUrlChunkFailure {
     keys: string[];
     error: any;
 }
+
+export interface BulkDownloadEntry {
+    key: string;
+    versionId?: string;
+}
+
+export interface BulkDownloadUrlResult {
+    files: {
+        key: string;
+        versionId?: string | null;
+        downloadUrl?: string | null;
+        success: boolean;
+        error?: string | null;
+    }[];
+    expiresIn: number;
+}
+
+/**
+ * One bulk download request for up to MAX_DOWNLOAD_KEYS_PER_REQUEST files of one asset, each
+ * optionally at a version. The caught error is thrown unchanged (an ApiError, or the TypeError of a
+ * request that got no reply, which isNetworkFailure recognizes), so the caller words the refusal.
+ */
+export const requestBulkDownloadUrls = async (
+    databaseId: string,
+    assetId: string,
+    entries: BulkDownloadEntry[]
+): Promise<BulkDownloadUrlResult> => {
+    if (entries.length > MAX_DOWNLOAD_KEYS_PER_REQUEST) {
+        throw new Error(
+            `A bulk download request holds at most ${MAX_DOWNLOAD_KEYS_PER_REQUEST} files`
+        );
+    }
+    return apiClient.post(`database/${databaseId}/assets/${assetId}/download`, {
+        body: {
+            downloadType: "assetFile",
+            keys: entries.map((e) =>
+                e.versionId ? { key: e.key, versionId: e.versionId } : { key: e.key }
+            ),
+        },
+    });
+};
 
 /**
  * Generate presigned download URLs for a set of file keys, returning a map

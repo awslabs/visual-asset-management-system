@@ -41,6 +41,11 @@ jest.mock("./edh/pages/EdhWorkstationsPage", () => ({
     default: () => <div data-testid="edh-workstations-page" />,
 }));
 
+jest.mock("./assetDataCatalog/pages/DatabaseDataCatalogPage", () => ({
+    __esModule: true,
+    default: () => <div data-testid="asset-data-catalog-page" />,
+}));
+
 jest.mock("../services/APIService", () => ({
     createConstraint: jest.fn(),
     fetchRoles: jest.fn().mockResolvedValue([]),
@@ -51,6 +56,8 @@ jest.mock("../services/APIService", () => ({
 const EDH = [addonFeaturesEnabled.EDH_WORKSTATIONS];
 const EDH_ALL = [...EDH, addonFeaturesEnabled.EDH_CONTAINERS];
 const EDH_PATHS = ["/edh/workstations", "/edh/workstations/simulations", "/edh/admin"];
+const DATA_CATALOG = [addonFeaturesEnabled.ASSET_DATA_CATALOG_ADDON];
+const DATA_CATALOG_ROUTE = "/databases/:databaseId/data-catalog";
 const isEdh = (path: string) => path.startsWith("/edh/");
 
 const mockCheck = checkWebRoutesAllowed as jest.MockedFunction<typeof checkWebRoutesAllowed>;
@@ -373,5 +380,48 @@ describe("Create Constraint", () => {
         expect(
             screen.queryByText("This object type is not offered on this deployment")
         ).not.toBeInTheDocument();
+    });
+});
+
+describe("the data catalog page follows its switch", () => {
+    const renderAt = (url: string, features: string[]) =>
+        render(
+            <RuntimeConfigContext.Provider value={{ featuresEnabled: features }}>
+                <MemoryRouter initialEntries={[url]}>
+                    <AppRoutes
+                        navigationOpen={true}
+                        setNavigationOpen={jest.fn()}
+                        user={undefined}
+                    />
+                </MemoryRouter>
+            </RuntimeConfigContext.Provider>
+        );
+
+    it("has no data catalog route with the add-on off", () => {
+        expect(routeTableFor([]).map((r) => r.path)).not.toContain(DATA_CATALOG_ROUTE);
+        expect(routeTableFor(DATA_CATALOG).map((r) => r.path)).toContain(DATA_CATALOG_ROUTE);
+    });
+
+    it("with the add-on off its URL is not found and is not sent to the web-route check", async () => {
+        renderAt("/databases/db1/data-catalog/", []);
+        expect(await screen.findByText("Page not found")).toBeInTheDocument();
+        const checked = mockCheck.mock.calls.flatMap(([routes]) =>
+            routes.map((route) => route.route__path)
+        );
+        expect(checked).not.toContain(DATA_CATALOG_ROUTE);
+    });
+
+    it("with the add-on on its page renders", async () => {
+        renderAt("/databases/db1/data-catalog/", DATA_CATALOG);
+        expect(await screen.findByTestId("asset-data-catalog-page")).toBeInTheDocument();
+    });
+
+    it("Create Constraint offers the route only with the add-on on", () => {
+        expect(webRouteOptionsFor([]).map((o: any) => o.value ?? o.path ?? o)).not.toContain(
+            DATA_CATALOG_ROUTE
+        );
+        expect(webRouteOptionsFor(DATA_CATALOG).map((o: any) => o.value ?? o.path ?? o)).toContain(
+            DATA_CATALOG_ROUTE
+        );
     });
 });

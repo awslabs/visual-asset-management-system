@@ -2,14 +2,15 @@
 
 VAMS includes a plugin-based viewer system that enables browser-based visualization of 3D models, point clouds, media files, documents, and data -- without requiring desktop software or specialized licenses. This page is the single source of truth for all built-in viewers and their supported file extensions.
 
-VAMS ships **26 built-in viewer plugins** across five categories: 14 in 3D, 4 in Media, 4 in Document, 3 in Data and the Preview viewer. Sixteen are available in every deployment. The remaining ten are conditional:
+VAMS ships **29 built-in viewer plugins** across five categories: 14 in 3D, 5 in Media, 4 in Document, 5 in Data and the Preview viewer. Sixteen are available in every deployment. The remaining thirteen are conditional:
 
 -   **Two licensed viewers** — VNTANA and VEERUM, both [add-ons](../developer/addons-overview.md) — ship disabled and require both a vendor license and enabling them in the viewer configuration.
 -   **Five viewers require `app.webUi.allowUnsafeEvalFeatures`** — Needle USD, the SuperSplat Editor, ThatOpen IFC BIM, the Robotics Data Viewer and the Online 3D Viewer for Rhinoceros 3D (`.3dm`). Their loaders use `eval`, so VAMS does not offer them at all when a deployment has not enabled that setting.
 -   **Two add-on viewers** appear only when their add-on is enabled, and one of them also requires `app.webUi.allowUnsafeEvalFeatures`; [Add-on viewers](#add-on-viewers) names them.
 -   **The GeoTIFF Map Viewer** appears only when the deployment enables location services (`LOCATIONSERVICES`).
+-   **Three viewers** (the Time-Series Chart Viewer says above its chart that it reads the file itself, without the Data Catalog or a date filter) — the Parquet Table Viewer, the Time-Series Chart Viewer and the Image Set Viewer — appear only when the Asset Data Catalog add-on is enabled.
 
-The [master viewer table](#master-viewer-table) lists all 26; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (22) and `addonViewerConfig.json` (4); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
+The [master viewer table](#master-viewer-table) lists all 29; any other page quoting a viewer count is checked against this one. The count is the number of entries in `viewerConfig.json` (22) and `addonViewerConfig.json` (7); the Online 3D Viewer appears twice, once for the formats that need no `eval` and once for `.3dm`.
 
 ## Viewer categories
 
@@ -35,7 +36,7 @@ Before it shows a file, the Text Viewer reads the first 8 KiB and checks that it
 
 ### Data
 
-Tabular display of columnar data formats (CSV and FCS files), georeferenced rasters on the map (GeoTIFF Map Viewer), and playback of robotics logs (MCAP, ROS 1 and ROS 2 bags, PX4 ULog) in the Robotics Data Viewer. Other tabular formats, including R serialization (`.rds`) and Apache Parquet (`.parquet`), have no dedicated viewer; when such a file has a preview image, the file page's **Preview** option shows it in the Preview Viewer.
+Tabular display of columnar data formats (CSV and FCS files), georeferenced rasters on the map (GeoTIFF Map Viewer), and playback of robotics logs (MCAP, ROS 1 and ROS 2 bags, PX4 ULog) in the Robotics Data Viewer. With the Asset Data Catalog add-on enabled, the Parquet Table Viewer opens `.parquet` files and the Time-Series Chart Viewer charts `.parquet` and `.csv` files. Other tabular formats, including R serialization (`.rds`), have no dedicated viewer; when such a file has a preview image, the file page's **Preview** option shows it in the Preview Viewer.
 
 ### Preview
 
@@ -64,8 +65,9 @@ This table is the definitive reference for all built-in viewer plugins. The [SYS
 | **Physna Viewer**                      | 3D       | `.3ds`, `.asm`, `.catpart`, `.catproduct`, `.glb`, `.iam`, `.iges`, `.igs`, `.ipt`, `.jt`, `.obj`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.stl`, `.step`, `.stp`, `.x_b`, `.x_t`                             | 5        | No         | Embeds the Physna-hosted 3D/CAD viewer through a VAMS authorization proxy. Requires the Physna Sync add-on. See [Add-on viewers](#add-on-viewers).                                                                                                                                                                                                                                                |
 | **Miris Spatial Streaming**            | 3D       | `.usd`, `.usda`, `.usdc`, `.usdz`                                                                                                                                                                            | 0        | No         | Streams the Miris asset recorded in the USD file's metadata. Opens automatically for USD files. See [Add-on viewers](#add-on-viewers).                                                                                                                                                                                                                                                            |
 | **Image Viewer**                       | Media    | `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`                                                                                                                                                     | 1        | No         | Image fitted to the viewer panel. Loads on first use, like every viewer.                                                                                                                                                                                                                                                                                                                          |
+| **Image Set Viewer**                   | Media    | `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`                                                                                                                                                     | 2        | Yes        | Shows several images together in a grid that loads each image when it scrolls into view, with a full-size lightbox. Can also open up to 1,500 images as one dataset. Requires the Asset Data Catalog add-on.                                                                                                                                                                                      |
 | **TIFF/TGA Image Viewer**              | Media    | `.tga`, `.tif`, `.tiff`                                                                                                                                                                                      | 1        | No         | Decodes in the browser with pure-JavaScript libraries; multi-page TIFF page picker; falls back to the generated preview above the size or pixel cap.                                                                                                                                                                                                                                              |
-| **Video Player**                       | Media    | `.mp4`, `.webm`, `.mov`, `.mkv`, `.m4v`                                                                                                                                                                      | 1        | No         | Standard browser-native playback controls.                                                                                                                                                                                                                                                                                                                                                        |
+| **Video Player**                       | Media    | `.mp4`, `.webm`, `.mov`, `.mkv`, `.m4v`                                                                                                                                                                      | 1        | No         | Standard browser-native playback controls. Can also open up to 1,500 video files as one dataset, one playing at a time with previous and next.                                                                                                                                                                                                                                                    |
 | **Audio Player**                       | Media    | `.mp3`, `.wav`, `.ogg`, `.aac`, `.flac`, `.m4a`                                                                                                                                                              | 1        | No         | Standard browser-native playback controls.                                                                                                                                                                                                                                                                                                                                                        |
 | **PDF Viewer**                         | Document | `.pdf`                                                                                                                                                                                                       | 1        | No         | Navigation, zoom, and page management controls.                                                                                                                                                                                                                                                                                                                                                   |
 | **HTML Viewer**                        | Document | `.html`                                                                                                                                                                                                      | 1        | No         | Renders HTML presentations and documents.                                                                                                                                                                                                                                                                                                                                                         |
@@ -73,8 +75,12 @@ This table is the definitive reference for all built-in viewer plugins. The [SYS
 | **Text Diff Viewer**                   | Document | `.txt`, `.json`, `.xml`, `.html`, `.htm`, `.yaml`, `.yml`, `.toml`, `.ini`, `.ipynb`, `.inf`, `.cfg`, `.md`, `.sh`, `.csv`, `.py`, `.log`, `.js`, `.ts`, `.sql`, `.ps1`, `.mdl`, and files with no extension | 1        | No         | Compare-only: compares two text files, or two versions of one file, side by side or inline, including files from different assets. Offered only in compare mode, never in the visualize viewer list.                                                                                                                                                                                              |
 | **Columnar Data Viewer**               | Data     | `.fcs`, `.csv`                                                                                                                                                                                               | 2        | No         | Tabular data display with column headers.                                                                                                                                                                                                                                                                                                                                                         |
 | **GeoTIFF Map Viewer**                 | Data     | `.tif`, `.tiff`                                                                                                                                                                                              | 2        | Yes        | Shows georeferenced rasters on the Location Service map. Requires the `LOCATIONSERVICES` feature. See [GeoTIFF map viewer](#geotiff-map-viewer).                                                                                                                                                                                                                                                  |
+| **Parquet Table Viewer**               | Data     | `.parquet`                                                                                                                                                                                                   | 1        | No         | Reads a Parquet file in byte ranges and shows its rows in a grid, a window at a time, with a column picker. Can also open up to 1,500 files as one dataset. Requires the Asset Data Catalog add-on.                                                                                                                                                                                               |
+| **Time-Series Chart Viewer**           | Data     | `.parquet`, `.csv`                                                                                                                                                                                           | 3        | No         | Draws one numeric column against a time column, with at most 10,000 points per series. The Columnar Data Viewer stays first for `.csv`. Can also open up to 1,500 files as one dataset. Requires the Asset Data Catalog add-on.                                                                                                                                                                   |
 | **Robotics Data Viewer (Lichtblick)**  | Data     | `.mcap`, `.bag`, `.db3`, `.ulg`, `.ulog`                                                                                                                                                                     | 1        | Yes        | Lichtblick web app embedded via iframe: plots, 3D scene, images and raw messages on one shared timeline. Several `.mcap` files open on one timeline, and the files of a ROS 2 split bag open together. Requires `ALLOWUNSAFEEVAL`. See [Robotics data viewer](#robotics-data-viewer).                                                                                                             |
 | **Preview Viewer**                     | Preview  | `*` (all extensions)                                                                                                                                                                                         | 10       | No         | Displays a file's preview image when you choose the file page's **Preview** option, which appears only for a file that has one. Not offered in the **File** view.                                                                                                                                                                                                                                 |
+
+Some viewers also open several files as one dataset (dataset mode). The viewer receives the whole ordered set, and VAMS requests the download links for the set in bulk and renews them before they expire. If a link is refused, the viewer shows that file as unavailable with the reason the service gave, and the other files stay usable. The Video Player, the Robotics Data Viewer, the Parquet Table Viewer, the Time-Series Chart Viewer and the Image Set Viewer support dataset mode.
 
 ---
 
@@ -171,10 +177,10 @@ A binary `.usdc` file that pulls its geometry in through references (for example
 | Extension        | Default Viewer        | Other Available Viewers                     |
 | ---------------- | --------------------- | ------------------------------------------- |
 | `.aac`           | Audio Player          | --                                          |
-| `.bmp`           | Image Viewer          | --                                          |
+| `.bmp`           | Image Viewer          | Image Set Viewer                            |
 | `.flac`          | Audio Player          | --                                          |
-| `.gif`           | Image Viewer          | --                                          |
-| `.jpg` / `.jpeg` | Image Viewer          | --                                          |
+| `.gif`           | Image Viewer          | Image Set Viewer                            |
+| `.jpg` / `.jpeg` | Image Viewer          | Image Set Viewer                            |
 | `.m4a`           | Audio Player          | --                                          |
 | `.m4v`           | Video Player          | --                                          |
 | `.mkv`           | Video Player          | --                                          |
@@ -182,13 +188,15 @@ A binary `.usdc` file that pulls its geometry in through references (for example
 | `.mp3`           | Audio Player          | --                                          |
 | `.mp4`           | Video Player          | --                                          |
 | `.ogg`           | Audio Player          | --                                          |
-| `.png`           | Image Viewer          | --                                          |
-| `.svg`           | Image Viewer          | --                                          |
+| `.png`           | Image Viewer          | Image Set Viewer                            |
+| `.svg`           | Image Viewer          | Image Set Viewer                            |
 | `.tga`           | TIFF/TGA Image Viewer | --                                          |
 | `.tif` / `.tiff` | TIFF/TGA Image Viewer | GeoTIFF Map Viewer (with location services) |
 | `.wav`           | Audio Player          | --                                          |
-| `.webp`          | Image Viewer          | --                                          |
+| `.webp`          | Image Viewer          | Image Set Viewer                            |
 | `.webm`          | Video Player          | --                                          |
+
+With the Asset Data Catalog add-on enabled, a selection of several images in the file manager is offered **View Asset Files**, because the Image Set Viewer opens them together.
 
 :::info[Video formats and browser support]
 The Video Player plays a file through the browser's built-in `<video>` element, so a file plays only when the browser can open its container and decode its codecs. `.mp4`, `.m4v`, and `.webm` are broadly supported. `.mov` and `.mkv` play in some browsers and not in others. When the browser cannot open a file, the player shows `Error: Failed to load video file`; a file whose video codec the browser cannot decode may play only its audio track. Chrome, Edge, Firefox, and Safari cannot open AVI (`.avi`), Flash Video (`.flv`), or Windows Media Video (`.wmv`) files, so VAMS offers no viewer for them. Download these files to play them in a desktop media player.
@@ -196,32 +204,33 @@ The Video Player plays a file through the browser's built-in `<video>` element, 
 
 ### Document and data extensions
 
-| Extension        | Default Viewer       | Other Available Viewers                    |
-| ---------------- | -------------------- | ------------------------------------------ |
-| `.cfg`           | Text Viewer          | --                                         |
-| `.csv`           | Text Viewer          | Columnar Data Viewer                       |
-| `.fcs`           | Columnar Data Viewer | --                                         |
-| `.htm`           | Text Viewer          | --                                         |
-| `.html`          | HTML Viewer          | Text Viewer                                |
-| `.inf`           | Text Viewer          | --                                         |
-| `.ini`           | Text Viewer          | --                                         |
-| `.ipynb`         | Text Viewer          | --                                         |
-| `.js`            | Text Viewer          | --                                         |
-| `.json`          | Text Viewer          | Cesium 3D Tileset Viewer, VEERUM 3D Viewer |
-| `.log`           | Text Viewer          | --                                         |
-| `.md`            | Text Viewer          | --                                         |
-| `.mdl`           | Text Viewer          | --                                         |
-| `.pdf`           | PDF Viewer           | --                                         |
-| `.ps1`           | Text Viewer          | --                                         |
-| `.py`            | Text Viewer          | --                                         |
-| `.sh`            | Text Viewer          | --                                         |
-| `.sql`           | Text Viewer          | --                                         |
-| `.toml`          | Text Viewer          | --                                         |
-| `.ts`            | Text Viewer          | --                                         |
-| `.txt`           | Text Viewer          | --                                         |
-| `.xml`           | Text Viewer          | --                                         |
-| `.yaml` / `.yml` | Text Viewer          | --                                         |
-| (no extension)   | Text Viewer          | --                                         |
+| Extension        | Default Viewer       | Other Available Viewers                        |
+| ---------------- | -------------------- | ---------------------------------------------- |
+| `.cfg`           | Text Viewer          | --                                             |
+| `.csv`           | Text Viewer          | Columnar Data Viewer, Time-Series Chart Viewer |
+| `.fcs`           | Columnar Data Viewer | --                                             |
+| `.htm`           | Text Viewer          | --                                             |
+| `.html`          | HTML Viewer          | Text Viewer                                    |
+| `.inf`           | Text Viewer          | --                                             |
+| `.ini`           | Text Viewer          | --                                             |
+| `.ipynb`         | Text Viewer          | --                                             |
+| `.js`            | Text Viewer          | --                                             |
+| `.json`          | Text Viewer          | Cesium 3D Tileset Viewer, VEERUM 3D Viewer     |
+| `.log`           | Text Viewer          | --                                             |
+| `.md`            | Text Viewer          | --                                             |
+| `.mdl`           | Text Viewer          | --                                             |
+| `.parquet`       | Parquet Table Viewer | Time-Series Chart Viewer                       |
+| `.pdf`           | PDF Viewer           | --                                             |
+| `.ps1`           | Text Viewer          | --                                             |
+| `.py`            | Text Viewer          | --                                             |
+| `.sh`            | Text Viewer          | --                                             |
+| `.sql`           | Text Viewer          | --                                             |
+| `.toml`          | Text Viewer          | --                                             |
+| `.ts`            | Text Viewer          | --                                             |
+| `.txt`           | Text Viewer          | --                                             |
+| `.xml`           | Text Viewer          | --                                             |
+| `.yaml` / `.yml` | Text Viewer          | --                                             |
+| (no extension)   | Text Viewer          | --                                             |
 
 The Text Diff Viewer compares files of every extension in this table that the Text Viewer opens; it is offered only to compare, not in the Visualize picker. A file with no extension opens in the Text Viewer, and two versions of it, or the file and a text file such as `LICENSE` and `LICENSE.txt`, can be compared in the Text Diff Viewer. A selection that mixes a file with no extension and a file no text viewer reads, such as `README` and `model.glb`, has no viewer.
 
@@ -305,10 +314,13 @@ For more information on partner integrations, see [Partner Integrations](../addi
 
 Some viewers are provided by optional VAMS add-ons and are gated by a feature flag emitted from the backend. They only appear in the viewer selector when the corresponding add-on is enabled in the deployment configuration.
 
-| Viewer                      | Vendor                            | Formats                                                                                                                                                                          | Feature flag   | Add-on                                           |
-| --------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ------------------------------------------------ |
-| **Physna Viewer**           | [Physna](https://www.physna.com/) | `.3ds`, `.asm`, `.catpart`, `.catproduct`, `.glb`, `.iam`, `.iges`, `.igs`, `.ipt`, `.jt`, `.obj`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.stl`, `.step`, `.stp`, `.x_b`, `.x_t` | `PHYSNA_ADDON` | `app.addons.usePhysnaSync.enabled` is `true`     |
-| **Miris Spatial Streaming** | [Miris](https://miris.com/)       | `.usd`, `.usda`, `.usdc`, `.usdz`                                                                                                                                                | `MIRIS_ADDON`  | `app.addons.useMirisStreaming.enabled` is `true` |
+| Viewer                       | Vendor                            | Formats                                                                                                                                                                          | Feature flag               | Add-on                                             |
+| ---------------------------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
+| **Physna Viewer**            | [Physna](https://www.physna.com/) | `.3ds`, `.asm`, `.catpart`, `.catproduct`, `.glb`, `.iam`, `.iges`, `.igs`, `.ipt`, `.jt`, `.obj`, `.par`, `.prt`, `.sldasm`, `.sldprt`, `.stl`, `.step`, `.stp`, `.x_b`, `.x_t` | `PHYSNA_ADDON`             | `app.addons.usePhysnaSync.enabled` is `true`       |
+| **Parquet Table Viewer**     | VAMS                              | `.parquet`                                                                                                                                                                       | `ASSET_DATA_CATALOG_ADDON` | `app.addons.useAssetDataCatalog.enabled` is `true` |
+| **Time-Series Chart Viewer** | VAMS                              | `.parquet`, `.csv`                                                                                                                                                               | `ASSET_DATA_CATALOG_ADDON` | `app.addons.useAssetDataCatalog.enabled` is `true` |
+| **Image Set Viewer**         | VAMS                              | `.png`, `.jpg`, `.jpeg`, `.svg`, `.gif`, `.webp`, `.bmp`                                                                                                                         | `ASSET_DATA_CATALOG_ADDON` | `app.addons.useAssetDataCatalog.enabled` is `true` |
+| **Miris Spatial Streaming**  | [Miris](https://miris.com/)       | `.usd`, `.usda`, `.usdc`, `.usdz`                                                                                                                                                | `MIRIS_ADDON`              | `app.addons.useMirisStreaming.enabled` is `true`   |
 
 The Physna Viewer renders the Physna-hosted 3D/CAD viewer inside VAMS. A VAMS-authorized endpoint applies both authorization tiers and returns a Physna viewer token to the browser, which then loads the viewer directly from Physna; the Physna client credentials stay in AWS Secrets Manager and never reach the browser. That token carries no asset scope, so Physna-hosted viewer access is flat across every synced database. See the [Physna Integration](../developer/addon/physna-integration.md#physna-viewer) developer guide for architecture, configuration, and the side effects of that limitation.
 
@@ -388,7 +400,8 @@ A selection opens in the viewer when all its files share one format, and its fil
 -   **Range-read formats.** An indexed `.mcap` opens after reading its summary at the end of the file, and seeking reads only the blocks the current time needs. The reader keeps up to 500 MiB of each file in memory; a file at or below that size is read in full in the background once it is open. An unindexed `.mcap` larger than 1 GiB cannot be opened (a Lichtblick limit).
 -   **Whole-file formats.** `.db3` and `.ulg` files are downloaded in full before they open. The selection may total at most `customParameters.maxWholeFileBytes` (1 GiB by default, set on the `robotics-data-viewer` entry in `viewerConfig.json`); a larger selection is refused with a message naming each file, its size and the limit, before its contents are downloaded. When you select several files together, VAMS knows their sizes and refuses an oversized selection before it requests any download; for a single file, the viewer refuses it from the size Amazon S3 reports. A ROS 2 `.db3` carries no message definitions, so only messages of well-known ROS 2 types are decoded.
 -   **Load errors.** An error the viewer meets while opening a file, including that size refusal, appears in the viewer's **Alerts** tab, next to its **Topics** tab.
--   **Presigned URL lifetime.** The viewer reads range-read files for as long as it is open. Once the presigned URL expires (`app.authProvider.presignedUrlTimeoutSeconds`, 24 hours by default), close and reopen the file.
+-   **Presigned URL lifetime.** When you open a single file, the viewer reads it for as long as it is open. Once the presigned URL expires (`app.authProvider.presignedUrlTimeoutSeconds`, 24 hours by default), close and reopen the file. When you open a dataset of several files, the viewer renews the links itself: if the app reports that its links expired, VAMS requests new ones and reloads the viewer, and playback restarts from the beginning. In practice the links stop working when the credentials that signed them expire, about an hour after they were requested, so expect this reload roughly hourly even with the default 24-hour link lifetime.
+-   **Dataset mode.** The viewer can open up to 100 files as one dataset, under the same per-format rules and the same total size limit as a selection of files.
 -   **Extensions and User Scripts.** Lichtblick extensions are not available in VAMS: the viewer installs and loads none, and its Extensions settings say so. Dropping a `.foxe` extension file onto the viewer installs nothing and shows a message that extensions are not available. User Scripts are available: they are code you write in the viewer's User Scripts panel, and they run in your browser, in a web worker, which cannot read the page's local storage.
 -   **Map panel base map.** The Map panel draws GPS fixes (`sensor_msgs/NavSatFix`, `foxglove.LocationFix`) and GeoJSON on a blank background. Its base map is made of tile images from a map server, and the Content Security Policy blocks them, so the browser requests no tile from a third-party server. To show a base map, allow a tile server that your organization operates or licenses: add its origin to `imgSrc` in `infra/config/csp/cspAdditionalConfig.json` (see [Content Security Policy](../deployment/configuration-reference.md#content-security-policy-infraconfigcspcspadditionalconfigjson)) and redeploy. Then, in the Map panel's settings, set **Tile layer** to **Custom** and enter the server's tile URL with the `{z}`, `{x}` and `{y}` placeholders. The panel's built-in **Map** and **Satellite** layers load from `tile.openstreetmap.org` and `server.arcgisonline.com`. The OpenStreetMap tile usage policy requires browser requests to carry a `Referer` header, and the viewer page sends none, so do not allow the OpenStreetMap tile servers; review any provider's terms before allowing its origin.
 

@@ -4,7 +4,7 @@
  */
 
 import { ViewerPluginConfig } from "./types";
-import { supportsAllExtensions } from "./extensionMatching";
+import { supportsAllExtensions, describeExtensionToken } from "./extensionMatching";
 import { CompareContext, admitsCompareShape } from "./compareShape";
 
 /**
@@ -86,6 +86,51 @@ export function admitsCompareSelection(
     }
 
     return true;
+}
+
+/**
+ * Dataset-path compatibility gate. A viewer is offered in dataset mode only when it declares
+ * `datasetMode.enabled`, the file count is within [1, maxFiles] and it can render every selected
+ * extension (supportsAllExtensions).
+ */
+export function admitsDatasetSelection(
+    config: ViewerPluginConfig,
+    fileExtensions: string[],
+    fileCount: number
+): boolean {
+    const dataset = config.datasetMode;
+    if (!dataset || dataset.enabled !== true) {
+        return false;
+    }
+    if (fileCount < 1 || fileCount > dataset.maxFiles) {
+        return false;
+    }
+    return supportsAllExtensions(config.supportedExtensions, fileExtensions);
+}
+
+/**
+ * Why no dataset viewer opens a selection of the right types: the count is over the cap of every
+ * dataset viewer that lists all the extensions. null when no such viewer exists or the count fits.
+ */
+export function datasetRefusalMessage(
+    configs: ViewerPluginConfig[],
+    fileExtensions: string[],
+    fileCount: number
+): string | null {
+    const capable = configs.filter(
+        (config) =>
+            config.datasetMode?.enabled === true &&
+            supportsAllExtensions(config.supportedExtensions, fileExtensions)
+    );
+    if (capable.length === 0) {
+        return null;
+    }
+    const max = Math.max(...capable.map((config) => config.datasetMode!.maxFiles));
+    if (fileCount <= max) {
+        return null;
+    }
+    const types = fileExtensions.map(describeExtensionToken).join(", ");
+    return `This selection has ${fileCount} files (${types}); the viewers for these files open at most ${max}. Select fewer files.`;
 }
 
 /**
