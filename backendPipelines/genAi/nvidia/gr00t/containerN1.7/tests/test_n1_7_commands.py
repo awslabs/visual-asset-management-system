@@ -251,6 +251,15 @@ class TestModelCache:
 
 
 @pytest.mark.unit
+class TestBaseModelRefusal:
+    @pytest.mark.parametrize("value", ["attacker/evil-model", "/mnt/efs/../evil-model"])
+    def test_the_refusal_does_not_repeat_the_value(self, value):
+        with pytest.raises(Exception, match="baseModelPath") as raised:
+            _load_main().validate_base_model_path(value)
+        assert "evil-model" not in str(raised.value)
+
+
+@pytest.mark.unit
 class TestEvalArgumentsAreChecked:
     def test_a_checkpoint_tag_that_is_not_an_n1_7_tag_is_not_used(self, tmp_path):
         path = _tagged_checkpoint(tmp_path, _BASE_TAGS + ["--save-plot-path=/x"], ["--save-plot-path=/x"])
