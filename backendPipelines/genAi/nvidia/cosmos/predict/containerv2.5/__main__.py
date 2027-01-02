@@ -425,9 +425,11 @@ def main():
             logger.info("Step 2: Downloading input video")
             logger.info("=" * 80)
 
-            # Extract filename from S3 path
+            # The framework compares extensions case-sensitively. Keep the S3 key intact,
+            # but use its lower-case extension on the local copy.
             input_filename = Path(parse_s3_uri(input_s3_asset_file_path)[1]).name
-            input_file_path = INPUT_DIR / input_filename
+            local_filename = Path(input_filename)
+            input_file_path = INPUT_DIR / local_filename.with_suffix(local_filename.suffix.lower())
 
             download_from_s3(input_s3_asset_file_path, input_file_path, input_version_id)
 

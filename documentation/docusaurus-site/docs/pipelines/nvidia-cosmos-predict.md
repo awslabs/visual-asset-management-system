@@ -261,7 +261,7 @@ The v2.5 Video2World models generate videos from input images or videos with opt
 -   `nvidia-cosmos-predict2-video2world-2b` (2B parameter model)
 -   `nvidia-cosmos-predict2-video2world-14b` (14B parameter model)
 
-**Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
+**Input Formats:** `.mp4`, `.mov` (converted to `.mp4` before inference), `.jpg`, `.jpeg`, `.png`, `.webp`, in lower or upper case
 
 **Input Frame Handling:** The v2.5 model accepts either **1 frame** (image) or **2 frames** (video) as conditioning input.
 
@@ -355,7 +355,7 @@ The v2.5 Video2World models generate videos from input images or videos with opt
 -   `nvidia-cosmos-predict2-video2world-2b` (2B parameter model)
 -   `nvidia-cosmos-predict2-video2world-14b` (14B parameter model)
 
-**Input Formats:** `.mp4`, `.mov`, `.jpg`, `.jpeg`, `.png`, `.webp`
+**Input Formats:** `.mp4`, `.mov` (converted to `.mp4` before inference), `.jpg`, `.jpeg`, `.png`, `.webp`, in lower or upper case
 
 **Input Frame Handling:** The v2.5 model accepts either **1 frame** (image) or **2 frames** (video) as conditioning input.
 
