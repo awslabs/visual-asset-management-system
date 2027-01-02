@@ -85,7 +85,7 @@ def abort_external_workflow(error, task_token, context_info=None):
     """
     try:
         if task_token and task_token.strip():
-            logger.info(f"Aborting external workflow with task token: {task_token[:20]}...")
+            logger.info(f"Aborting external workflow (task token {len(task_token)} characters)")
 
             # Enhanced error message with context
             error_message = f'Pipeline Failure: {error}'
