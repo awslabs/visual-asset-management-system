@@ -121,7 +121,8 @@ def test_a_repeated_launch_answers_the_query_it_made_and_starts_nothing(world):
     assert len(world.athena.started) == 1 and len(world.rows("USERSLOT#")) == 1
     world.claims = OTHER_CLAIMS
     try:
-        assert world.run(a4(job_id=job_id))["statusCode"] == 409
+        # The job row names the first user as owner, so another user's launch of the id is refused before the record.
+        assert world.run(a4(job_id=job_id))["statusCode"] == 403
     finally:
         world.claims = CLAIMS
 

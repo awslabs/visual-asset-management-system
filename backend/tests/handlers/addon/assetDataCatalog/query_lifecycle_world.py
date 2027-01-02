@@ -358,6 +358,16 @@ class World:
                        {"AttributeName": "assetId", "KeyType": "RANGE"}],
             AttributeDefinitions=[{"AttributeName": "databaseId", "AttributeType": "S"},
                                   {"AttributeName": "assetId", "AttributeType": "S"}])
+        self.jobs = ddb.create_table(
+            TableName="t-jobs", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "jobId", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "jobId", "AttributeType": "S"}])
+        self.user_roles = ddb.create_table(
+            TableName="t-userroles", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "userId", "KeyType": "HASH"},
+                       {"AttributeName": "roleName", "KeyType": "RANGE"}],
+            AttributeDefinitions=[{"AttributeName": "userId", "AttributeType": "S"},
+                                  {"AttributeName": "roleName", "AttributeType": "S"}])
         self.enforcer = FakeEnforcer()
         self.s3 = FakeS3()
         self.glue = FakeGlue()
@@ -442,6 +452,21 @@ class World:
     def query_ids(self):
         return [item["queryId"] for item in self.rows("QUERY#")]
 
+    def job_row(self, job_id, owner, database=D, asset=None, kind=None, **extra):
+        """The jobs table row the core jobs service wrote before it invoked the function (the function reads the
+        owner and the scope from it). Not written again when a test already wrote one."""
+        if self.jobs.get_item(Key={"jobId": job_id}).get("Item"):
+            return
+        item = {"jobId": job_id, "kind": kind or svc.QUERY_JOB_KIND, "ownerUserId": owner, "databaseId": database,
+                "state": "QUEUED", "expiresAt": 4_000_000_000, **extra}
+        if asset:
+            item["assetId"] = asset
+        self.jobs.put_item(Item=item)
+
+    def assign_roles(self, user, *names):
+        for name in names:
+            self.user_roles.put_item(Item={"userId": user, "roleName": name})
+
     def run(self, request):
         if "_jobCall" not in request:
             return svc.lambda_handler(request, None)
@@ -452,6 +477,8 @@ class World:
             call["claims"] = self.claims
             if call["query"] is None:
                 call.pop("query")
+            if call["ownerUserId"]:
+                self.job_row(call["jobId"], call["ownerUserId"], call["databaseId"], call["assetId"])
         else:
             # The framework sends the job's own scope; a test names only the id, so the scope comes from the record.
             # A fresh table handle: a test may have patched the world's own handle to fail the function's reads.
@@ -459,6 +486,9 @@ class World:
                       .get("Item") if isinstance(call["jobId"], str) else None)
             call["databaseId"] = (record or {}).get("databaseId", D)
             call["assetId"] = (record or {}).get("assetId")
+            call.pop("query", None)
+            if call["ownerUserId"] and isinstance(call["jobId"], str):
+                self.job_row(call["jobId"], call["ownerUserId"], call["databaseId"], call["assetId"])
             call.pop("query", None)
         return self.answer_as_route(svc.lambda_handler({"jobKindCall": call}, None))
 
@@ -501,6 +531,7 @@ def make_world(monkeypatch):
         for target, name, value in (
                 (svc, "asset_table", w.gate(w.assets)), (svc, "buckets_table", w.gate(w.buckets)),
                 (svc, "catalog_state_table", w.gate(w.catalog)), (svc, "query_table", w.gate(w.queries)),
+                (svc, "jobs_table", w.gate(w.jobs)), (svc, "user_roles_table", w.gate(w.user_roles)),
                 (svc, "dynamodb", w.gate(w.ddb)), (svc, "_ASSET_TABLE_NAME", w.assets.name),
                 (svc, "glue_client", w.gate(w.glue)), (svc, "athena", w.gate(w.athena)),
                 (svc, "athena_start", w.gate(w.athena)), (svc, "s3_client_for_bucket", lambda details: w.s3),

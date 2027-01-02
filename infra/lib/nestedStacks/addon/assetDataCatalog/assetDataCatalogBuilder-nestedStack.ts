@@ -64,6 +64,7 @@ import {
     buildDataCatalogQueryServiceFunction,
     grantAssetDataCatalogFunctions,
     grantCatalogQueueConsume,
+    grantCatalogTable,
     grantPruneInvoke,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
@@ -384,6 +385,16 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             environment: commonEnvironment,
         });
         this.queryFunction = queryService;
+        // A job's launch, status and cancel take the owner from the job's own row: read access to the jobs table
+        // (GetItem and Query, the table's ARN alone) and its name.
+        const jobsTable = storage.dynamo.jobsStorageTable;
+        if (!jobsTable) {
+            throw new Error(
+                "The Asset Data Catalog query function needs the jobs table of the second storage stack."
+            );
+        }
+        queryService.addEnvironment("JOBS_STORAGE_TABLE_NAME", jobsTable.tableName);
+        grantCatalogTable(queryService, jobsTable.tableArn, { indexes: false });
         const fileSync = buildAssetDataCatalogFileSyncFunction(this, {
             ...base,
             environment: commonEnvironment,

@@ -9,9 +9,13 @@ results and resolve routes are in ``dataCatalogQueryResults``.
 A query is started, read and cancelled through the core ``/jobs`` routes (``dataCatalogQueryJobKind.py``). The core
 jobs service sends ``{"jobKindCall": {"op": "launch"|"status"|"cancel", ...}}`` with no ``requestContext``; only
 that service's role may invoke this function besides API Gateway (the two results routes) and the reaper's rule.
-The query id is the job id. A launch carries the caller's claims as the authorizer passed them (MFA-less and
-API-key sessions with their narrowed roles); they are used for that call's Tier 2 checks, the database scope and the
-slot lease and are never stored or logged. Answers are ``{"ok": <body>}`` or
+The query id is the job id. The call's payload is never trusted for identity (only the jobs service role may invoke
+this function, and the payload is still only data): a launch reads the job's own row in the jobs table by its id,
+takes the owner from that row (the call's job kind, database and asset must match the row, else the generic
+refusal), reads that owner's roles from the user roles table and builds the claims for the call's Tier 2 checks,
+the database scope and the slot lease from those. The ``claims`` key of the payload is still accepted and ignored.
+The claims are built without MFA, as a job launch is documented MFA-less (an MFA-gated role does not widen a query);
+they are never stored or logged. Answers are ``{"ok": <body>}`` or
 ``{"refusal": {"statusCode", "message", "code"?, "retryAfterSeconds"?}}``.
 
 A query runs as the CALLER's scope, never the Lambda's: Athena reads the asset buckets with this function's role,
@@ -62,6 +66,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import boto3
 from aws_lambda_powertools.utilities.parser import ValidationError
 from aws_lambda_powertools.utilities.typing import LambdaContext
+from boto3.dynamodb.conditions import Key
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 
@@ -76,10 +81,10 @@ from common.downloadEligibility import MSG_ASSET_NOT_DISTRIBUTABLE
 from common.dynamodb import batch_get_items, get_asset_record
 from common.eventLogSummary import event_log_summary
 from common.fileAttribution import nested_locations_of_asset
-from common.jobs.store import is_valid_job_id
+from common.jobs.store import JobStore, is_valid_job_id
 from common.resourceNames import ResourceKeys, get_table_name
 from common.s3 import s3_client_for_bucket
-from common.validators import validate
+from common.validators import normalize_userid, validate
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
 from handlers.auth import request_to_claims
@@ -424,6 +429,8 @@ try:
     buckets_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.S3_ASSET_BUCKETS_STORAGE_TABLE)))
     catalog_state_table = gated(_dynamodb_resource.Table(catalog_state_table_name()))
     query_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE)))
+    jobs_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.JOBS_STORAGE_TABLE)))
+    user_roles_table = gated(_dynamodb_resource.Table(get_table_name(ResourceKeys.USER_ROLES_STORAGE_TABLE)))
 except Exception:
     logger.exception("Failed loading resource names")
     raise
@@ -1767,16 +1774,35 @@ def _status_body(record: Dict[str, Any]) -> Dict[str, Any]:
     return answer
 
 
+# The job kind's id (``dataCatalogQueryJobKind.KIND_ID``; a test keeps the two equal).
+QUERY_JOB_KIND = "addon.assetDataCatalog.query"
+
+
+def _job_row(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The job's own row for this call, or ``None`` when it is missing, is not a query job, or names another scope
+    or owner than the call. The owner is always read from the row."""
+    job_id = call.get("jobId")
+    if not is_valid_job_id(job_id):
+        return None
+    row = JobStore(jobs_table).get(job_id, consistent=True)
+    if (not row or row.get("kind") != QUERY_JOB_KIND or not isinstance(row.get("ownerUserId"), str)
+            or not row["ownerUserId"] or row.get("databaseId") != call.get("databaseId")
+            or row.get("assetId") != call.get("assetId") or call.get("ownerUserId") != row["ownerUserId"]):
+        return None
+    return row
+
+
 def _job_record(event: Dict[str, Any], call: Dict[str, Any]
                 ) -> Tuple[Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
     """The query record of a status or cancel call: the job's own record, created by the job's owner and not expired.
     The framework decided the caller (the owner, with read access to the asset or database); anything else is the
     404 of an unknown query."""
     query_id = call.get("jobId")
-    if not is_valid_job_id(query_id):
+    job = _job_row(call)
+    if job is None:
         return None, _query_not_found(event)
     record = _get_query_record(query_id)
-    if (record is None or record.get("createdBy") != call.get("ownerUserId")
+    if (record is None or record.get("createdBy") != job["ownerUserId"]
             or record.get("databaseId") != call.get("databaseId")
             or record.get("assetId") != call.get("assetId")
             or _number(record.get("expiresAt")) <= _now_epoch()):
@@ -1799,18 +1825,40 @@ def _cancel_call(event: Dict[str, Any], call: Dict[str, Any], deadline: _Deadlin
     return success(body={"queryId": observed["queryId"], "status": observed["status"]})
 
 
+def _owner_roles(owner: str) -> List[str]:
+    """The role names assigned to ``owner`` in the user roles table (one partition Query, paged to the end), as the
+    authorizer reads them. Those modules cannot be imported here (the authorizer's module needs its own layer)."""
+    names: List[str] = []
+    kwargs: Dict[str, Any] = {"KeyConditionExpression": Key("userId").eq(normalize_userid(owner))}
+    while True:
+        response = user_roles_table.query(**kwargs)
+        names.extend(str(item["roleName"]) for item in response.get("Items", []) if item.get("roleName"))
+        if "LastEvaluatedKey" not in response:
+            return names
+        kwargs["ExclusiveStartKey"] = response["LastEvaluatedKey"]
+
+
+def _launch_identity(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The claims of a launch, from the job's own row and the owner's roles; ``None`` when the row does not vouch
+    for the call (``_job_row``). Nothing of the payload's ``claims`` is read."""
+    row = _job_row(call)
+    if row is None:
+        return None
+    owner = row["ownerUserId"]
+    return {"tokens": [owner], "roles": _owner_roles(owner), "externalAttributes": [], "mfaEnabled": False,
+            "authMethod": "jwt", "apiKeyId": None}
+
+
 def _launch_call(event: Dict[str, Any], call: Dict[str, Any], deadline: _Deadline) -> APIGatewayProxyResponseV2:
-    """The job's launch: the query start on the job's scope, as the caller. The caller's claims arrive with the call
-    and must name the job's owner; Tier 1 was the core ``POST /jobs`` route. A record that exists (a repeated launch)
-    answers that query and starts nothing; a record of another user is 409."""
-    claims = call.get("claims")
-    owner = call.get("ownerUserId")
-    tokens = claims.get("tokens") if isinstance(claims, dict) else None
-    if not isinstance(tokens, list) or not tokens or tokens[0] != owner or not isinstance(owner, str):
+    """The job's launch: the query start on the job's scope, as the job's owner. The owner and the owner's roles
+    come from the job row and the user roles table (see ``_launch_identity``), never from the payload; Tier 1 was
+    the core ``POST /jobs`` route. A record that exists (a repeated launch) answers that query and starts nothing;
+    a record of another user is 409."""
+    claims = _launch_identity(call)
+    if claims is None:
         return authorization_error(event=event)
+    owner = claims["tokens"][0]
     query_id = call.get("jobId")
-    if not is_valid_job_id(query_id):
-        return validation_error(body={"message": "Invalid job id"}, event=event)
     database_id, asset_id = call.get("databaseId"), call.get("assetId")
     checks = {"databaseId": {"value": database_id, "validator": "ID"}}
     if asset_id is not None:
