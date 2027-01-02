@@ -265,6 +265,7 @@ class TestEveryEndpointConstantMatchesARegisteredRoute:
         assert "/database" in routes
         assert "/database/{databaseId}/assets/{assetId}" in routes
         assert "/addon/physna/viewer" in routes
+        assert "/addon/data-catalog/queries/{queryId}" in routes
 
     def test_every_cli_path_constant_is_a_registered_route(self):
         routes = _registry_routes()

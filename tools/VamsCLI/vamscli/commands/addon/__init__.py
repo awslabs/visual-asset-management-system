@@ -12,6 +12,6 @@ add-on command never replaces a core one, and a custom command never replaces an
 
 # Modules are imported whole, so `vamscli.commands.addon.<module>` keeps naming the module rather than
 # its command group.
-from . import edh
+from . import data_catalog, edh
 
-ADDON_COMMANDS = [edh.edh]
+ADDON_COMMANDS = [edh.edh, data_catalog.data_catalog]
