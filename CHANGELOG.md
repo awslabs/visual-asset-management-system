@@ -20,6 +20,9 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Features
 
+-   **Backend** The file-upload trigger dispatcher reports `FilesSeen`, `FilesResolved`, `LaunchesStarted`, `LaunchesLockRefused`, `LaunchesNotDispatchable`, `LaunchesExcludedByCapability` and `LaunchesFailed` as Amazon CloudWatch metrics (namespace `VAMS/WorkflowTriggerDispatch`); launches are unchanged. (issue #2843)
+-   **CDK** Two alarms watch the file-upload trigger dispatch queue: the age of its oldest message (over 15 minutes) and its dead-letter queue (any message). (issue #2843)
+-   **Docs** New architecture page on file-upload trigger dispatch: the metrics, the alarms, and how to measure launches per minute. (issue #2843)
 -   **Pipelines** New NVIDIA FoundationFlow scene-flow pipeline in its own nested stack (`app.pipelines.useNvidiaFoundationFlow`, off by default): dense metric 3D motion between two RGB-D frames, from a frame-pair bundle, a frame sequence or five selected files, with the flow arrays, a visualization image, a motion-coloured point cloud and, for a sequence, a video written beside the input ([#3168](https://github.com/awslabs/visual-asset-management-system/issues/3168))
     -   Note: FoundationFlow code and weights are licensed for non-commercial research or evaluation use only, and its checkpoint carries the DINOv3 License's trade-control terms; the pipeline deploys only with `acceptNvidiaNonCommercialLicense` set to `true`, and VAMS distributes neither the code nor the weights.
     -   Note: a bundle's structure is checked before any GPU starts, and frame, depth and camera-matrix checks fail the job with the file and the rule; T4 and V100 instance types are refused at deploy time, and AWS GovCloud (US) and AWS European Sovereign Cloud deployments default to G6 types and get a licence-terms warning.

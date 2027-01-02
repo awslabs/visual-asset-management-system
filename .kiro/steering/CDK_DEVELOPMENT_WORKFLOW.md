@@ -292,6 +292,8 @@ Workflow executions use a workflow-keyed data model spread across 11 DynamoDB ta
 
 The legacy `WorkflowExecutionsStorageTable` is retained intact as the migration read source.
 
+**Trigger dispatcher alarms (#2843, mirrors `infra/CLAUDE.md`).** The file-upload trigger dispatcher's queue carries two alarms with no action, built in `buildWorkflowTriggerDispatchFunction` (`lib/lambdaBuilder/workflowFunctions.ts`): `<core stack name>-workflowTriggerDispatchQueueAge` (oldest message over 900 s for 2 periods) and `<core stack name>-workflowTriggerDispatchDlq` (any visible message). The dispatcher's metrics are in the namespace `VAMS/WorkflowTriggerDispatch`; the operator page is `docs/architecture/workflow-trigger-dispatch.md`. Pinned by `test/partition/eventSourceMappingGovCloudTags.test.ts`.
+
 ## 📋 **Development Workflow Checklist**
 
 ### **Phase 1: Pre-Implementation**
