@@ -164,6 +164,8 @@ describe("ApiBuilder3 follows either switch", () => {
             mutate: (c: any) => {
                 setRegistration(false)(c);
                 c.app.auditLogging.search.enabled = false;
+                // The upload session queues are built in ApiBuilder3 too (#1528).
+                c.app.uploadSessions.enabled = false;
             },
             mutateKey: "runtime-buckets-off-audit-off",
         });

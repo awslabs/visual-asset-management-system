@@ -17,6 +17,7 @@ import {
 } from "../../lambdaBuilder/bucketFunctions";
 import { RouteRegistry, attachFunctionToApi } from "./apiRouteRegistry";
 import * as Config from "../../../config/config";
+import { buildUploadSessionQueues } from "./constructs/uploadSessionQueues";
 
 /**
  * Properties for the third API builder nested stack.
@@ -109,6 +110,13 @@ export class ApiBuilder3NestedStack extends NestedStack {
                     registry: registry,
                 });
             }
+        }
+
+        // The resumable upload session queues and their alarms (#1528), only when app.uploadSessions.enabled is
+        // true. Built here, with the functions that consume them, so they cost the storage stack no Output
+        // (constructs/uploadSessionQueues.ts); the files table stays in the storage stack.
+        if (storageResources.uploadSessions) {
+            buildUploadSessionQueues(this, config, storageResources.encryption.kmsKey);
         }
 
         // Nag suppressions, scoped with appliesTo as in ApiBuilder2: the audit-table and log

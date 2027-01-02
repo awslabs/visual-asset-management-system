@@ -145,6 +145,31 @@ class FirstSetupDefectTests(TempDirCase):
         self.assertEqual(code, 0, err)
         self.assertEqual(plan["roles"][0]["statements"][0]["Resource"], "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*")
 
+    def test_1_a_table_arn_built_from_the_table_name_resolves_like_its_arn(self):
+        # Table.fromTableAttributes({ tableName }) in a sibling stack: the grant writes the ARN from the table's Ref.
+        path = "vams-core-example-us-east-1/S/Table"
+        built = f"arn:(PARTITION):dynamodb:us-east-1:111111111111:table/({path}/Resource.Ref)"
+        for props, expected in (
+            ({"GlobalSecondaryIndexes": [{"IndexName": "i"}]}, ["arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*", "arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*/index/*"]),
+            ({}, ["arn:aws:dynamodb:us-east-1:111111111111:table/vams-core-example-us-east-1-*"]),
+        ):
+            with self.subTest(indexes=bool(props)):
+                resources = {path + "/Resource": {"Type": "AWS::DynamoDB::Table", "Properties": props}}
+                stmt = {"Effect": "Allow", "Action": "dynamodb:Query", "Resource": [built, "${Token[TOKEN.7]}"]}
+                code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], resources)
+                self.assertEqual(code, 0, err)
+                resource = plan["roles"][0]["statements"][0]["Resource"]
+                self.assertEqual(sorted(resource) if isinstance(resource, list) else [resource], expected)
+
+    def test_1_a_name_built_arn_of_another_type_is_not_taken_for_a_table(self):
+        path = "vams-core-example-us-east-1/S/Queue"
+        built = f"arn:(PARTITION):dynamodb:us-east-1:111111111111:table/({path}/Resource.Ref)"
+        resources = {path + "/Resource": {"Type": "AWS::SQS::Queue"}}
+        stmt = {"Effect": "Allow", "Action": "dynamodb:Query", "Resource": [built, "${Token[TOKEN.8]}"]}
+        code, _plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], resources)
+        self.assertEqual(code, 3)
+        self.assertIn("DynamoDB index token beside 0 tables", err)
+
     def test_1_an_unknown_token_is_exit_3_naming_role_statement_and_action_but_not_the_token(self):
         stmt = {"Effect": "Allow", "Action": "kms:Decrypt", "Resource": "${Token[TOKEN.31337]}"}
         code, plan, err = self.plan([role("vams-core-example-us-east-1/S/F/ServiceRole", [stmt])], {})

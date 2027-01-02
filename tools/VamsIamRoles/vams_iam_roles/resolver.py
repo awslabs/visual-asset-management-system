@@ -34,6 +34,9 @@ RESOLVED_PSEUDO_TOKENS = ("StackId",)
 # The actions `AWS::StackId` is resolved for: CloudFormation reads, named in full (no wildcard).
 STACK_ID_READ_ACTION_RE = re.compile(r"cloudformation:(?:describe|list|get)[a-z]+", re.ASCII)
 REF_RE = re.compile(r"\(([^()\s\"]+)\.([A-Za-z:]+)\)")
+# A DynamoDB table ARN built from the table's name (`Table.fromTableAttributes({ tableName })`): partition, Region
+# and account as the report writes them (a literal or a placeholder), then `table/(<construct path>.Ref)`.
+TABLE_ARN_FROM_NAME_RE = re.compile(r"arn:[^:\s]+:dynamodb:[^:\s]*:[^:\s]*:table/\(([^()\s\"]+)\.Ref\)")
 # (service, ARN resource type) pairs whose name token may be replaced by `*` (see Resolver._token_resource).
 POSITIONAL_TOKEN_TYPES = frozenset({("batch", "job-queue"), ("batch", "job-definition")})
 # `arn:<partition>:ecs:<region>:<account>:task-definition/<family>:*` as the Step Functions ECS task writes it: every part but
@@ -235,6 +238,9 @@ def _secret_arn(c: _Ctx) -> str | None:
 REF_TABLE: dict[tuple[str, str], Callable[[_Ctx], str | None]] = {
     ("AWS::DynamoDB::Table", "Arn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}"),
     ("AWS::DynamoDB::Table", "StreamArn"): lambda c: _arn(c, "dynamodb", f"table/{_name(c)}/stream/*"),
+    # `Ref` of a table is its name: an ARN built from it (`Table.fromTableAttributes({ tableName })`,
+    # `arn:<partition>:dynamodb:<region>:<account>:table/(<path>.Ref)`) resolves to the same name as `Arn`.
+    ("AWS::DynamoDB::Table", "Ref"): lambda c: _name(c),
     ("AWS::S3::Bucket", "Arn"): lambda c: f"arn:{c.partition}:s3:::{_bucket(c)}",
     ("AWS::S3::Bucket", "Ref"): lambda c: _bucket(c),
     ("AWS::Logs::LogGroup", "Arn"): lambda c: _arn(c, "logs", f"log-group:{_name(c)}:*"),
@@ -448,17 +454,20 @@ class Resolver:
         lowered = [a.lower() for a in actions]
         # 1. DynamoDB grant: [tableArn, Lazy(hasIndex ? tableArn/index/* : NO_VALUE)]
         if named_actions and TOKEN_RE.fullmatch(value) and all(a.startswith("dynamodb:") for a in lowered):
-            tables = []
+            tables = []  # (construct path, the table ARN as the statement writes it)
             for other in resources:
-                m = isinstance(other, str) and re.fullmatch(r"\(([^()\s]+)\.Arn\)", other)
+                m = isinstance(other, str) and (
+                    re.fullmatch(r"\(([^()\s]+)\.Arn\)", other)
+                    or TABLE_ARN_FROM_NAME_RE.fullmatch(other)
+                )
                 if m and self.cfn_type(m.group(1)) == "AWS::DynamoDB::Table":
-                    tables.append(m.group(1))
+                    tables.append((m.group(1), other))
             if len(tables) != 1:
                 self._errors.append(f"{where}: DynamoDB index token beside {len(tables)} tables")
                 return None
-            props = (self._resource(tables[0]).properties if self._resource(tables[0]) else {})
+            props = (self._resource(tables[0][0]).properties if self._resource(tables[0][0]) else {})
             if props.get("GlobalSecondaryIndexes") or props.get("LocalSecondaryIndexes"):
-                return f"({tables[0]}.Arn)/index/*"
+                return f"{tables[0][1]}/index/*"
             return None  # an index-less table: the grant adds no index resource
         # 2. SNS publish to the asset topics: an ARN built from a token
         if named_actions and TOKEN_RE.fullmatch(value) and all(a.startswith("sns:") for a in lowered):

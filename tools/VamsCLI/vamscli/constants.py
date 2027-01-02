@@ -564,6 +564,9 @@ FEATURE_AUDITLOGSEARCH = "AUDITLOGSEARCH"
 # Asset buckets registered at run time (POST /buckets/register and /buckets/{bucketId}); present in the
 # deployment's feature list only when app.assetBuckets.runtimeRegistration.enabled is true (off by default).
 FEATURE_RUNTIMEBUCKETS = "RUNTIMEBUCKETS"
+# Resumable, session-tracked uploads (the /uploads/sessions routes of a later release); present
+# unless app.uploadSessions.enabled is false. A client that does not find it uses the one-shot upload flow.
+FEATURE_UPLOADSESSIONS = "UPLOADSESSIONS"
 AUDIT_SEARCH_DISABLED_MESSAGE = "Audit Log Search is not enabled on this deployment"
 # The deployment answered an /audit path as an unrouted one: the search is not available there, for
 # example because the switch was turned off after this profile read its feature list.

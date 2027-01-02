@@ -12,6 +12,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import { ApiBuilderNestedStack } from "./nestedStacks/apiLambda/apiBuilder-nestedStack";
 import { ApiBuilder2NestedStack } from "./nestedStacks/apiLambda/apiBuilder2-nestedStack";
 import { ApiBuilder3NestedStack } from "./nestedStacks/apiLambda/apiBuilder3-nestedStack";
+import { StorageResourcesBuilder2NestedStack } from "./nestedStacks/storage/storageBuilder2-nestedStack";
 import { StorageResourcesBuilderNestedStack } from "./nestedStacks/storage/storageBuilder-nestedStack";
 import { AuthBuilderNestedStack } from "./nestedStacks/auth/authBuilder-nestedStack";
 import { RouteRegistry } from "./nestedStacks/apiLambda/apiRouteRegistry";
@@ -182,6 +183,32 @@ export class CoreVAMSStack extends cdk.Stack {
             props.crossRegionBucketTopics || {}
         );
 
+        // Second storage stack: the home of every new storage resource (#3122). It depends on the
+        // storage stack and is built before ResourceNames so the names it registers are materialised.
+        // Its members are merged into the same `storageResources` object every consumer receives.
+        const storageResources2NestedStack = new StorageResourcesBuilder2NestedStack(
+            this,
+            "StorageResourcesBuilder2",
+            {
+                config: props.config,
+                kmsKey: storageResourcesNestedStack.storageResources.encryption.kmsKey,
+                resourceNameRegistry: resourceNameRegistry,
+            }
+        );
+        storageResources2NestedStack.addStackDependency(storageResourcesNestedStack);
+        Object.assign(
+            storageResourcesNestedStack.storageResources.dynamo,
+            storageResources2NestedStack.storage2Resources.dynamo
+        );
+        // The upload session files table handle (the `uploadSessions` object exists in both or in neither:
+        // both follow app.uploadSessions.enabled).
+        if (storageResources2NestedStack.storage2Resources.uploadSessions) {
+            Object.assign(
+                storageResourcesNestedStack.storageResources.uploadSessions!,
+                storageResources2NestedStack.storage2Resources.uploadSessions
+            );
+        }
+
         // Asset bucket registrations whose configured assetLayout differs from the stored layout, which
         // the deployment keeps (#1979). A root-stack output, so cdk deploy prints it.
         new cdk.CfnOutput(this, "AssetBucketLayoutWarnings", {
@@ -206,6 +233,7 @@ export class CoreVAMSStack extends cdk.Stack {
             }
         );
         resourceNamesNestedStack.addStackDependency(storageResourcesNestedStack);
+        resourceNamesNestedStack.addStackDependency(storageResources2NestedStack);
 
         //Setup cloud trail and log groups (if enabled)
         if (props.config.app.addStackCloudTrailLogs) {
@@ -262,6 +290,7 @@ export class CoreVAMSStack extends cdk.Stack {
             subnets: this.subnetsIsolated,
         });
         authBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+        authBuilderNestedStack.addStackDependency(storageResources2NestedStack);
         authBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
 
         //Ignore stacks if we are only loading context (mostly for Imported VPC)
@@ -284,6 +313,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 this.subnetsIsolated
             );
             apiBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             apiBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
 
             //Deploy Backend API framework - secondary stack (nested stack).
@@ -304,6 +334,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 sendEmailFunction: apiBuilderNestedStack.sendEmailFunction,
             });
             apiBuilder2NestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilder2NestedStack.addStackDependency(storageResources2NestedStack);
             apiBuilder2NestedStack.addStackDependency(resourceNamesNestedStack);
             apiBuilder2NestedStack.addStackDependency(apiBuilderNestedStack);
 
@@ -318,8 +349,11 @@ export class CoreVAMSStack extends cdk.Stack {
             //are not built (nor, for audit search, the handle table in the storage stack).
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
             const runtimeBucketsEnabled = Config.isRuntimeBucketsEnabled(props.config);
+            // The resumable upload session queues (app.uploadSessions.enabled), and in later slices their
+            // functions, are built in the same stack, so it exists when either feature is on.
+            const uploadSessionsEnabled = Config.isUploadSessionsEnabled(props.config);
             let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
-            if (auditSearchEnabled || runtimeBucketsEnabled) {
+            if (auditSearchEnabled || runtimeBucketsEnabled || uploadSessionsEnabled) {
                 apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
                     config: props.config,
                     registry: apiRouteRegistry,
@@ -331,6 +365,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     runtimeBucketsEnabled: runtimeBucketsEnabled,
                 });
                 apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
+                apiBuilder3NestedStack.addStackDependency(storageResources2NestedStack);
                 apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
             }
             if (auditSearchEnabled) {
@@ -353,6 +388,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 apiBuilder2NestedStack.executeWorkflowV2FunctionName
             );
             searchBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            searchBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             searchBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             // The system-workflow launcher invokes the execute-workflow lambda built in ApiBuilder2.
             searchBuilderNestedStack.addStackDependency(apiBuilder2NestedStack);
@@ -389,6 +425,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 }
             );
             pipelineBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            pipelineBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             // The V2 vamsSchema registration CRs invoke the import lambda built in ApiBuilder2.
             pipelineBuilderNestedStack.addStackDependency(apiBuilder2NestedStack);
             // The vector reindexer enqueues launches of the system GenAI metadata workflow, which the
@@ -419,6 +456,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     apiBuilder2NestedStack.importGlobalPipelineWorkflowV2FunctionName,
             });
             addonBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            addonBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             addonBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             // An add-on stack that invokes the API key service Lambda built in ApiBuilder deploys after
             // it. RestApi already depends on both, so the order stays ApiBuilder -> AddonBuilder ->
@@ -467,6 +505,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 registry: apiRouteRegistry,
             });
             customBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            customBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             customBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             this.enabledFeatures.push(...customBuilderNestedStack.enabledFeatures);
 
@@ -480,6 +519,13 @@ export class CoreVAMSStack extends cdk.Stack {
             // lifecycle rule and routes deploy regardless; the routes answer 404 while this is off.
             if (props.config.app.pipelines.useZipDownloads.enabled) {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.ZIPDOWNLOADS);
+            }
+
+            // Resumable upload sessions: the capability marker clients read from /secure-config. Pushed only
+            // when app.uploadSessions.enabled is true; the files table, finaliser queue and alarms follow
+            // the same switch (storageBuilder-nestedStack.ts).
+            if (Config.isUploadSessionsEnabled(props.config)) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.UPLOADSESSIONS);
             }
 
             // Build the API stack last (after all registrars have contributed routes).
@@ -517,6 +563,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 );
             }
             apiNestedStack.addStackDependency(storageResourcesNestedStack);
+            apiNestedStack.addStackDependency(storageResources2NestedStack);
             apiNestedStack.addStackDependency(authBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilder2NestedStack);
@@ -544,6 +591,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     apiOriginVerifySecret: props.apiOriginVerifySecret,
                 });
                 staticWebBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+                staticWebBuilderNestedStack.addStackDependency(storageResources2NestedStack);
                 staticWebBuilderNestedStack.addStackDependency(apiNestedStack);
                 staticWebBuilderNestedStack.addStackDependency(authBuilderNestedStack);
 

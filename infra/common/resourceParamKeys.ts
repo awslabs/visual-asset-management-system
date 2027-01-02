@@ -80,6 +80,8 @@ export const RESOURCE_PARAM_KEYS = {
         largeObjectCopyJobsStorage: "dynamoTables/largeObjectCopyJobsStorage",
         zipDownloadRequestsStorage: "dynamoTables/zipDownloadRequestsStorage",
         auditLogQueriesStorage: "dynamoTables/auditLogQueriesStorage",
+        // Only when app.uploadSessions.enabled: one item per file of a resumable upload session
+        uploadSessionFilesStorage: "dynamoTables/uploadSessionFilesStorage",
         // Compliance tables
         complianceSchemaStorage: "dynamoTables/complianceSchemaStorage",
         complianceAssetStateStorage: "dynamoTables/complianceAssetStateStorage",
