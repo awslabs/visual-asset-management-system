@@ -96,6 +96,11 @@ API_ADDON_DATA_CATALOG_DATABASE_QUERIES = "/addon/data-catalog/database/{databas
 API_ADDON_DATA_CATALOG_QUERY = "/addon/data-catalog/queries/{queryId}"
 API_ADDON_DATA_CATALOG_QUERY_RESULTS = "/addon/data-catalog/queries/{queryId}/results"
 API_ADDON_DATA_CATALOG_QUERY_RESOLVE = "/addon/data-catalog/queries/{queryId}/resolve"
+# The ROS 2 job routes (deployed while a ROS 2 compute sub-switch is on; switch FEATURE_ASSET_DATA_CATALOG_ROS2_JOBS).
+API_ADDON_DATA_CATALOG_ROS2_JOBS = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs"
+API_ADDON_DATA_CATALOG_ROS2_JOB = "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}"
+API_ADDON_DATA_CATALOG_ROS2_JOB_PROMOTE = (
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote")
 
 # The query limits the `data-catalog query start` shorthand checks before it sends anything. The API is the
 # authority: backend/backend/models/addon/assetDataCatalog.py holds each value, and
@@ -115,6 +120,22 @@ DATA_CATALOG_ADDON_DISABLED_MESSAGE = (
     "logged in, run 'vamscli auth login' again to refresh the feature switches."
 )
 
+# The refusal a `data-catalog ros2` command or ROS 2 MCP tool answers when the job routes are not deployed.
+DATA_CATALOG_ROS2_JOBS_DISABLED_MESSAGE = (
+    "ROS 2 jobs are not enabled for this deployment (no ROS 2 compute sub-switch is on). If they were enabled "
+    "after you logged in, run 'vamscli auth login' again to refresh the feature switches."
+)
+# The kinds a ROS 2 job runs and the states it reports: backend/backend/models/addon/assetDataCatalogRos2.py
+# (ROS2_JOB_KINDS, ACTIVE_STATES, TERMINAL_STATES); tests/addon/test_data_catalog_ros2.py compares them.
+DATA_CATALOG_ROS2_JOB_KINDS = ("camera", "pointCloud", "conversion")
+DATA_CATALOG_ROS2_ACTIVE_STATES = ("submitted", "running")
+DATA_CATALOG_ROS2_TERMINAL_STATES = ("succeeded", "capped", "failed", "cancelled")
+# The 429 of a ROS 2 job start on an asset that has its most active jobs (models MESSAGE_TOO_MANY_ACTIVE): a
+# business refusal, not throttling.
+DATA_CATALOG_ROS2_ACTIVE_JOB_LIMIT_API_MESSAGE = (
+    "This asset has the most ROS 2 jobs that may run at once. Wait for one to end, then try again."
+)
+
 # The add-on's two 429 refusal texts: backend/backend/models/addon/assetDataCatalog.py
 # DATA_CATALOG_ERROR_MESSAGES holds the source. Business refusals, not throttling: resending cannot
 # clear them until a running query ends or the next clock hour starts.
@@ -130,6 +151,7 @@ ADDON_BUSINESS_REFUSAL_429_MESSAGES = (
     EDH_QUOTA_REACHED_API_MESSAGE,
     DATA_CATALOG_CONCURRENCY_LIMIT_API_MESSAGE,
     DATA_CATALOG_BYTES_BUDGET_EXCEEDED_API_MESSAGE,
+    DATA_CATALOG_ROS2_ACTIVE_JOB_LIMIT_API_MESSAGE,
 )
 
 # Miris Spatial Streaming

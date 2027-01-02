@@ -19,13 +19,14 @@ from vamscli.utils.exceptions import APIError
 
 MODEL = Path(__file__).resolve().parents[4] / "backend/backend/models/addon/assetDataCatalog.py"
 SOURCE = MODEL.read_text(encoding="utf-8")
+ROS2_MODEL = MODEL.with_name("assetDataCatalogRos2.py")
 GROUP = "data-catalog"
 MOCK_TARGET = "addon.data_catalog"
 
 
-def _module_values():
+def _module_values(source=SOURCE):
     values = {}
-    for node in ast.parse(SOURCE).body:
+    for node in ast.parse(source).body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             try:
                 values[node.targets[0].id] = ast.literal_eval(node.value)
@@ -35,6 +36,7 @@ def _module_values():
 
 
 VALUES = _module_values()
+ROS2_VALUES = _module_values(ROS2_MODEL.read_text(encoding="utf-8"))
 
 
 class TestLimitsMatchTheBackend:
@@ -65,6 +67,8 @@ class TestErrorCodesMatchTheBackend:
         backend = {value for name, value in VALUES.items() if name.startswith("ERROR_CODE_DATA_CATALOG_")}
         # The eighth code is a query-status code, shown verbatim, never an HTTP error class.
         backend.discard(VALUES["ERROR_CODE_DATA_CATALOG_BYTES_SCANNED_LIMIT_EXCEEDED"])
+        # The ROS 2 job routes add their own codes in their own model.
+        backend |= {value for name, value in ROS2_VALUES.items() if name.startswith("ERROR_CODE_ROS2_")}
         assert set(DATA_CATALOG_ERROR_CLASSES) == backend
 
     def test_each_class_names_its_own_code(self):
