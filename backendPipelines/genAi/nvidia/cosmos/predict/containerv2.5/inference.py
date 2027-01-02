@@ -11,6 +11,7 @@ import logging
 import os
 import collections
 import subprocess
+import tempfile
 from pathlib import Path
 from typing import Optional
 
@@ -117,6 +118,65 @@ def _run_streaming(cmd, env=None, cwd=None, tail_lines=_TAIL_LINES):
     return proc.returncode, "\n".join(tail)
 
 
+# The pinned framework reads .mp4 video but VAMS also accepts .mov. Name the demuxer
+# explicitly so ffmpeg does not probe an uploaded file as a different format.
+CONVERTIBLE_VIDEO_DEMUXERS = {".mov": "mov"}
+CONVERT_TIMEOUT_SECONDS = 900
+# Copy the video stream when possible; when the MP4 muxer cannot hold it (e.g. ProRes),
+# re-encode to H.264. The even-dimension scale supports yuv420p for odd-sized inputs.
+CONVERT_ATTEMPTS = (
+    ("stream copy", ["-an", "-sn", "-dn", "-c", "copy", "-movflags", "+faststart"]),
+    ("H.264 re-encode", ["-an", "-sn", "-dn", "-c:v", "libx264", "-preset", "veryfast",
+                         "-pix_fmt", "yuv420p", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                         "-movflags", "+faststart"]),
+)
+
+
+def mp4_input_path(input_file_path: str) -> str:
+    """The path the framework reads an input file from: the input itself, or an .mp4 conversion of a
+    video type the framework refuses (a .mov).
+
+    An image, an .mp4 and any type not in CONVERTIBLE_VIDEO_DEMUXERS are returned unchanged. The
+    conversion runs ffmpeg as an argument list on absolute local paths, with the demuxer named and only
+    local files readable, under a time limit per attempt, and writes `<input stem>.mp4` in a new
+    private temporary folder. A conversion that fails raises RuntimeError naming the input's type,
+    not its path; ffmpeg's own error is in the job log.
+    """
+    extension = Path(input_file_path).suffix.lower()
+    demuxer = CONVERTIBLE_VIDEO_DEMUXERS.get(extension)
+    if demuxer is None:
+        return input_file_path
+    source = os.path.abspath(input_file_path)
+    folder = Path(tempfile.mkdtemp(prefix="cosmos-predict25-input-"))
+    target = str(folder / f"{Path(source).stem}.mp4")
+    failure = (f"The {extension} input video could not be converted to MP4, the only video type the "
+               f"Cosmos Predict 2.5 framework reads")
+    for label, codec_args in CONVERT_ATTEMPTS:
+        cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-y",
+               "-protocol_whitelist", "file", "-f", demuxer, "-i", source,
+               *codec_args, "-f", "mp4", target]
+        try:
+            result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
+                cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                timeout=CONVERT_TIMEOUT_SECONDS, check=False,
+            )  # nosemgrep: dangerous-subprocess-use-audit
+        except subprocess.TimeoutExpired:
+            logger.warning(f"ffmpeg {label} of the {extension} input stopped at the "
+                           f"{CONVERT_TIMEOUT_SECONDS} s limit")
+            continue
+        except OSError as err:
+            raise RuntimeError(
+                f"{failure}: ffmpeg could not be started ({err.strerror}). Upload the video as .mp4 to run it."
+            ) from None
+        if result.returncode == 0 and os.path.isfile(target) and os.path.getsize(target) > 0:
+            logger.info(f"Converted the {extension} input to MP4 by {label}: {target}")
+            return target
+        error_tail = (result.stderr or "").strip()[-_TAIL_LINE_CHARS:]
+        logger.warning(f"ffmpeg {label} of the {extension} input failed with exit code "
+                       f"{result.returncode}: {error_tail}")
+    raise RuntimeError(f"{failure}. ffmpeg's error is in the job log; upload the video as .mp4 to run it.")
+
+
 def run_inference(
     model_type: str,
     model_size: str,
@@ -176,7 +236,7 @@ def run_inference(
     inference_config = build_inference_config(
         inference_type=model_type,
         prompt=effective_prompt,
-        input_file_path=input_file_path,
+        input_file_path=mp4_input_path(input_file_path) if model_type == "video2world" else None,
     )
 
     # Write config to JSON file

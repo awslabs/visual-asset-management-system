@@ -102,6 +102,7 @@ All notable changes to this project will be documented in this file. See [standa
 
 ### Bug Fixes
 
+-   **Pipelines** NVIDIA Cosmos Predict 2.5 Video-to-World converts `.mov` inputs to MP4 and normalizes upper-case input extensions on the local copy before inference, preserving the original S3 key. If conversion fails, the error asks for an MP4 input. (issue #3367)
 -   **Backend** A large upload or a large object copy into an asset bucket registration that is no longer connected (removed by a deployment while the upload was in flight) is refused with the same not-connected message as the other upload paths, instead of completing into that registration ([#3018](https://github.com/awslabs/visual-asset-management-system/issues/3018))
 -   **Infra** A deployment that retires, adopts or reports many asset bucket registrations at once no longer fails on CloudFormation's 4,096-byte custom resource response limit: the bucket table populator's reports share one budget, and a shortened report says how many entries it left out, which the function log names ([#3036](https://github.com/awslabs/visual-asset-management-system/issues/3036))
 -   **Pipelines/CDK** With `useNvidiaCosmos.enabled` set to `false` and NVIDIA Cosmos 3 enabled, the NVIDIA Cosmos Transfer and Reason pipelines, and the CodeBuild image builds of Cosmos Predict, Transfer and Reason, are no longer deployed because a model flag of that family was left on ([#3171](https://github.com/awslabs/visual-asset-management-system/issues/3171))
