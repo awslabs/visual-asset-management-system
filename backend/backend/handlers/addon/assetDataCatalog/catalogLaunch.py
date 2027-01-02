@@ -230,6 +230,11 @@ def _decode_body(payload: Any) -> Dict[str, Any]:
     return {}
 
 
+# Error codes of the workflow execution queue (common/workflows/executionQueue.py QUEUE_FULL_ERROR_CODE and
+# QUEUE_BUSY_ERROR_CODE); the catalog module does not import that module, so the strings are named here.
+WORKFLOW_QUEUE_WAIT_CODES = frozenset({"WORKFLOW_EXECUTION_QUEUE_FULL", "WORKFLOW_EXECUTION_QUEUE_BUSY"})
+
+
 def classify_execute_response(payload: Any) -> str:
     """One of the five RESPONSE_* values for an executeWorkflowV2 answer. It never raises, whatever the shape.
 
@@ -257,6 +262,12 @@ def classify_execute_response(payload: Any) -> str:
     if status == 409 and text == BUCKET_NOT_CONNECTED_MESSAGE:
         return RESPONSE_REJECTED
     if status == 429 and text == el.SYSTEM_SLOTS_BUSY_MESSAGE:
+        return RESPONSE_WAIT
+    # The workflow execution queue's own answers (its lane is full: 429; it is busy with contention: 503) are a
+    # wait as well, so a backlog against a full queue spends the jittered wait budget, not the receive budget.
+    # They are matched on the answer's code, which every one of them carries.
+    code = body.get("code")
+    if status in (429, 503) and isinstance(code, str) and code in WORKFLOW_QUEUE_WAIT_CODES:
         return RESPONSE_WAIT
     return RESPONSE_RETRY
 
