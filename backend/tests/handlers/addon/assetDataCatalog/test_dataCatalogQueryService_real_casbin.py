@@ -6,6 +6,8 @@ start, see, stop and list what, and that a stored scope is decided again on ever
 check) is stood in by an enforcer that allows the route, so every denial below is a Tier 2 decision of the real
 enforcer. Tables are moto; Athena, Glue and S3 are fakes."""
 
+from unittest.mock import patch
+
 import pytest
 
 import backend.backend.common.assetScopeClassification as asc
@@ -19,8 +21,8 @@ from .query_lifecycle_world import A, D, Q1, a4, a6, a7_delete, a7_get, a8, a9, 
 pytestmark = pytest.mark.unit
 
 REAL_CLASSIFY = asc.classify_database_asset_access
-OWNER = {"tokens": [USER_ID], "roles": ["r"], "mfaEnabled": True}
-INTRUDER = {"tokens": ["intruder"], "roles": ["r"], "mfaEnabled": True}
+OWNER = {"tokens": [USER_ID], "roles": [], "mfaEnabled": True}
+INTRUDER = {"tokens": ["intruder"], "roles": [], "mfaEnabled": True}
 ALLOW_DB = constraint("allow-db", [crit("databaseId", "equals", D)])
 ONLY_TYPE_X = [constraint("c", [crit("databaseId", "equals", D), crit("assetType", "equals", "typeX")])]
 NOT_THE_ASSET = [constraint("c", [crit("databaseId", "equals", D), crit("assetType", "equals", "typeZ")])]
@@ -255,3 +257,46 @@ def test_a4_refuses_an_in_place_table_over_a_nested_asset_under_the_real_policy(
     assert world.athena.started == []
     with as_user(world, NOT_THE_ASSET):  # a caller without access still gets the generic 403, not this answer
         assert world.run(a4(body))["statusCode"] == 403
+
+
+NO_ROLES_OWNER = {"tokens": [USER_ID], "roles": [], "mfaEnabled": True}
+FORGED_OWNER = {"tokens": [USER_ID], "roles": ["admin", ROLE], "mfaEnabled": True}
+
+
+def launch_without_assignments(world, default_role, claims):
+    """The owner holds no role rows; the real enforcer decides, with the configured default role or without."""
+    world.claims = claims
+    with patch.object(authz, "DEFAULT_ROLE_NAME", default_role), patch.object(
+        authz.CasbinEnforcerService, "_read_role_from_table", return_value={"roleName": default_role}
+    ):
+        with as_user_no_roles(world):
+            return world.run(a4())
+
+
+def as_user_no_roles(world):
+    manager = policies([ALLOW_ALL], [])
+
+    class Context:
+        def __enter__(self_inner):
+            manager.__enter__()
+            world.enforcer = RealTier2(authz.CasbinEnforcer(NO_ROLES_OWNER))
+            return world
+
+        def __exit__(self_inner, *exc):
+            return manager.__exit__(*exc)
+
+    return Context()
+
+
+def test_an_owner_with_no_assignments_launches_through_the_configured_default_role(world):
+    assert launch_without_assignments(world, ROLE, NO_ROLES_OWNER)["statusCode"] == 200
+
+
+def test_an_owner_with_no_assignments_is_refused_when_no_default_role_is_configured(world):
+    response = launch_without_assignments(world, "", NO_ROLES_OWNER)
+    assert response["statusCode"] == 403 and world.athena.started == []
+
+
+def test_a_forged_payload_role_adds_nothing_for_an_owner_with_no_assignments(world):
+    response = launch_without_assignments(world, "", FORGED_OWNER)
+    assert response["statusCode"] == 403 and world.athena.started == []

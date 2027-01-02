@@ -85,11 +85,21 @@ def test_roles_are_matched_in_any_order(world):
     assert "ok" in svc.lambda_handler(call(claims={"tokens": [USER], "roles": ["mfa-only", "r", "reader"]}), None)
 
 
-def test_an_empty_intersection_of_roles_is_refused(world):
+@pytest.mark.parametrize("roles", [["admin"], [], None])
+def test_an_empty_intersection_is_passed_on_empty_not_refused(world, roles):
+    """The enforcer decides from the owner's table roles (and its default role), so no payload role can grant."""
     world.job_row(JOB, USER, D, A)
-    for roles in (["admin"], [], None):
-        assert svc.lambda_handler(call(claims={"tokens": [USER], "roles": roles}), None) == FORBIDDEN
-    assert world.athena.started == [] and world.rows("QUERY#") == []
+    answer = svc.lambda_handler(call(claims={"tokens": [USER], "roles": roles}), None)
+    assert "ok" in answer
+    assert world.seen_claims and all(claims["roles"] == [] for claims in world.seen_claims)
+
+
+def test_a_forged_role_for_an_owner_with_no_table_rows_reaches_the_enforcer_as_no_role(world):
+    newcomer = "newcomer"
+    world.job_row(JOB, newcomer, D, A)
+    forged = {"tokens": [newcomer], "roles": ["admin", "reader"]}
+    assert "ok" in svc.lambda_handler(call(ownerUserId=newcomer, claims=forged), None)
+    assert world.seen_claims and all(claims["roles"] == [] for claims in world.seen_claims)
 
 
 def test_payload_tokens_naming_another_user_than_the_row_owner_are_refused(world):

@@ -13,8 +13,9 @@ The query id is the job id. The call's payload does not decide who the caller is
 this function): a launch reads the job's own row in the jobs table by its id,
 takes the owner from that row (the call's job kind, database and asset must match the row, else the generic
 refusal) and requires the payload's first token to be that owner. The roles used are the payload's roles
-intersected with the owner's roles in the user roles table (an empty result is the generic refusal), so a forged
-payload adds no role and an API-key session keeps its narrowed roles. The other session attributes in the payload
+intersected with the owner's roles in the user roles table (an empty result stays empty: the enforcer grants the
+configured default role to an owner with no assignments, as for a direct API call), so a forged payload adds no role
+and an API-key session keeps its narrowed roles. The other session attributes in the payload
 claims (MFA, auth method, API key id, external attributes) pass through as the authorizer set them: they are trusted
 only because invoke is limited to the jobs service role (pinned by the infra test). The claims are used for that
 call's Tier 2 checks, the database scope and the slot lease, and are never stored or logged. Answers are ``{"ok": <body>}`` or
@@ -1842,11 +1843,14 @@ def _owner_roles(owner: str) -> List[str]:
 
 def _launch_identity(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The claims of a launch: the payload's session claims, held to the job's own row and the roles table.
-    ``None`` (the generic refusal) when the row does not vouch for the call (``_job_row``), when the payload's
-    first token is not the row's owner, or when none of the payload's roles is one the owner holds. The roles
-    are the payload's INTERSECTED with the owner's roles in the user roles table, so a forged payload never adds a
-    role the owner lacks and an API-key session keeps the narrower roles of its key. The other session attributes
-    (MFA, auth method, API key id, external attributes) pass through as the authorizer set them."""
+    ``None`` (the generic refusal) when the row does not vouch for the call (``_job_row``) or when the payload's
+    first token is not the row's owner. The roles are the payload's INTERSECTED with the owner's roles in the user
+    roles table, so a forged payload never adds a role the owner lacks and an API-key session keeps the narrower
+    roles of its key. An empty result is passed on as an empty list, not refused: the enforcer reads the owner's
+    roles from the table itself and grants the configured default role only to an owner with no assignments (and
+    applies its MFA check), exactly as for a direct API call, so the payload's roles never grant anything. The other
+    session attributes (MFA, auth method, API key id, external attributes) pass through as the authorizer set
+    them."""
     row = _job_row(call)
     if row is None:
         return None
@@ -1856,12 +1860,8 @@ def _launch_identity(call: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(tokens, list) or not tokens or tokens[0] != owner:
         return None
     asked = claims.get("roles")
-    if not isinstance(asked, list):
-        return None
-    held = set(_owner_roles(owner))
-    roles = [name for name in asked if isinstance(name, str) and name in held]
-    if not roles:
-        return None
+    held = set(_owner_roles(owner)) if isinstance(asked, list) and asked else set()
+    roles = [name for name in (asked if isinstance(asked, list) else []) if isinstance(name, str) and name in held]
     return {**claims, "tokens": [owner], "roles": roles}
 
 

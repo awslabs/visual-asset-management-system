@@ -378,7 +378,7 @@ def test_one_timeout_never_aborts_the_reaper_pass(world, kind, monkeypatch):
     monkeypatch.setattr(svc, "MAX_CONCURRENT_QUERIES_PER_USER", 3)
     ids = []
     for index in range(3):
-        world.claims = {"tokens": [f"user{index}"], "roles": ["r"]}
+        world.claims = {"tokens": [f"user{index}"], "roles": []}
         ids.append(world.start()[1])
     world.now = NOW + RUNTIME + 1
     first_execution = world.query_row(ids[0])["athenaQueryExecutionIds"][0]

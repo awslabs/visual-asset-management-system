@@ -948,7 +948,7 @@ def test_reaper_heals_a_slot_held_by_a_query_already_recorded_terminal(world):
 
 def test_reaper_survives_one_failing_query_and_goes_on(world):
     first = world.start()[1]
-    second_world_user = {"tokens": ["other"], "roles": ["r"]}
+    second_world_user = {"tokens": ["other"], "roles": []}
     world.claims = second_world_user
     second = world.start()[1]
     world.now = NOW + RUNTIME + 1
