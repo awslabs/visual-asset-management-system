@@ -118,18 +118,18 @@ FILE_INDEX_COLUMN_DESCRIPTIONS: Dict[str, str] = {
     "version_id": "Identity: the S3 version id, which is null for an object stored before versioning was enabled.",
     "file_name": "The last path segment.",
     "extension": "The lower-case extension, with the dot.",
-    "format": "parquet, csv, jsonl, mcap, bag, or other.",
+    "format": "parquet, csv, jsonl, mcap, bag, db3, or other.",
     "size_bytes": "The size of the file in bytes.",
     "last_modified": "When the file was last modified.",
     "content_identity": "The checksum identity of the file contents (crc64nvme or sha256), or null.",
     "table_names": "The logical tables this file feeds.",
     "record_count": "Rows extracted or declared; null when unknown.",
-    "start_time_ns": "Start time in nanoseconds (MCAP and bag summary, or the minimum of a table's time column); "
+    "start_time_ns": "Start time in nanoseconds (MCAP, bag and db3 summary, or the minimum of a table's time column); "
                      "null otherwise.",
-    "end_time_ns": "End time in nanoseconds (MCAP and bag summary, or the maximum of a table's time column); "
+    "end_time_ns": "End time in nanoseconds (MCAP, bag and db3 summary, or the maximum of a table's time column); "
                    "null otherwise.",
-    "topics": "MCAP and bag topics.",
-    "message_count": "MCAP and bag message count.",
+    "topics": "MCAP, bag and db3 topics.",
+    "message_count": "MCAP, bag and db3 message count.",
     "schema_hash": "The catalog schema hash at extraction.",
     "cataloged_at": "When the file was catalogued.",
 }
@@ -212,7 +212,7 @@ def _table_summaries(table_records: List[Dict[str, Any]]) -> List[Dict[str, str]
 
 # The file extensions the catalog pipeline reads as table data (``_EXTENSION_KINDS`` of ``catalogInference.py``; a
 # test ties the two). A file with one of them directly at the asset root forms no table.
-ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag")
+ROOT_DATA_FILE_EXTENSIONS = (".parquet", ".csv", ".jsonl", ".ndjson", ".mcap", ".bag", ".db3", ".db3.zstd")
 NO_TABLE_REASON_ROOT_FILES = "dataFilesAtAssetRoot"
 # Data files sit in folders the catalog reads, yet no table formed: the last run skipped them (an empty, truncated,
 # unreadable or unsupported file); the run's catalog report names each file and its reason.
@@ -225,8 +225,11 @@ ROOT_LISTING_CALL_CAP = 3
 
 
 def _is_data_file(name: str) -> bool:
+    """A file the catalog reads as table data, by extension; ``.db3.zstd`` is a two-part extension."""
     dot = name.rfind(".")
-    return bool(name) and dot > 0 and name[dot:].lower() in ROOT_DATA_FILE_EXTENSIONS
+    lowered = name.lower()
+    return bool(name) and dot > 0 and (lowered[dot:] in ROOT_DATA_FILE_EXTENSIONS
+                                       or (lowered.endswith(".db3.zstd") and len(name) > len(".db3.zstd")))
 
 
 CATALOG_FOLDER_NAME = ".vams-catalog"  # registered in common/addonConstants.py (ADDON_SYSTEM_OWNED_FOLDERS)

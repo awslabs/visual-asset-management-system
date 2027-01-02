@@ -50,7 +50,8 @@ MARKED_SKIPS = LIMIT_FAILURES + ("extractLimitExceeded",)
 
 # The modules whose code decides what a file extracts to; their bytes are the extractor version.
 EXTRACTOR_MODULES = ("catalogExtract.py", "catalogMessages.py", "catalogInference.py", "catalogSchema.py",
-                     "dataCatalogGlueTypes.py", "fargateExtract.py", "extractFile.py")
+                     "dataCatalogGlueTypes.py", "fargateExtract.py", "extractFile.py", "catalogSqlite.py",
+                     "catalogRosDb3.py")
 # The deployment settings that decide whether a file fits a route.
 LIMIT_SETTINGS = ("DATA_CATALOG_CATALOG_MAX_LAMBDA_EXTRACT_FILE_SIZE_MB", "DATA_CATALOG_CATALOG_USE_FARGATE_EXTRACTOR")
 

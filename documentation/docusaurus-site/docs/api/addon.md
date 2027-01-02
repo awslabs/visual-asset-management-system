@@ -1369,7 +1369,7 @@ Needs `GET` on the asset. Always answers `200` for such a caller, including when
 
 `noTableReason`, `rootDataFileCount` and `folderDataFileCount` are `null` unless the status is `ready` and the asset has no table beyond `file_index`. The route then lists the asset's folder, skipping its own `.vams-catalog/` folder (so a large `.vams-catalog/` folder never hides the root-file hint), reads at most 1,000 other objects and sets `noTableReason` to the first that applies:
 
--   `dataFilesAtAssetRoot`: data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`) sit directly at the asset root. A file at the asset root never forms a table, so put the data files in a folder under the asset. `rootDataFileCount` counts them.
+-   `dataFilesAtAssetRoot`: data files (`.csv`, `.parquet`, `.jsonl`, `.ndjson`, `.mcap`, `.bag`, `.db3`, `.db3.zstd`) sit directly at the asset root. A file at the asset root never forms a table, so put the data files in a folder under the asset. `rootDataFileCount` counts them.
 -   `dataFilesSkipped`: data files sit in folders the catalog reads (not `.vams-catalog/`, and not a folder whose name starts with `_` or `.`), but the last run skipped them, for example an empty, truncated or unreadable file. The catalog report in the results of the run named by `lastCatalogExecutionId` lists each skipped file and its reason. `folderDataFileCount` counts them.
 -   `noLiveFiles`: the asset has no live file outside `.vams-catalog/`, for example when every file is archived (an asset unarchived without its files). Unarchive the files and reprocess the asset.
 
