@@ -59,6 +59,10 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 -   **Cosmos Transfer starts on its multi-GPU instances** — The NVIDIA Cosmos Transfer job definition no longer sets `NCCL_SOCKET_IFNAME=eth0`, which matched no network interface on the `ECS_AL2023_NVIDIA` hosts, so every Transfer job failed about 45 seconds after start with "Bootstrap : no socket interface found"; NCCL picks the host interface itself, as in the other NVIDIA Cosmos job definitions (issue #3159).
 -   **GR00T evaluation skips unused checkpoints** — A GR00T evaluation no longer downloads the intermediate `checkpoint-N` folders of a fine-tune output folder when the folder root holds the final model, which is the one it loads. They are still downloaded when the root has no `config.json`, and a `checkpointFolder` that names one of them works as before. (issue #3200)
 -   **Cosmos Transfer model cache and backup** — The NVIDIA Cosmos Transfer pipeline counts the model's `.pt` checkpoints as weights, so a run backs the downloaded model up to Amazon S3 and the next start finds it in the shared model cache, where every start reported a cache miss and every backup was skipped (issue #3258).
+-   **Cosmos 2.x pipeline ids on their pages** — The NVIDIA Cosmos Predict, Reason and Transfer pages give the registered pipeline ids, with the `nvidia-` prefix. (issue #3196)
+-   **Cosmos 3 preview thumbnail is opt-in** — The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3198)
+-   **Cosmos Predict v2.5 Video2World output name** — The NVIDIA Cosmos Predict page gives the name the v2.5 container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. (issue #3203)
+-   **Cosmos Predict preview thumbnail is opt-in** — The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3232)
 
 **Other changes:**
 
