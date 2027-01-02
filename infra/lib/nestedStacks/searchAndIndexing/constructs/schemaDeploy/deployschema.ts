@@ -65,6 +65,18 @@ export const getValueCopyProperties = (indexType: "asset" | "file") => ({
         : {}),
 });
 
+/**
+ * The asset's capability ids (#3001), the same list the asset row stores, written by the asset indexer only.
+ * The definition equals what the `list_*` dynamic template produces, so a field an early indexer write
+ * created dynamically and this explicit one never conflict. The file index carries no capability field (the
+ * capability filter selects assets). An existing index only gains the field (see the putMapping call below),
+ * and a document indexed before the field existed lacks it, which reads as "has no capability".
+ */
+export const getAssetCapabilityProperties = (indexType: "asset" | "file") =>
+    indexType === "asset"
+        ? { list_assetcapabilities: { type: "text", fields: { keyword: { type: "keyword" } } } }
+        : {};
+
 const getDualIndexMappingSchema = (
     indexType: "asset" | "file",
     numberOfReplicas: number,
@@ -140,6 +152,7 @@ const getDualIndexMappingSchema = (
                     type: "geo_shape",
                 },
                 ...getValueCopyProperties(indexType),
+                ...getAssetCapabilityProperties(indexType),
             } as any,
         },
         settings: {
@@ -430,10 +443,13 @@ export const handler: Handler = async function (event: any) {
                     await client.indices.putMapping({
                         index: indexInfo.name,
                         body: {
-                            properties: getValueCopyProperties(indexInfo.type as "asset" | "file"),
+                            properties: {
+                                ...getValueCopyProperties(indexInfo.type as "asset" | "file"),
+                                ...getAssetCapabilityProperties(indexInfo.type as "asset" | "file"),
+                            },
                         } as any,
                     });
-                    mappingNote = "; value-copy fields ensured";
+                    mappingNote = "; value-copy and capability fields ensured";
                 } catch (mappingError) {
                     // nosemgrep: javascript.lang.security.audit.unsafe-formatstring.unsafe-formatstring
                     console.warn(

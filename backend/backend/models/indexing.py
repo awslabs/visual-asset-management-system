@@ -197,6 +197,8 @@ class AssetDocumentModel(BaseModel, extra='allow'):
     str_description: Optional[str] = Field(None, description="Asset description")
     bool_isdistributable: Optional[bool] = Field(None, description="Distributable flag")
     list_tags: Optional[List[str]] = Field(None, description="Asset tags")
+    list_assetcapabilities: Optional[List[str]] = Field(
+        None, description="Capability ids stored on the asset, sorted; absent when the asset has none")
     
     # Version information
     str_asset_version_id: Optional[str] = Field(None, description="Current version ID (with alias if set)")
@@ -416,6 +418,7 @@ class AssetIndexMapping(BaseModel, extra='ignore'):
                     "str_description": {"type": "text"},
                     "bool_isdistributable": {"type": "boolean"},
                     "list_tags": {"type": "keyword"},
+                    "list_assetcapabilities": {"type": "text", "fields": {"keyword": {"type": "keyword"}}},
                     
                     # Version information
                     "str_asset_version_id": {"type": "keyword"},
