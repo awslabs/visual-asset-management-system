@@ -287,7 +287,13 @@ def test_a8_database_scope_none_class_403(world):
     assert response["statusCode"] == 403 and body_of(response) == {"message": "Not Authorized"}
 
 
-def test_a8_database_scope_aggregate_is_returned_as_computed(world):
+def same_scope(monkeypatch, digest="0" * 64):
+    """The caller's scope over the database now, as the digest the stored aggregate was computed from."""
+    monkeypatch.setattr(svc, "build_database_scope", lambda *a, **k: MagicMock(scope_digest=digest))
+
+
+def test_a8_database_scope_aggregate_is_returned_as_computed(world, monkeypatch):
+    same_scope(monkeypatch)
     world.finished_query(rows=[["12"]], asset_id=None, mode="aggregate", aliases=("c0",), types=("bigint",),
                          columns=[{"name": "n", "type": "bigint"}])
     body = body_of(world.run(a8(Q1)))
@@ -353,7 +359,27 @@ def test_a8_database_scope_quarantined_rows_dropped(quarantine_on, monkeypatch):
     assert body["rows"] == [["1"]] and body["warnings"] == ["excluded:quarantined"]
 
 
-def test_a8_aggregate_computed_before_quarantine_is_returned_as_computed(quarantine_on):
+def test_a8_aggregate_with_a_changed_scope_is_refused_with_the_generic_403(world, monkeypatch):
+    same_scope(monkeypatch, digest="1" * 64)
+    world.finished_query(rows=[["12"]], asset_id=None, mode="aggregate", aliases=("c0",), types=("bigint",),
+                         columns=[{"name": "n", "type": "bigint"}])
+    response = world.run(a8(Q1))
+    assert response["statusCode"] == 403 and body_of(response) == {"message": "Not Authorized"}
+    assert world.athena.results_calls == []
+
+
+def test_a8_aggregate_the_caller_can_no_longer_scope_is_refused_with_the_generic_403(world, monkeypatch):
+    def forbidden(*args, **kwargs):
+        raise scope_module.DataCatalogScopeForbidden()
+
+    monkeypatch.setattr(svc, "build_database_scope", forbidden)
+    world.finished_query(rows=[["12"]], asset_id=None, mode="aggregate", aliases=("c0",), types=("bigint",),
+                         columns=[{"name": "n", "type": "bigint"}])
+    assert world.run(a8(Q1))["statusCode"] == 403
+
+
+def test_a8_aggregate_computed_before_quarantine_is_returned_as_computed(quarantine_on, monkeypatch):
+    same_scope(monkeypatch)
     world = quarantine_on
     world.quarantine()
     world.finished_query(rows=[["12"]], asset_id=None, mode="aggregate", aliases=("c0",), types=("bigint",),
