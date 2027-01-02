@@ -114,7 +114,8 @@ def _section(title, collapsed=False):
 
 def _status_color(s):
     sl = s.lower()
-    if "running" in sl or "pending" in sl or "started" in sl:
+    # A QUEUED run is waiting for a slot (the workflow execution queue): in progress, not failed.
+    if "running" in sl or "pending" in sl or "started" in sl or "queued" in sl:
         return 0xFF44AAFF
     if "succeeded" in sl or "completed" in sl:
         return 0xFF44CC44
