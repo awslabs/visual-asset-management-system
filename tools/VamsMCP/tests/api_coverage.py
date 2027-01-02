@@ -293,6 +293,12 @@ EXCLUDED = {
 
 # Agent-usable operations without a tool yet.
 NOT_YET_EXPOSED = {
+    # Core jobs (#3343 CLI); the tools arrive in #3344 and move these entries to TOOLS.
+    "list_job_kinds": "the job kinds the caller may use, with each params schema (list_jobs / create_job tools follow)",
+    "list_jobs": "the caller's jobs, or one asset's jobs of every user with all_users",
+    "get_job": "one of the caller's own jobs",
+    "create_job": "create a job of a registered kind",
+    "cancel_job": "stop one of the caller's own jobs",
     "update_database": "change a database's description, default bucket or restrictions",
     "delete_database_metadata_v2": "delete database metadata keys",
     "update_database_metadata_v2": "set database metadata keys",

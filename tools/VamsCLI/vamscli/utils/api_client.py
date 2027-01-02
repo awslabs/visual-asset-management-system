@@ -222,7 +222,10 @@ def _is_business_refusal_429(response) -> bool:
     Matched on the exact message, so a throttling 429 from API Gateway, AWS WAF or another handler
     keeps the backoff."""
     try:
-        return _api_error_message(response, "") in _BUSINESS_REFUSAL_429_MESSAGES
+        # A jobs kind's launch refusal carries a machine-readable `code`; throttling from API Gateway
+        # or WAF never does, so it keeps the backoff. Re-sending a refused create would only repeat it.
+        return (_api_error_message(response, "") in _BUSINESS_REFUSAL_429_MESSAGES
+                or (_api_error_code(response) is not None and "/jobs" in str(getattr(response, "url", ""))))
     except Exception:
         return False
 
@@ -468,6 +471,8 @@ from ..constants import (
     ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE, ZIP_DOWNLOAD_ACTIVE_STATUSES, ADDON_BUSINESS_REFUSAL_429_MESSAGES,
     ZIP_DOWNLOAD_TERMINAL_STATUSES, ZIP_DOWNLOAD_STREAM_TIMEOUT, ZIP_DOWNLOAD_STREAM_CHUNK_BYTES,
     ZIP_DOWNLOAD_INTENT_PARAM, ZIP_DOWNLOAD_CANCEL_INTENT,
+    API_JOBS, API_JOBS_KINDS, API_JOBS_ALL_USERS, API_JOB_BY_ID, API_JOB_CANCEL, API_JOB_OUTPUT_URL,
+    JOB_KIND_NOT_FOUND_API_MESSAGE, JOB_LIMIT_API_MESSAGE,
     API_COMPLIANCE_SCHEMAS, API_COMPLIANCE_SCHEMA_BY_NAME,
     API_COMPLIANCE_BIND_DATABASE, API_COMPLIANCE_BIND_ASSET,
     API_COMPLIANCE_EVALUATE_ASSET, API_COMPLIANCE_EVALUATE_DATABASE, API_COMPLIANCE_SWEEP_SCHEMA,
@@ -506,7 +511,8 @@ from .exceptions import (
     ZipDownloadExpiredError, ZipDownloadStateError, ZipDownloadTransferError,
     UploadStatusNotFoundError, RouteNotDeployedError,
     ComplianceSchemaNotFoundError, ComplianceCascadeNotFoundError, InvalidComplianceDataError,
-    AuditSearchError, AuditSearchNotSupportedError, InvalidAuditRequestError, AuditQueryNotFoundError
+    AuditSearchError, AuditSearchNotSupportedError, InvalidAuditRequestError, AuditQueryNotFoundError,
+    JobError, JobNotFoundError, JobKindNotFoundError, InvalidJobRequestError, JobLimitError, JobNotCancellableError
 )
 from .exceptions import GlobalInfrastructureError, InvalidRequestPathError
 from .profile import ProfileManager, read_active_profile_name
@@ -522,7 +528,7 @@ USER_ROLES_UNAVAILABLE_RETRIES = 3
 # The exact 429 bodies that are a handler's business refusal rather than throttling
 # (_is_business_refusal_429): retrying cannot clear them. The core one is the per-user active zip
 # download cap; the add-ons declare theirs in addon_constants.py.
-_BUSINESS_REFUSAL_429_MESSAGES = (ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE,) + tuple(ADDON_BUSINESS_REFUSAL_429_MESSAGES)
+_BUSINESS_REFUSAL_429_MESSAGES = (ZIP_DOWNLOAD_CAP_REACHED_API_MESSAGE, JOB_LIMIT_API_MESSAGE) + tuple(ADDON_BUSINESS_REFUSAL_429_MESSAGES)
 
 
 def has_control_character(text: str) -> bool:
@@ -8702,6 +8708,242 @@ class APIClient(AddonAPIClientMixin, CustomAPIClientMixin):
         return self._compliance_request(
             'GET', endpoint, f"Reading the audit history for asset '{asset_id}'",
             params=params or None)
+
+    # ------------------------------------------------------------------
+    # Jobs (core): kinds, list, get, create, cancel
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _job_http_error(e: "requests.exceptions.HTTPError", action: str, route: str = "") -> Exception:
+        """Map a jobs route's HTTP error onto the CLI's exception for it.
+
+        ``route`` is ``create``, ``cancel`` or another jobs route: the same status means different
+        things on each (a 409 on create is a kind's refusal, on cancel the job's state). The API's
+        texts are shown as sent. A body ``code`` and ``retryAfterSeconds`` (or a Retry-After header)
+        are carried in the message and in the JSON error as ``code`` and ``retryAfterSeconds``.
+        """
+        status = e.response.status_code
+        message = _api_error_message(e.response, "no reason was given")
+        code = _api_error_code(e.response)
+        retry_after = None
+        try:
+            body = e.response.json() if getattr(e.response, "content", None) else None
+            value = body.get("retryAfterSeconds") if isinstance(body, dict) else None
+            if value is None:
+                value = e.response.headers.get("Retry-After")
+            retry_after = int(value) if value is not None else None
+        except Exception:
+            retry_after = None
+
+        def finish(error: Exception) -> Exception:
+            fields = {}
+            if code:
+                fields["code"] = code
+            if retry_after is not None:
+                fields["retryAfterSeconds"] = retry_after
+            if fields:
+                error.json_fields = fields
+            return _json_as_api_error(e, error)
+
+        def with_hints(text: str) -> str:
+            if code:
+                text += f" (code: {code})"
+            if retry_after is not None:
+                text += f" Try again in about {retry_after} seconds."
+            return text
+
+        if status == 400:
+            return finish(InvalidJobRequestError(with_hints(f"Job request refused: {message}")))
+        if status == 404:
+            if message == JOB_KIND_NOT_FOUND_API_MESSAGE:
+                return finish(JobKindNotFoundError(
+                    "Job kind not found (it is unknown, its add-on is off, or it is not offered to your "
+                    "role). Use 'vamscli job kinds' to list the kinds you may use"))
+            if route == "create":
+                # A kind's own refusal of the request, not a missing job.
+                return finish(InvalidJobRequestError(with_hints(f"Job request refused: {message}")))
+            return finish(JobNotFoundError(
+                "Job not found (no such job, or it is not yours, or it has expired)"))
+        if status == 409:
+            if route == "create":
+                return finish(InvalidJobRequestError(with_hints(f"Job request refused: {message}")))
+            if route == "cancel":
+                return finish(JobNotCancellableError(f"Job cannot be cancelled: {message}"))
+            return finish(JobError(with_hints(f"The request conflicts with the job's state: {message}")))
+        if status in (429, 503):
+            return finish(JobLimitError(with_hints(message)))
+        return _generic_api_error(e, f"Failed to {action}: ")
+
+    def _job_request(self, method: str, endpoint: str, action: str, route: str = "", **kwargs) -> Dict[str, Any]:
+        """Issue one jobs call and map its errors."""
+        try:
+            response = self._make_request(method, endpoint, include_auth=True,
+                                          raise_http_errors=True, **kwargs)
+            return response.json()
+
+        except requests.exceptions.HTTPError as e:
+            raise self._job_http_error(e, action, route)
+
+        except GlobalInfrastructureError:
+            raise
+
+        except JobError:
+            raise
+
+        except Exception as e:
+            raise APIError(f"Failed to {action}: {e}")
+
+    def list_job_kinds(self) -> Dict[str, Any]:
+        """
+        List the job kinds the caller may use with GET /jobs/kinds.
+
+        Returns:
+            {"Items": [{"kind", "version", "displayNameKey", "cancellable", "maxOpenPerUser",
+            "retentionDays", "paramsSchema"}, ...]}, sorted by kind. Empty until a kind registers.
+
+        Raises:
+            APIError: When the API call fails
+        """
+        return self._job_request('GET', API_JOBS_KINDS, "list job kinds")
+
+    def list_jobs(self, kind: Optional[str] = None, state: Optional[str] = None,
+                  database_id: Optional[str] = None, asset_id: Optional[str] = None,
+                  page_size: Optional[int] = None, starting_token: Optional[str] = None,
+                  all_users: bool = False) -> Dict[str, Any]:
+        """
+        List jobs, newest first: the caller's own (GET /jobs), optionally those of one asset, or with
+        ``all_users`` one asset's jobs of every user (GET /jobs/all-users), each with ``ownerUserId``.
+        The API leaves out a job the caller may not read.
+
+        Args:
+            kind: Only jobs of this kind
+            state: Only jobs in this state (QUEUED, RUNNING, SUCCEEDED, FAILED, CANCELLED, EXPIRED)
+            database_id: Database ID (alone: the database's jobs; required with all_users)
+            asset_id: Asset ID (needs database_id: one asset's jobs)
+            page_size: Jobs per page (1-100, optional)
+            starting_token: NextToken of a previous page (optional); sealed to the caller, the route
+                and the filters, and valid for 24 hours
+
+        Returns:
+            {"Items": [job, ...], "NextToken"?: "..."}. A page can hold fewer than page_size jobs and
+            still carry a NextToken.
+
+        Raises:
+            InvalidJobRequestError: When an asset ID comes without its database ID, or the API refuses a
+                filter or token
+            APIError: When the API call fails (a role the API does not allow gets PermissionDeniedError)
+        """
+        if asset_id and not database_id:
+            raise InvalidJobRequestError("An asset ID needs the database ID it belongs to")
+        if all_users and not database_id:
+            raise InvalidJobRequestError(
+                "Listing every user's jobs needs at least the database ID (with the asset ID for one asset)")
+        params: Dict[str, Any] = {}
+        if kind:
+            params['kind'] = kind
+        if state:
+            params['state'] = state
+        if database_id:
+            params['databaseId'] = database_id
+        if asset_id:
+            params['assetId'] = asset_id
+        if page_size is not None:
+            params['pageSize'] = page_size
+        if starting_token:
+            params['startingToken'] = starting_token
+        endpoint = API_JOBS_ALL_USERS if all_users else API_JOBS
+        return self._job_request('GET', endpoint, "list jobs", params=params)
+
+    def get_job(self, job_id: str) -> Dict[str, Any]:
+        """
+        Get one of the caller's own jobs with GET /jobs/{jobId}. The API reconciles an open job that
+        was not touched for 30 seconds with its backend on read.
+
+        Raises:
+            JobNotFoundError: Unknown or malformed id, another user's job, or a hidden kind
+            APIError: When the API call fails
+        """
+        return self._job_request('GET', route_path(API_JOB_BY_ID, jobId=job_id), "get the job")
+
+    def create_job(self, kind: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """
+        Create a job of a registered kind with POST /jobs. The owner is the authenticated user.
+
+        Args:
+            kind: Kind ID, for example "core.Example" (see list_job_kinds)
+            params: The kind's params object (validated by the kind's model; the API names the kind's size limit)
+
+        Returns:
+            The job (HTTP 202), usually QUEUED or RUNNING.
+
+        Raises:
+            InvalidJobRequestError: When the params are refused (the message lists up to five
+                `field: reason` pairs)
+            JobKindNotFoundError: When the kind is unknown, hidden or not offered to the caller
+            JobLimitError: When the caller holds the most open jobs of the kind, or the backend
+                refused the launch; no job was created
+            PermissionDeniedError: When the kind's own checks deny the call
+            APIError: When the API call fails
+        """
+        body = {"kind": kind, "params": params if params is not None else {}}
+        return self._job_request('POST', API_JOBS, "create the job", route="create", json=body)
+
+    def cancel_job(self, job_id: str) -> Dict[str, Any]:
+        """
+        Stop one of the caller's own jobs with POST /jobs/{jobId}/cancel.
+
+        Returns:
+            The job. A kind that cancels at once ends CANCELLED; for the others the job stays open
+            with cancelRequestedAt set until the backend confirms the end.
+
+        Raises:
+            JobNotFoundError: Unknown id, or not the caller's job
+            JobNotCancellableError: When the job already ended, or its kind cannot be cancelled
+            APIError: When the API call fails
+        """
+        return self._job_request('POST', route_path(API_JOB_CANCEL, jobId=job_id),
+                                 "cancel the job", route="cancel", json={})
+
+    def get_job_output_url(self, job_id: str, output_id: str) -> Dict[str, Any]:
+        """
+        Get a short-lived link to one output of a job with POST /jobs/{jobId}/outputs/{outputId}/url.
+
+        The API decides who may ask (the owner, or a reader with the shared view) and the job's kind
+        re-checks the output itself. The link is a bearer credential: anyone holding it can fetch the
+        output until it expires.
+
+        Returns:
+            {"jobId", "outputId", "url", "expiresInSeconds"}
+
+        Raises:
+            JobNotFoundError: Unknown or unreadable job, a kind without outputs, or an unknown output
+                (one answer for all of them)
+            InvalidJobRequestError: When the kind refuses the request (400)
+            APIError: A state the output cannot be linked in (409), a kind's own refusal, or any other
+                failure (a role the API does not allow gets PermissionDeniedError)
+        """
+        endpoint = route_path(API_JOB_OUTPUT_URL, jobId=job_id, outputId=output_id)
+        try:
+            response = self._make_request('POST', endpoint, include_auth=True,
+                                          raise_http_errors=True, json={})
+            return response.json()
+        except requests.exceptions.HTTPError as e:
+            status = e.response.status_code
+            message = _api_error_message(e.response, "no reason was given")
+            if status == 400:
+                raise _json_as_api_error(e, InvalidJobRequestError(f"Job request refused: {message}"))
+            if status == 404:
+                raise _json_as_api_error(e, JobNotFoundError(
+                    "Job output not found (no such job or output, or it is not available to you)"))
+            if status == 409:
+                raise APIError(f"The output link is not available: {message}")
+            raise _generic_api_error(e, "Failed to get the output link: ")
+        except GlobalInfrastructureError:
+            raise
+        except JobError:
+            raise
+        except Exception as e:
+            raise APIError(f"Failed to get the output link: {e}")
 
     # ------------------------------------------------------------------
     # Audit log search (core feature): groups, start, read, stop, export
