@@ -6,3 +6,5 @@ Dockerfile
 .dockerignore
 pyproject.toml
 uv.lock
+buildspec.yml
+catalogImageBuildWait.py

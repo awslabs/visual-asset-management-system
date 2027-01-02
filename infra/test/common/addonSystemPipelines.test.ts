@@ -49,4 +49,41 @@ describe("add-on system pipeline id constants", () => {
             expect(new RegExp(`^${name} = "([^"]+)"$`, "m").exec(py)?.[1]).toBe(value);
         }
     });
+
+    test("match the shipped bundle", () => {
+        const bundle = path.join(
+            __dirname,
+            "..",
+            "..",
+            "..",
+            "backendPipelines",
+            "system",
+            "assetDataCatalog",
+            "vamsSchema"
+        );
+        const pipeline = JSON.parse(fs.readFileSync(path.join(bundle, "pipeline.json"), "utf8"));
+        const workflow = JSON.parse(fs.readFileSync(path.join(bundle, "workflow.json"), "utf8"));
+        // The bundle states no id; the registration passes the constants as idOverrides.
+        expect(pipeline.pipelineId ?? SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID).toBe(
+            SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID
+        );
+        expect(workflow.workflowId ?? SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID).toBe(
+            SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID
+        );
+        expect(pipeline.isSystem).toBe(true);
+        expect(workflow.isSystem).toBe(true);
+        const templates = fs.readdirSync(path.join(bundle, "templates"));
+        expect(templates).toContain(`${SYSTEM_ASSET_DATA_CATALOG_CATALOG_TEMPLATE_ID}.json`);
+        const template = JSON.parse(
+            fs.readFileSync(
+                path.join(
+                    bundle,
+                    "templates",
+                    `${SYSTEM_ASSET_DATA_CATALOG_CATALOG_TEMPLATE_ID}.json`
+                ),
+                "utf8"
+            )
+        );
+        expect(template.templateId).toBe(SYSTEM_ASSET_DATA_CATALOG_CATALOG_TEMPLATE_ID);
+    });
 });

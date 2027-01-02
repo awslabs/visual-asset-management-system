@@ -27,7 +27,11 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(PIPELINE_ROOT)))
 # the copy under LAMBDA_DIR answers, not a same-named module another pipeline's suite loaded.
 _LOCAL_MODULES = ("catalogSchema", "catalogLayout", "dataCatalogGlueTypes", "dataCatalogKeys", "catalogInference",
                   "catalogResolve", "folderExclusivity", "schemaEvolution", "dataCatalogPreflight",
-                  "catalogConstants", "catalogClients", "manifestHelper", "executionLogKeys", "workflowProvenance")
+                  "catalogConstants", "catalogClients", "manifestHelper", "executionLogKeys", "workflowProvenance",
+                  "catalogWrites", "catalogExtract", "catalogMessages", "commitLease", "mapResults", "compaction",
+                  "fileIndex", "appendTables", "catalogCommit", "catalogState", "catalogPlan", "catalogOutcome",
+                  "catalogClaims", "extractFile", "catalogFailures", "glueRegistration", "guardedCommit",
+                  "delayedCleanup", "catalogReport", "outputsManifest", "executionStatus", "itemValidation")
 
 DEFAULT_ENV: Dict[str, str] = {
     "AWS_DEFAULT_REGION": "us-east-1",

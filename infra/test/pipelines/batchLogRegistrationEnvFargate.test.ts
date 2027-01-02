@@ -31,6 +31,7 @@ import { VideoSopBomConstruct } from "../../lib/nestedStacks/pipelines/genAi/vid
 import { CadStepAgentConstruct } from "../../lib/nestedStacks/pipelines/genAi/cadStepAgent/constructs/cadStepAgent-construct";
 import { makePipelineHarness } from "../support/pipelineConstructHarness";
 import { makeMirisUploadHarness } from "../addon/mirisUploadHarness";
+import { assetDataCatalogSynth } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
 import {
     declaredStageNames,
     jobDefinitionRefOf,
@@ -706,6 +707,47 @@ describe("addon/conversion/mirisUpload openPipeline registration environment", (
         expectDeclaredStagesInAsl(
             template,
             path.join(PRODUCERS, "addon", "conversion", "mirisUpload", "lambda", "openPipeline.py")
+        );
+    });
+});
+
+describe("addon/assetDataCatalog catalog openPipeline registration environment", () => {
+    let template: Template;
+
+    beforeAll(() => {
+        // GovCloud ships the deployment key on, so the vended group carries the KmsKeyId the peers assert.
+        const s = assetDataCatalogSynth("govcloud", {
+            mutate: (c: any) => {
+                c.app.useGlobalVpc.enabled = true;
+                c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
+            },
+            mutateKey: "assetDataCatalogFargate",
+        });
+        const entry = Object.entries(s.templates).find(([name]) =>
+            /AssetDataCatalogBuilderNestedStack/.test(name)
+        );
+        expect(entry).toBeDefined();
+        template = Template.fromJSON(entry![1]);
+    }, 900_000);
+
+    test("registers the vended group its job definition writes to, under the job definition's own stream prefix", () => {
+        const env = registeringLambdaEnv(template, "openPipeline.lambda_handler");
+        const jobDefinitionId = expectDerivedJobDefinitionName(
+            template,
+            env.BATCH_JOB_DEFINITION_NAME
+        );
+        expectVendedGroupRegistration(
+            template,
+            jobDefinitionId,
+            env.BATCH_JOB_LOG_GROUP_NAME,
+            env.BATCH_JOB_LOG_GROUP_ARN
+        );
+    });
+
+    test("the stages the producer declares are states of the machine", () => {
+        expectDeclaredStagesInAsl(
+            template,
+            path.join(PRODUCERS, "system", "assetDataCatalog", "lambda", "openPipeline.py")
         );
     });
 });

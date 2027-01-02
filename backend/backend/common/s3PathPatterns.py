@@ -422,6 +422,16 @@ def key_has_reserved_segment(object_key: str, prefix: str = "", reserved=None) -
     return False
 
 
+def is_init_marker(object_key: str) -> bool:
+    """
+    Whether the key is an import marker: an object named exactly `init`, or a folder
+    marker named `init/`, at any depth. Matching is case-sensitive.
+    """
+    return (object_key in ('init', 'init/')
+            or object_key.endswith('/init')
+            or object_key.endswith('/init/'))
+
+
 # ---------------------------------------------------------------------------
 # Asset location key + asset-relative path.
 #

@@ -110,10 +110,11 @@ EXPECTED_CODES = (
     ("ERROR_TABLE_REGISTRATION_FAILED", "DataCatalogTableRegistrationFailed"),
     ("ERROR_GLUE_CATALOG_ACCESS_DENIED", "DataCatalogGlueCatalogAccessDenied"),
     ("ERROR_ASSET_LOCATION_SHARED", "DataCatalogAssetLocationShared"),
+    ("ERROR_CATALOG_RUN_FAILED", "DataCatalogRunFailed"),
 )
 
 
-def test_the_thirteen_catalog_codes(constants):
+def test_the_fourteen_catalog_codes(constants):
     assert constants.CATALOG_ERROR_CODES == tuple(value for _, value in EXPECTED_CODES)
     attributes = {name: getattr(constants, name) for name in dir(constants) if name.startswith("ERROR_")}
     assert attributes == dict(EXPECTED_CODES)

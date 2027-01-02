@@ -274,3 +274,26 @@ def test_object_key_inverts_canonical_relative_key(root_parts, rest_parts):
     # Canonical exactly when no segment is empty or a dot segment (so never the root, a folder marker or `//`).
     expected = all(part not in ("", ".", "..") for part in rest_parts)
     assert keys.is_canonical_relative_key(path) is expected
+
+
+
+def test_failed_record_key_is_its_own_record():
+    sha = hashlib.sha1("/a/b.csv".encode()).hexdigest()
+    assert keys.failed_record_key("/a/b.csv", "v1") == f"FAILED#{sha}#v1"
+    assert not keys.failed_record_key("/a/b.csv", "v1").startswith("FILE#")
+    for bad in (("a.csv", "v1"), ("//a.csv", "v1"), ("/a.csv", "")):
+        with pytest.raises(ValueError):
+            keys.failed_record_key(*bad)
+
+
+@pytest.mark.parametrize("canonical,display", [
+    ("CRC64NVME:AbC=", "crc64nvme:AbC="), ("SHA256:x/Y+z=", "sha256:x/Y+z="), ("CRC32C:Q==", "crc32c:Q=="),
+])
+def test_display_content_identity(canonical, display):
+    assert keys.display_content_identity(canonical) == display
+
+
+@pytest.mark.parametrize("bad", ["", "crc64nvme:AbC=", "SHA256", "SHA256:", "SHA 256:x", "SHA256:a b", None, 7])
+def test_display_content_identity_refuses_other_text(bad):
+    with pytest.raises(ValueError):
+        keys.display_content_identity(bad)

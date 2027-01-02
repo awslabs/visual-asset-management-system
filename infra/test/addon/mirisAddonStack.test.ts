@@ -555,7 +555,7 @@ describe("Miris add-on with the deployment CMK and no upload pipeline", () => {
         const writers = synth
             .ofType("AWS::IAM::Policy")
             .flatMap((p) => p.properties.PolicyDocument.Statement as any[])
-            .filter((s) => JSON.stringify(s.Resource).includes(VIEWER_KEY_TABLE))
+            .filter((s) => (JSON.stringify(s.Resource) ?? "").includes(VIEWER_KEY_TABLE))
             .filter((s) => writes([s]).length > 0);
         expect(writers).toHaveLength(1);
         expect(actionsOf(writers[0])).toEqual(["dynamodb:PutItem"]);

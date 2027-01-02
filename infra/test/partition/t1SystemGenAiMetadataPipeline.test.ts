@@ -492,7 +492,9 @@ describe.each(["commercial", "govcloud", "eusovereign"] as TemplateName[])("%s",
             "AWS::Lambda::Function",
             (r) =>
                 (r.properties as any).Handler === "openPipeline.lambda_handler" &&
-                !(r.properties as any).Environment.Variables.ALLOW_FOLDER_INPUT
+                !(r.properties as any).Environment.Variables.ALLOW_FOLDER_INPUT &&
+                // The Asset Data Catalog add-on (on by default) builds its own openPipeline.
+                !/AssetDataCatalogBuilderNestedStack/.test(r.stack)
         );
         expect(openPipeline).toHaveLength(1);
         expect(

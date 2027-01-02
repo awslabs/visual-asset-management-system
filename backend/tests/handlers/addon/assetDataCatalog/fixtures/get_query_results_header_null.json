@@ -1,0 +1,82 @@
+{
+  "UpdateCount": 0,
+  "ResultSet": {
+    "Rows": [
+      {
+        "Data": [
+          {
+            "VarCharValue": "i"
+          },
+          {
+            "VarCharValue": "s"
+          },
+          {
+            "VarCharValue": "z"
+          }
+        ]
+      },
+      {
+        "Data": [
+          {
+            "VarCharValue": "7"
+          },
+          {
+            "VarCharValue": "50%_off\\x"
+          },
+          {}
+        ]
+      },
+      {
+        "Data": [
+          {
+            "VarCharValue": "42"
+          },
+          {
+            "VarCharValue": "it's"
+          },
+          {}
+        ]
+      }
+    ],
+    "ResultSetMetadata": {
+      "ColumnInfo": [
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "i",
+          "Label": "i",
+          "Type": "bigint",
+          "Precision": 19,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": false
+        },
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "s",
+          "Label": "s",
+          "Type": "varchar",
+          "Precision": 2147483647,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": true
+        },
+        {
+          "CatalogName": "hive",
+          "SchemaName": "",
+          "TableName": "",
+          "Name": "z",
+          "Label": "z",
+          "Type": "varchar",
+          "Precision": 2147483647,
+          "Scale": 0,
+          "Nullable": "UNKNOWN",
+          "CaseSensitive": true
+        }
+      ]
+    }
+  }
+}

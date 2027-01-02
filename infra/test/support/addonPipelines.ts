@@ -35,6 +35,11 @@ export const ADDON_PIPELINES: readonly AddonPipeline[] = [
         dir: path.join(NESTED_STACKS_DIR, "addon", "miris", "upload"),
         nestedStackClass: "MirisUploadBuilderNestedStack",
     },
+    {
+        backendPipelinesPath: "system/assetDataCatalog",
+        dir: path.join(NESTED_STACKS_DIR, "addon", "assetDataCatalog"),
+        nestedStackClass: "AssetDataCatalogBuilderNestedStack",
+    },
 ];
 
 /** The CDK directories of the add-on pipelines. */

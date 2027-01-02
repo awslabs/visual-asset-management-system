@@ -47,6 +47,9 @@ VENDORED = {
     "workflowProvenance.py": os.path.join(REPO_ROOT, "backend", "backend", "common", "workflows",
                                           "workflowProvenance.py"),
     "__init__.py": os.path.join(GENAI_LAMBDA, "__init__.py"),
+    # The CodeBuild image wait handler (catalog.useCodeBuild), the CAD STEP agent pipeline's.
+    "catalogImageBuildWait.py": os.path.join(REPO_ROOT, "backendPipelines", "genAi", "cadStepAgent", "lambda",
+                                             "imageBuildCustomResource.py"),
 }
 
 
@@ -64,6 +67,9 @@ _COPY_MANIFEST = (
     "catalogSchema.py", "dataCatalogGlueTypes.py", "dataCatalogKeys.py", "dataCatalogPreflight.py",
     "executionLogKeys.py", "folderExclusivity.py", "manifestHelper.py", "openPipeline.py", "pipelineEnd.py",
     "schemaEvolution.py", "vamsExecuteAssetDataCatalogPipeline.py", "workflowProvenance.py",
+    "s3MetadataEncoding.py", "catalogWrites.py", "catalogClaims.py", "catalogExtract.py", "catalogMessages.py", "claimAndRoute.py",
+    "extractFile.py", "fargateExtract.py", "collectFargateResult.py", "commitLease.py", "mapResults.py",
+    "compaction.py", "fileIndex.py", "appendTables.py", "catalogCommit.py", "catalogFailures.py",
     os.path.join("customLogging", "logger.py"), os.path.join("schema", "catalog-schema-v1.json"),
     os.path.join("schema", "catalog-template-v1.json"),
 )

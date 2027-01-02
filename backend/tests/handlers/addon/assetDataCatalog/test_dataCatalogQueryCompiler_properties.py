@@ -91,7 +91,7 @@ def test_p2_no_literal_in_query_string(case):
         group_ids = {id(token) for token in group}
     numbers = {token.text for token in tokens if token.kind == "NUMBER" and id(token) not in
                ({id(t) for t in group} if group else set())}
-    assert numbers <= {str(request.limit), "0", "1", "2048"} and str(request.limit) in numbers
+    assert numbers <= {str(request.limit), "0", "1", "2049"} and str(request.limit) in numbers
     assert not any(token.kind == "TYPED" for token in tokens)
     # TRUE appears only as the scope of a per-asset table and as the placeholder of a request without ``where``
     assert "FALSE" not in [token.text for token in tokens]

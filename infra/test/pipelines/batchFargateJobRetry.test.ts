@@ -32,6 +32,8 @@ import { Service } from "../../lib/helper/service-helper";
 import * as cdk from "aws-cdk-lib";
 
 const PIPELINES_DIR = path.resolve(__dirname, "../../lib/nestedStacks/pipelines");
+const ADDON_DIR = path.resolve(__dirname, "../../lib/nestedStacks/addon");
+const NESTED_STACKS_DIR = path.resolve(__dirname, "../../lib/nestedStacks");
 
 const EXPECTED_RULES = [
     { Action: "RETRY", OnStatusReason: "Timeout waiting for EphemeralStorage*" },
@@ -193,7 +195,7 @@ describe("Fargate pipeline job retry", () => {
         });
     });
 
-    test("no other pipeline passes a retry to the shared construct", () => {
+    test("only the 3D Basic batch tier, the GenAI renderer and the data catalog extractor pass a retry to the shared construct", () => {
         // The other Fargate pipelines keep today's job definition until each one opts in; the synth diff of every
         // job definition is the deployment-level proof, this is the source-level one.
         const users: string[] = [];
@@ -208,20 +210,35 @@ describe("Fargate pipeline job retry", () => {
             }
         };
         walk(PIPELINES_DIR);
-        expect(users.length).toBeGreaterThanOrEqual(6);
+        walk(ADDON_DIR);
+        expect(users.length).toBeGreaterThanOrEqual(10);
         const retrying = users
             .filter((file) =>
                 /infrastructureFaultRetry\(|\bretry:/.test(fs.readFileSync(file, "utf8"))
             )
-            .map((file) => path.relative(PIPELINES_DIR, file));
+            .map((file) => path.relative(NESTED_STACKS_DIR, file))
+            .sort();
         expect(retrying).toEqual([
             path.join(
+                "addon",
+                "assetDataCatalog",
+                "catalogPipeline",
+                "assetDataCatalog-construct.ts"
+            ),
+            path.join(
+                "pipelines",
                 "conversion",
                 "3dBasic",
                 "constructs",
                 "conversion3dBasicBatchTier-construct.ts"
             ),
-            path.join("system", "genAiMetadata", "constructs", "systemGenAiMetadata-construct.ts"),
+            path.join(
+                "pipelines",
+                "system",
+                "genAiMetadata",
+                "constructs",
+                "systemGenAiMetadata-construct.ts"
+            ),
         ]);
     });
 });

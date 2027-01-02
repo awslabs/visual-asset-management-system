@@ -1,0 +1,1 @@
+`get_query_results_header_null.json`: a real Athena `GetQueryResults` response (engine v3, 2026-12-11) for `SELECT i, s, z` with the query execution id, account, bucket and request metadata removed (the response body never carried them). It shows the header row, a NULL cell as `{}` with no `VarCharValue`, and the column types bigint, varchar, varchar.

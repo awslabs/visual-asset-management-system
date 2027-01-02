@@ -135,6 +135,8 @@ class FakeAthena:
         self.stats_missing = 0
         self.stop_lag = 0
         self.output_rows = 7
+        self.results = {}
+        self.results_calls = []
 
     def _maybe_raise(self, name):
         pending = self.inject.get(name)
@@ -211,6 +213,39 @@ class FakeAthena:
         else:
             item.update(state="CANCELLED", scanned=item["will_scan"])
 
+    def set_results(self, execution_id, aliases, rows, types, page_cap=1000):
+        """The result set of one finished execution: ``rows`` are lists of cell texts (``None`` is a NULL cell,
+        returned as ``{}`` as Athena does), ``types`` the Athena column types, ``page_cap`` the most rows one
+        response holds."""
+        self.results[execution_id] = {"aliases": list(aliases), "rows": [list(row) for row in rows],
+                                      "types": list(types), "cap": page_cap}
+
+    def get_query_results(self, QueryExecutionId, NextToken=None, MaxResults=1000):
+        self.results_calls.append({"QueryExecutionId": QueryExecutionId, "NextToken": NextToken,
+                                   "MaxResults": MaxResults})
+        self._maybe_raise("results")
+        if not 1 <= MaxResults <= 1000:
+            raise client_error("InvalidRequestException", "GetQueryResults", "MaxResults out of range")
+        item = self.results.get(QueryExecutionId)
+        if item is None:
+            raise client_error("InvalidRequestException", "GetQueryResults", "Query has expired")
+        offset = 0
+        if NextToken is not None:
+            execution, _, position = NextToken.partition(":")
+            if execution != QueryExecutionId or not position.isdigit():
+                raise client_error("InvalidRequestException", "GetQueryResults", "Invalid NextToken")
+            offset = int(position)
+        header = [item["aliases"]] if NextToken is None else []
+        room = min(MaxResults, item["cap"]) - len(header)
+        data = item["rows"][offset:offset + max(room, 0)]
+        rows = [{"Data": [{} if text is None else {"VarCharValue": text} for text in cells]}
+                for cells in header + data]
+        response = {"UpdateCount": 0, "ResultSet": {"Rows": rows, "ResultSetMetadata": {"ColumnInfo": [
+            {"Name": alias, "Label": alias, "Type": kind} for alias, kind in zip(item["aliases"], item["types"])]}}}
+        if offset + len(data) < len(item["rows"]):
+            response["NextToken"] = f"{QueryExecutionId}:{offset + len(data)}"
+        return response
+
     def get_query_runtime_statistics(self, QueryExecutionId):
         self.stats_reads += 1
         self._maybe_raise("stats")
@@ -251,8 +286,16 @@ def a7_delete(query_id):
     return event("DELETE", f"/addon/data-catalog/queries/{query_id}", {"queryId": query_id})
 
 
-def a8(query_id):
-    return event("GET", f"/addon/data-catalog/queries/{query_id}/results", {"queryId": query_id})
+def a8(query_id, token=None, page_size=None):
+    query = {key: str(value) for key, value in (("startingToken", token), ("pageSize", page_size))
+             if value is not None}
+    return event("GET", f"/addon/data-catalog/queries/{query_id}/results", {"queryId": query_id},
+                 query=query or None)
+
+
+def a9(query_id, token=None, page_size=None):
+    body = {key: value for key, value in (("startingToken", token), ("pageSize", page_size)) if value is not None}
+    return event("POST", f"/addon/data-catalog/queries/{query_id}/resolve", {"queryId": query_id}, body or None)
 
 
 def body_of(response):
@@ -345,6 +388,33 @@ class World:
         if exception:
             item["exceptionGranted"] = True
         self.compliance.put_item(Item=item)
+
+    def finished_query(self, query_id=Q1, *, rows=None, aliases=("c0",), types=("varchar",), columns=None,
+                       chunks=1, mode="rows", asset_id=A, user=USER, hidden=None, limit=1000, page_cap=1000,
+                       output_rows="auto", extra=None):
+        """A SUCCEEDED query record with its result set(s) in the fake Athena. ``rows`` is a list of rows of cell
+        texts, or a list per chunk when ``chunks`` > 1 (a list of lists of rows)."""
+        ids = [f"ex-{query_id[:6]}-{index}" for index in range(chunks)]
+        per_chunk = rows if chunks > 1 else [rows or []]
+        for execution_id, chunk_rows in zip(ids, per_chunk):
+            self.athena.set_results(execution_id, aliases, chunk_rows, types, page_cap)
+        names = columns if columns is not None else [{"name": f"col{i}", "type": t} for i, t in enumerate(types)]
+        record = {"queryKey": f"QUERY#{query_id}", "queryId": query_id, "createdBy": user, "databaseId": D,
+                  "mode": mode, "status": "SUCCEEDED", "scopeClass": "asset" if asset_id else "FULL",
+                  "chunkCount": chunks, "athenaQueryExecutionIds": ids, "columns": names,
+                  "hidden": hidden or {}, "aliases": list(aliases), "limit": limit, "warnings": [],
+                  "assetCount": 1, "createdAt": "2026-01-01T00:00:00Z", "createdAtEpoch": NOW,
+                  "completedAt": "2026-01-01T00:00:01Z", "completedAtEpoch": NOW, "dataScannedInBytes": 0,
+                  "expiresAt": NOW + 7 * 86400, "sqlSha256": "0" * 64, "scopeDigest": "0" * 64}
+        if asset_id:
+            record["assetId"] = asset_id
+        if output_rows == "auto":
+            record["chunkOutputRows"] = [len(chunk) for chunk in per_chunk]
+        elif output_rows is not None:
+            record["chunkOutputRows"] = output_rows
+        record.update(extra or {})
+        self.queries.put_item(Item=record)
+        return query_id
 
     def query_row(self, query_id=Q1):
         return self.queries.get_item(Key={"queryKey": f"QUERY#{query_id}"}).get("Item")

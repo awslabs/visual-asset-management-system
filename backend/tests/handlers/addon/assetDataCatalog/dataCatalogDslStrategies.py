@@ -91,7 +91,7 @@ def _case(case_id: str, request: Dict[str, Any], text: str, parameters: Tuple[st
     return GoldenCase(case_id, request, table, scope, age, text, parameters)
 
 
-PREFIX = 'SELECT substr("s", 1, 2048) AS "c0" FROM "%s"."%s" WHERE (TRUE) AND (' % (GLUE_DATABASE, T.glue_table)
+PREFIX = 'SELECT substr("s", 1, 2049) AS "c0" FROM "%s"."%s" WHERE (TRUE) AND (' % (GLUE_DATABASE, T.glue_table)
 S0 = {"table": "t", "select": [_col("s")]}
 I0 = {"table": "t", "select": [_col("i")]}
 HEAD_I = 'SELECT "i" AS "c0" FROM "%s"."%s" WHERE (TRUE) AND (' % (GLUE_DATABASE, T.glue_table)
@@ -117,7 +117,7 @@ _DEC = {"kind": "decimal", "value": "1.50"}
 GOLDEN_CASES: List[GoldenCase] = [
     _case("skeleton:fi-asset",
           {"table": "file_index", "select": [_col("relative_key")]},
-          f'SELECT substr("relative_key", 1, 2048) AS "c0" FROM "{GLUE_DATABASE}"."file_index" '
+          f'SELECT substr("relative_key", 1, 2049) AS "c0" FROM "{GLUE_DATABASE}"."file_index" '
           f"WHERE (\"db_key\" = '{DB_KEY}' AND \"asset_key\" = '{ASSET_KEY}') AND (TRUE) LIMIT 1000",
           table=FI),
     _where_i(_cmp("i", "eq", 5), '"i" = ?', ("5",), "cmp:int"),
@@ -184,56 +184,56 @@ GOLDEN_CASES: List[GoldenCase] = [
            "select": [_col("s"), {"kind": "aggregate", "fn": "sum", "ref": {"column": "i"}, "as": "total"}],
            "groupBy": [{"column": "s"}],
            "orderBy": [{"alias": "total", "direction": "desc", "nulls": "last"}]},
-          'SELECT substr("s", 1, 2048) AS "c0", sum("i") AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT substr("s", 1, 2049) AS "c0", sum("i") AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY "s" ORDER BY "c1" DESC NULLS LAST, "c0" LIMIT 50' % (GLUE_DATABASE, T.glue_table)),
     _case("group:mapkey",
           {"table": "t", "mode": "aggregate", "select": [_col("m", mapKey="k"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "m", "mapKey": "k"}]},
-          'SELECT substr(element_at("m", ?), 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT substr(element_at("m", ?), 1, 2049) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           "GROUP BY 1 LIMIT 1000" % (GLUE_DATABASE, T.glue_table), ("'k'",)),
     _case("group:mapkey-non-first-position",
           {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}, _col("m", mapKey="k")],
            "groupBy": [{"column": "m", "mapKey": "k"}]},
-          'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2049) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           "GROUP BY 2 LIMIT 1000" % (GLUE_DATABASE, T.glue_table), ("'k'",)),
     _case("group:two-map-keys-and-a-plain-column-in-another-order",
           {"table": "t", "mode": "aggregate",
            "select": [_col("s"), _col("m", mapKey="k"), _col("mi", mapKey="x"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "mi", "mapKey": "x"}, {"column": "s"}, {"column": "m", "mapKey": "k"}]},
-          'SELECT substr("s", 1, 2048) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1", element_at("mi", ?) AS "c2", '
+          'SELECT substr("s", 1, 2049) AS "c0", substr(element_at("m", ?), 1, 2049) AS "c1", element_at("mi", ?) AS "c2", '
           'count(*) AS "c3" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY 3, "s", 2 LIMIT 1000'
           % (GLUE_DATABASE, T.glue_table), ("'k'", "'x'")),
     _case("group:where-on-the-same-key-order-by-alias-and-limit",
           {"table": "t", "mode": "aggregate", "limit": 1, "where": _cmp("m", "eq", "v", mapKey="k"),
            "select": [_col("m", mapKey="k"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "m", "mapKey": "k"}], "orderBy": [{"alias": "n", "direction": "desc"}]},
-          'SELECT substr(element_at("m", ?), 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND '
+          'SELECT substr(element_at("m", ?), 1, 2049) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND '
           '(element_at("m", ?) = ?) GROUP BY 1 ORDER BY "c1" DESC, "c0" LIMIT 1' % (GLUE_DATABASE, T.glue_table),
           ("'k'", "'k'", "'v'")),
     _case("group:order-by-the-map-key-goes-through-its-alias",
           {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}, _col("m", mapKey="k")],
            "groupBy": [{"column": "m", "mapKey": "k"}],
            "orderBy": [{"ref": {"column": "m", "mapKey": "k"}, "direction": "asc", "nulls": "last"}]},
-          'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT count(*) AS "c0", substr(element_at("m", ?), 1, 2049) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY 2 ORDER BY "c1" ASC NULLS LAST, "c0" LIMIT 1000' % (GLUE_DATABASE, T.glue_table), ("'k'",)),
     # The cases below pin the SQL text of cases found earlier. They check the SQL text only; that Athena accepts
     # these forms is verified by hand-run live probes, not by any test in this repository.
     _case("group:order-by-a-plain-string-ref-matches-its-group-expression",
           {"table": "t", "mode": "aggregate", "select": [_col("s"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "s"}], "orderBy": [{"ref": {"column": "s"}, "direction": "asc"}]},
-          'SELECT substr("s", 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT substr("s", 1, 2049) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY "s" ORDER BY "s" ASC, "c0", "c1" LIMIT 1000' % (GLUE_DATABASE, T.glue_table)),
     _case("group:a-map-key-selected-twice-groups-by-every-position",
           {"table": "t", "mode": "aggregate",
            "select": [_col("m", mapKey="k"), {**_col("m", mapKey="k"), "as": "again"}, {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "m", "mapKey": "k"}]},
-          'SELECT substr(element_at("m", ?), 1, 2048) AS "c0", substr(element_at("m", ?), 1, 2048) AS "c1", '
+          'SELECT substr(element_at("m", ?), 1, 2049) AS "c0", substr(element_at("m", ?), 1, 2049) AS "c1", '
           'count(*) AS "c2" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) GROUP BY 1, 2 LIMIT 1000'
           % (GLUE_DATABASE, T.glue_table), ("'k'", "'k'")),
     _case("group:a-long-string-is-grouped-by-the-column-not-its-truncation",
           {"table": "t", "mode": "aggregate", "select": [_col("s"), {"kind": "aggregate", "fn": "count", "as": "n"}],
            "groupBy": [{"column": "s"}]},
-          'SELECT substr("s", 1, 2048) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT substr("s", 1, 2049) AS "c0", count(*) AS "c1" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           'GROUP BY "s" LIMIT 1000' % (GLUE_DATABASE, T.glue_table)),
     _case("group:an-unprojected-plain-column-keeps-its-expression",
           {"table": "t", "mode": "aggregate", "select": [{"kind": "aggregate", "fn": "count", "as": "n"}],
@@ -259,13 +259,13 @@ GOLDEN_CASES: List[GoldenCase] = [
           % (GLUE_DATABASE, P.glue_table), table=P),
     _case("projection:wrapping",
           {"table": "t", "select": [_col("bin"), _col("arr"), _col("m"), _col("st"), _col("i"), _col("m", mapKey="k")]},
-          'SELECT substr("bin", 1, 2048) AS "c0", substr(json_format(CAST("arr" AS JSON)), 1, 2048) AS "c1", '
-          'substr(json_format(CAST("m" AS JSON)), 1, 2048) AS "c2", substr(json_format(CAST("st" AS JSON)), 1, 2048) '
-          'AS "c3", "i" AS "c4", substr(element_at("m", ?), 1, 2048) AS "c5" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
+          'SELECT substr("bin", 1, 2049) AS "c0", substr(json_format(CAST("arr" AS JSON)), 1, 2049) AS "c1", '
+          'substr(json_format(CAST("m" AS JSON)), 1, 2049) AS "c2", substr(json_format(CAST("st" AS JSON)), 1, 2049) '
+          'AS "c3", "i" AS "c4", substr(element_at("m", ?), 1, 2049) AS "c5" FROM "%s"."%s" WHERE (TRUE) AND (TRUE) '
           "LIMIT 1000" % (GLUE_DATABASE, T.glue_table), ("'k'",)),
     _case("reuse:eligible",
           {"table": "file_index", "select": [_col("relative_key")]},
-          f'SELECT substr("relative_key", 1, 2048) AS "c0" FROM "{GLUE_DATABASE}"."file_index" '
+          f'SELECT substr("relative_key", 1, 2049) AS "c0" FROM "{GLUE_DATABASE}"."file_index" '
           f"WHERE (\"db_key\" = '{DB_KEY}' AND \"asset_key\" = '{ASSET_KEY}' AND '17' <> '') AND (TRUE) LIMIT 1000",
           table=FI, age=5),
 ]

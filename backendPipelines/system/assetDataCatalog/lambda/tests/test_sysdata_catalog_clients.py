@@ -41,7 +41,9 @@ def test_client_carries_the_adaptive_retry_configuration(monkeypatch):
 
 def test_no_other_module_builds_a_boto3_client():
     files = [p for p in _lambda_sources()
-             if os.path.basename(p) not in ("catalogClients.py", "manifestHelper.py")]
+             # The vendored CodeBuild wait handler is a deploy-time custom resource, not a pipeline step (its
+             # adaptive client is the CAD STEP agent's, byte for byte).
+             if os.path.basename(p) not in ("catalogClients.py", "manifestHelper.py", "catalogImageBuildWait.py")]
     names = {os.path.basename(p) for p in files}
     assert {"vamsExecuteAssetDataCatalogPipeline.py", "openPipeline.py", "pipelineEnd.py"} <= names
     for path in files:

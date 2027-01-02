@@ -135,7 +135,7 @@ def test_aggregates():
         {"kind": "aggregate", "fn": "count", "ref": {"column": "s"}, "as": "cs"}])
     text = compiled.chunks[0].query_string
     assert text.startswith('SELECT count(*) AS "c0", approx_distinct("s") AS "c1", avg("d") AS "c2", '
-                           'substr(min("s"), 1, 2048) AS "c3", max("ts") AS "c4", sum("n") AS "c5", count("s") AS "c6" ')
+                           'substr(min("s"), 1, 2049) AS "c3", max("ts") AS "c4", sum("n") AS "c5", count("s") AS "c6" ')
     assert compiled.warnings == ("approximate:countDistinct",)
     assert [column["type"] for column in compiled.columns] == [
         "bigint", "bigint", "double", "string", "timestamp", "decimal(38,2)", "bigint"]

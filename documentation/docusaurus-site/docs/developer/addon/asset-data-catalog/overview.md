@@ -14,17 +14,17 @@ The add-on uses the AWS Glue Data Catalog in IAM-only mode. Accounts where AWS L
 -   [Uninstall](uninstall.md)
 -   CLI Commands
 -   CLI Troubleshooting
--   External Producers
--   Catalog Pipeline
+-   [External Producers](external-producers.md)
+-   [Catalog Pipeline](catalog-pipeline.md)
 -   MCP Tools
 
 ## Limits for producers
 
-A producer that writes files into asset folders meets these limits. External Producers lists them with their effect.
+A producer that writes files into asset folders meets these limits. [External Producers](external-producers.md#limits) lists them with their effect.
 
 -   **Batching.** Uploads to an asset do not start a run each. Each asset has at most one catalog run in flight and one waiting, and every upload that lands meanwhile joins the waiting run. The first upload of a waiting run delays its launch by `launcher.batchingWindowSeconds` (60 s by default), so a stream of uploads groups into one run.
 -   **Upload and key limits.** An upload request holds at most 1,000 files. An object key written directly to Amazon S3 is at most 1,024 UTF-8 bytes. A file sent through the upload API is staged under a longer key first, so its key is at most 998 UTF-8 bytes less the bucket's prefix.
--   **Concurrency.** At most `launcher.maxConcurrency` catalog runs (5 by default) hold a slot at once, and at most one of them per asset, so a busy asset cannot keep other assets waiting. A launch with no free slot waits in the queue without calling the execute-workflow function, for 30, 60, then 120 s (jittered) each time, at most 180 times; past that it goes to the launcher dead-letter queue and the reconcile sweep catalogues the asset on its next pass. See Throughput and capacity.
+-   **Concurrency.** At most `launcher.maxConcurrency` catalog runs (5 by default) hold a slot at once, and at most one of them per asset, so a busy asset cannot keep other assets waiting. A launch with no free slot waits in the queue without calling the execute-workflow function, for 30, 60, then 120 s (jittered) each time, at most 180 times; past that it goes to the launcher dead-letter queue and the reconcile sweep catalogues the asset on its next pass. See [Throughput and capacity](throughput.md).
 
 ## Other pipelines on catalogued assets
 

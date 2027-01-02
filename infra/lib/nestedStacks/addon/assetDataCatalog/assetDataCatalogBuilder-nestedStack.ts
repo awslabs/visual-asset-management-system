@@ -1,7 +1,8 @@
 /*
  * Asset Data Catalog add-on nested stack: the data plane (Glue database and file index table, Athena
  * workgroup, query results bucket and the vended log groups) and the compute around it (five backend
- * functions, the catalog launcher, the two subscriber queues, two schedules, nine routes and five alarms).
+ * functions, the catalog launcher, the catalog pipeline, the two subscriber queues, two schedules, nine routes
+ * and five alarms).
  *
  * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
  * SPDX-License-Identifier: Apache-2.0
@@ -18,7 +19,6 @@ import * as glue from "aws-cdk-lib/aws-glue";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
-import * as eventsources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as subscriptions from "aws-cdk-lib/aws-sns-subscriptions";
@@ -34,6 +34,11 @@ import {
     SYSTEM_WORKFLOW_DATABASE_ID,
 } from "../../../../common/addonSystemPipelines";
 import { functionMetricAlarm, queueBacklogAlarm } from "../../../helper/operationalAlarms";
+import { catalogBacklogAlarms } from "./assetDataCatalogBacklogAlarms";
+import {
+    SELF_WRITER_PRINCIPALS_ENV,
+    selfWriterPrincipals,
+} from "./assetDataCatalogSelfWriteFilter";
 import { requireTLSAndAdditionalPolicyAddToResourcePolicy } from "../../../helper/security";
 import { RouteRegistry, attachFunctionToApi } from "../../apiLambda/apiRouteRegistry";
 import { storageResources } from "../../storage/storageBuilder-nestedStack";
@@ -45,15 +50,21 @@ import {
     assetDataCatalogStateMachineLogGroupName,
     assetDataCatalogWorkGroupName,
 } from "./assetDataCatalogNames";
+import { AssetDataCatalogConstruct } from "./catalogPipeline/assetDataCatalog-construct";
 import { CatalogLauncherConstruct } from "./constructs/catalogLauncher-construct";
 import {
+    addCatalogSqsEventSource,
+    capConcurrencyWithReservation,
     AssetDataCatalogFunctionProps,
     buildAssetDataCatalogAssetSyncFunction,
     buildAssetDataCatalogFileSyncFunction,
+    buildAssetDataCatalogPruneFunction,
     buildAssetDataCatalogReconcileSweepFunction,
     buildAssetDataCatalogServiceFunction,
     buildDataCatalogQueryServiceFunction,
     grantAssetDataCatalogFunctions,
+    grantCatalogQueueConsume,
+    grantPruneInvoke,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
 import { FILE_INDEX_COLUMNS, FILE_INDEX_PARTITION_KEYS } from "./fileIndexColumns";
@@ -73,17 +84,19 @@ export interface AssetDataCatalogBuilderNestedStackProps extends cdk.StackProps 
     executionAbortFunctionName: string;
     executionDetailsFunctionName: string;
     /**
-     * Whether the two subscriber mappings (file and asset events) read their queues. The functions are
-     * handler shells until the subscriber slice lands, and a shell reports every record as failed, so the
-     * default stack would dead-letter every event and keep the subscriber DLQ alarms raised. The later
-     * slice that replaces the shells passes `true` (or flips `SUBSCRIBER_MAPPINGS_ENABLED`). The launcher
-     * mapping is always enabled.
+     * Whether the two subscriber mappings (file and asset events) read their queues. Defaults to
+     * `SUBSCRIBER_MAPPINGS_ENABLED` (`true`): with the mappings off, a default deploy catalogs nothing, because
+     * an asset given the capability stays `notEnabled`. Pass `false` to create the mappings disabled. The
+     * launcher mapping is always enabled.
      */
     subscribersEnabled?: boolean;
 }
 
-/** The default of `subscribersEnabled`: off while the subscriber functions are shells. */
-export const SUBSCRIBER_MAPPINGS_ENABLED = false;
+/** The default of `subscribersEnabled`: the subscriber mappings read their queues. */
+export const SUBSCRIBER_MAPPINGS_ENABLED = true;
+
+/** The most concurrent asset sync invocations the queue's mapping starts. */
+export const ASSET_SYNC_MAX_CONCURRENCY = 5;
 
 /**
  * A schedule rule's name: unique per deployment (the construct path starts at the top-level stack) and
@@ -98,6 +111,12 @@ export function assetDataCatalogRuleName(rule: Construct): string {
     });
 }
 
+/**
+ * The `file_index` table's own Location: an empty prefix of the results bucket that nothing writes to. Glue needs a
+ * table Location before it adds a partition; every asset's partition names its own folder in the asset's bucket.
+ */
+export const FILE_INDEX_TABLE_LOCATION_PREFIX = "file_index/";
+
 const PARQUET_INPUT_FORMAT = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat";
 const PARQUET_OUTPUT_FORMAT = "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat";
 const PARQUET_SERDE = "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe";
@@ -107,9 +126,12 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public readonly workGroupName: string;
     public readonly fileIndexTable: glue.CfnTable;
     public readonly resultsBucket: s3.Bucket;
+    /** The add-on's own DynamoDB tables (catalog state, query records). */
     public readonly kmsKey?: kms.IKey;
     public readonly stateMachineLogGroup: logs.LogGroup;
     public readonly fargateExtractLogGroup?: logs.LogGroup;
+    /** The catalog system pipeline (state machine, functions, registration). */
+    public catalogPipeline!: AssetDataCatalogConstruct;
 
     constructor(parent: Construct, name: string, props: AssetDataCatalogBuilderNestedStackProps) {
         super(parent, name);
@@ -125,6 +147,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 ? kms.Key.fromKeyArn(this, "AssetDataCatalogKmsKeyRef", sharedKmsKey.keyArn)
                 : undefined;
 
+        // The state and query tables are core storage resources (infra/CLAUDE.md "Add-on state tables in core").
+
         // Glue database. databaseInput.name only: databaseName is not portable across partitions.
         this.glueDatabaseName = assetDataCatalogGlueDatabaseName(config);
         const database = new glue.CfnDatabase(this, "AssetDataCatalogGlueDatabase", {
@@ -133,40 +157,6 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 name: this.glueDatabaseName,
                 description: "VAMS asset data catalog",
             },
-        });
-
-        // file_index: one explicit partition per catalogued asset, registered at runtime. No table
-        // location: each partition carries its own.
-        this.fileIndexTable = new glue.CfnTable(this, "AssetDataCatalogFileIndexTable", {
-            catalogId: cdk.Aws.ACCOUNT_ID,
-            databaseName: this.glueDatabaseName,
-            tableInput: {
-                name: ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
-                tableType: "EXTERNAL_TABLE",
-                parameters: {
-                    "partition_filtering.enabled": "true",
-                    classification: "parquet",
-                },
-                partitionKeys: FILE_INDEX_PARTITION_KEYS.map((key) => ({
-                    name: key.name,
-                    type: key.type,
-                })),
-                storageDescriptor: {
-                    columns: FILE_INDEX_COLUMNS.map((column) => ({
-                        name: column.name,
-                        type: column.type,
-                    })),
-                    inputFormat: PARQUET_INPUT_FORMAT,
-                    outputFormat: PARQUET_OUTPUT_FORMAT,
-                    serdeInfo: { serializationLibrary: PARQUET_SERDE },
-                },
-            },
-        });
-        this.fileIndexTable.addDependency(database);
-
-        new FileIndexPartitionIndexConstruct(this, "FileIndexPartitionIndexConstruct", {
-            databaseName: this.glueDatabaseName,
-            table: this.fileIndexTable,
         });
 
         // Query results bucket. RETAIN and auto-named: each disable of the add-on leaves one bucket.
@@ -198,6 +188,43 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             ADDON_RESOURCE_PARAM_KEYS.s3Buckets.assetDataCatalogQueryResults,
             this.resultsBucket.bucketName
         );
+
+        // file_index: one explicit partition per catalogued asset, registered at runtime; each partition
+        // carries its own Location. The table itself must have a Location too: Glue refuses to add a
+        // partition to a table without one ("Cannot add partition to a table without location"). It names an empty prefix of the add-on's own results bucket that nothing writes to
+        // (Athena writes under `athena/`), so a query that matches no partition reads nothing.
+        this.fileIndexTable = new glue.CfnTable(this, "AssetDataCatalogFileIndexTable", {
+            catalogId: cdk.Aws.ACCOUNT_ID,
+            databaseName: this.glueDatabaseName,
+            tableInput: {
+                name: ASSET_DATA_CATALOG_FILE_INDEX_TABLE,
+                tableType: "EXTERNAL_TABLE",
+                parameters: {
+                    "partition_filtering.enabled": "true",
+                    classification: "parquet",
+                },
+                partitionKeys: FILE_INDEX_PARTITION_KEYS.map((key) => ({
+                    name: key.name,
+                    type: key.type,
+                })),
+                storageDescriptor: {
+                    columns: FILE_INDEX_COLUMNS.map((column) => ({
+                        name: column.name,
+                        type: column.type,
+                    })),
+                    location: `s3://${this.resultsBucket.bucketName}/${FILE_INDEX_TABLE_LOCATION_PREFIX}`,
+                    inputFormat: PARQUET_INPUT_FORMAT,
+                    outputFormat: PARQUET_OUTPUT_FORMAT,
+                    serdeInfo: { serializationLibrary: PARQUET_SERDE },
+                },
+            },
+        });
+        this.fileIndexTable.addDependency(database);
+
+        new FileIndexPartitionIndexConstruct(this, "FileIndexPartitionIndexConstruct", {
+            databaseName: this.glueDatabaseName,
+            table: this.fileIndexTable,
+        });
 
         // Athena workgroup.
         this.workGroupName = assetDataCatalogWorkGroupName(config);
@@ -335,6 +362,10 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         };
         const commonEnvironment = {
             ASSET_DATA_CATALOG_GLUE_DATABASE: this.glueDatabaseName,
+            ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+                storage.dynamo.assetDataCatalogStateStorageTable.tableName,
+            ASSET_DATA_CATALOG_QUERY_STORAGE_TABLE_NAME:
+                storage.dynamo.assetDataCatalogQueryStorageTable.tableName,
             ASSET_DATA_CATALOG_WORKGROUP: this.workGroupName,
             ASSET_DATA_CATALOG_LAUNCHER_QUEUE_URL: launcher.queue.queueUrl,
             ASSET_DATA_CATALOG_ASSET_SYNC_QUEUE_URL: assetSyncQueue.queueUrl,
@@ -363,8 +394,52 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             environment: {
                 ...commonEnvironment,
                 EXECUTION_DETAILS_FUNCTION_NAME: props.executionDetailsFunctionName,
+                // When the subscriber mappings are off (`subscribersEnabled: false`) nothing reads the asset sync
+                // queue, so the sweep sends no reconcile body (a body would wait in the queue and be sent again).
+                ASSET_DATA_CATALOG_SUBSCRIBERS_ENABLED:
+                    props.subscribersEnabled ?? SUBSCRIBER_MAPPINGS_ENABLED ? "true" : "false",
             },
         });
+
+        // The catalog system pipeline: built here, after the log groups and the asset sync queue exist.
+        this.catalogPipeline = new AssetDataCatalogConstruct(this, "AssetDataCatalogPipeline", {
+            config,
+            storageResources: storage,
+            lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+            vpc: props.vpc,
+            isolatedSubnets: props.isolatedSubnets,
+            vpceSecurityGroup: props.vpceSecurityGroup,
+            kmsKey: this.kmsKey,
+            importGlobalPipelineWorkflowV2FunctionName:
+                props.importGlobalPipelineWorkflowV2FunctionName,
+            glueDatabaseName: this.glueDatabaseName,
+            assetSyncQueue,
+            stateMachineLogGroup: this.stateMachineLogGroup,
+            fargateExtractLogGroup: this.fargateExtractLogGroup,
+        });
+
+        // The prune function: built after the pipeline so it runs the pipeline's image. File sync, asset
+        // sync and the sweep read its name and may invoke it.
+        const prune = buildAssetDataCatalogPruneFunction(this, config, {
+            storageResources: storage,
+            vpc: props.vpc,
+            isolatedSubnets: props.isolatedSubnets,
+            kmsKey: this.kmsKey,
+            glueDatabaseName: this.glueDatabaseName,
+            assetSyncQueue,
+            imageCode: this.catalogPipeline.imageCode,
+        });
+        if (this.catalogPipeline.imageBuild) {
+            prune.node.addDependency(this.catalogPipeline.imageBuild);
+        }
+        for (const caller of [fileSync, assetSync, sweep]) {
+            grantPruneInvoke(caller, prune);
+        }
+        // The file subscriber skips the catalog's own object creations before any read.
+        fileSync.addEnvironment(
+            SELF_WRITER_PRINCIPALS_ENV,
+            selfWriterPrincipals([...this.catalogPipeline.writerFunctions, prune], config)
+        );
 
         grantAssetDataCatalogFunctions(this, {
             config,
@@ -388,7 +463,12 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
         // One mapping per subscriber queue. GovCloud and EU Sovereign Lambda reject `Tags` on a mapping, so
         // the restricted branch builds the L1 and deletes the property CDK's tag propagation would set.
         const subscribersEnabled = props.subscribersEnabled ?? SUBSCRIBER_MAPPINGS_ENABLED;
-        const consume = (idPrefix: string, queue: sqs.Queue, fn: lambda.Function) => {
+        const consume = (
+            idPrefix: string,
+            queue: sqs.Queue,
+            fn: lambda.Function,
+            maxConcurrency?: number
+        ) => {
             const settings = {
                 enabled: subscribersEnabled,
                 batchSize: 10,
@@ -404,15 +484,27 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
                 (esm.node.defaultChild as lambda.CfnEventSourceMapping).addPropertyDeletionOverride(
                     "Tags"
                 );
-                queue.grantConsumeMessages(fn);
+                grantCatalogQueueConsume(fn, queue);
+                if (maxConcurrency !== undefined) {
+                    capConcurrencyWithReservation(fn, maxConcurrency);
+                }
             } else {
-                fn.addEventSource(new eventsources.SqsEventSource(queue, settings));
+                addCatalogSqsEventSource(fn, queue, {
+                    ...settings,
+                    ...(maxConcurrency === undefined ? {} : { maxConcurrency }),
+                });
             }
         };
         consume("AssetDataCatalogFileSync", fileSyncQueue, fileSync);
-        consume("AssetDataCatalogAssetSync", assetSyncQueue, assetSync);
+        // Asset sync is the consumer of the sweep's reconcile bodies, which arrive in thousands when the add-on is
+        // switched on over existing assets. Each one calls Glue, S3 and DynamoDB, so the mapping caps the
+        // concurrent invocations (the minimum a mapping accepts is 2). In GovCloud and EU Sovereign
+        // Lambda's `ScalingConfig` on an SQS mapping is unconfirmed (the add-on is off there by default and the
+        // stack must still deploy), so the launcher and asset-sync mappings carry none there and the same number
+        // is the function's reserved concurrency instead.
+        consume("AssetDataCatalogAssetSync", assetSyncQueue, assetSync, ASSET_SYNC_MAX_CONCURRENCY);
 
-        // Schedules. Both invoke a shell until the handlers ship; neither runs a pipeline.
+        // Schedules. The sweep and the query reaper are handlers; neither runs a pipeline.
         const sweepRule = new events.Rule(this, "AssetDataCatalogReconcileSweepSchedule", {
             schedule: events.Schedule.rate(
                 cdk.Duration.hours(catalogConfig.catalog.reconcileSweepIntervalHours)
@@ -480,7 +572,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             attachFunctionToApi(this, fn, { routePath, method, registry: props.registry });
         }
 
-        // Alarms: five, with no action. VAMS has no notification topic; operators attach their own.
+        // Alarms: eight, with no action (the three launch backlog and lag alarms are in assetDataCatalogBacklogAlarms.ts).
+        // VAMS has no notification topic; operators attach their own.
         const next =
             "Inspect the function's CloudWatch Logs; redrive the DLQ after the cause is fixed.";
         queueBacklogAlarm(this, {
@@ -513,6 +606,7 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             fn: assetSync,
             metricName: "RecursiveInvocationsDropped",
         });
+        catalogBacklogAlarms(this, config, launcher.queue, this.catalogPipeline?.commitFunction);
         functionMetricAlarm(this, {
             config,
             id: "AssetDataCatalogReconcileSweepErrorsAlarm",
