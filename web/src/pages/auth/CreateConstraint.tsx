@@ -629,9 +629,11 @@ export default function CreateConstraint({
                 <SpaceBetween direction="vertical" size="l">
                     {isSeededConstraint(initState?.constraintId) && (
                         <Alert type="info" header="Default constraint">
-                            This constraint is created by the VAMS deployment. The next deployment
-                            rewrites it, undoing edits made here, and re-creates it if it was
-                            deleted. Put customizations on a separate role and constraints.
+                            This constraint is created by the VAMS deployment. A deployment whose
+                            seed content changes rewrites it, undoing edits made here, and
+                            re-creates it if it was deleted; a redeploy that leaves the seed content
+                            unchanged does not. Put customizations on a separate role and
+                            constraints.
                         </Alert>
                     )}
                     {metadataError && (

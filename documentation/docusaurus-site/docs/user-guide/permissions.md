@@ -61,8 +61,10 @@ In the web interface a user without execution-log access still sees the **Logs**
 and the tab reports that the logs are not viewable.
 
 :::warning[Default roles are rewritten when the seed content changes]
-When a release or a configuration change (for example enabling an add-on) changes the seed content, the deployment rewrites `admin`,
-`basicReadOnly`, and their `initial_*` constraints. Edits to these records, including removed grants and
+When a release or a configuration change (for example enabling or disabling an add-on, including one
+that changes the route criteria of a default constraint) changes the seed content, the deployment
+rewrites only the affected records among `admin`, `basicReadOnly`, and their
+`initial_*` constraints. Edits to these records, including removed grants and
 added attributes, can be replaced, and deleted ones, including deletions made from the **Roles** and
 **Constraints** lists, are re-created. The editors show a notice when you open one of them. Put
 customizations on a separate role with its own constraints, and after an upgrade or such a configuration change re-check any edits made
@@ -70,7 +72,7 @@ to the seeded roles and default constraints.
 :::
 
 :::note[Reading metadata also returns schema definitions]
-Reading an entity's metadata also returns the definitions of the metadata schemas that apply to it (field names and types, required flags, defaults, controlled lists, dependencies, and fields that have no value yet), regardless of whether the reader holds read permission on the `metadataSchema` objects. The schema list API remains permission-controlled. Grant the metadata-read permission with this in mind. See [Metadata and schemas](../concepts/metadata-and-schemas.md#reading-metadata-returns-the-applicable-schema-definitions).
+Reading an entity's metadata also returns the definitions of the metadata schemas that apply to it (each schema's name and the database it comes from, field names and types, required flags, defaults, controlled lists, dependencies, and fields that have no value yet), regardless of whether the reader holds read permission on the `metadataSchema` objects, so a name-scoped deny on `metadataSchema` does not hide a schema's name from metadata readers. The schema list API remains permission-controlled. Grant the metadata-read permission with this in mind. See [Metadata and schemas](../concepts/metadata-and-schemas.md#reading-metadata-returns-the-applicable-schema-definitions).
 :::
 
 ### Creating a custom role

@@ -125,7 +125,7 @@ Databases can optionally restrict metadata to schema-defined fields only. When t
 
 ### Reading metadata returns the applicable schema definitions
 
-Reading an entity's metadata also returns the definitions of the metadata schemas that apply to it: field names and types, required flags, defaults, controlled lists, dependencies, and fields that have no value yet. Every reader who may read the entity receives the same schema-enriched metadata, regardless of whether the reader holds read permission on the `metadataSchema` objects. The schema list API remains permission-controlled. Grant the metadata-read permission with this in mind.
+Reading an entity's metadata also returns the definitions of the metadata schemas that apply to it: each schema's name and the database it comes from, field names and types, required flags, defaults, controlled lists, dependencies, and fields that have no value yet. Every reader who may read the entity receives the same schema-enriched metadata, regardless of whether the reader holds read permission on the `metadataSchema` objects, so a name-scoped deny on `metadataSchema` does not hide a schema's name from metadata readers. The schema list API remains permission-controlled. Grant the metadata-read permission with this in mind.
 
 ### Required fields apply to existing records
 

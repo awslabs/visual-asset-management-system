@@ -4,8 +4,8 @@
  */
 
 /**
- * Editing a role the deployment seeds (admin, basicReadOnly) shows a notice that the next
- * deployment rewrites it. Creating a role or editing a custom one shows no notice.
+ * Editing a role the deployment seeds (admin, basicReadOnly) shows a notice that a deployment
+ * whose seed content changes rewrites it. Creating a role or editing a custom one shows no notice.
  */
 
 import React from "react";
@@ -28,7 +28,7 @@ describe("CreateRoles default-role notice", () => {
         renderEditor({ roleName, description: "d", mfaRequired: false });
 
         expect(screen.getByText("Default role")).toBeInTheDocument();
-        expect(screen.getByText(/next deployment rewrites it/)).toBeInTheDocument();
+        expect(screen.getByText(/seed\s+content changes rewrites it/)).toBeInTheDocument();
     });
 
     it("shows no notice when editing a custom role", () => {
