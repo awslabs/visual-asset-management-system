@@ -48,6 +48,11 @@ export interface BatchGpuPipelineConstructProps extends cdk.StackProps {
     retryAttempts?: number;
     timeoutSeconds?: number;
     additionalEnvironmentVariables?: { name: string; value: string }[];
+    /**
+     * Instance types of the compute environment. Absent keeps the original list
+     * (g5.4xlarge, g5.8xlarge, g6.4xlarge, g6.8xlarge).
+     */
+    instanceTypes?: string[];
 }
 
 const defaultProps: Partial<BatchGpuPipelineConstructProps> = {
@@ -169,7 +174,12 @@ export class BatchGpuPipelineConstruct extends Construct {
                     minvCpus: 0,
                     maxvCpus: 64,
                     desiredvCpus: 0,
-                    instanceTypes: ["g5.4xlarge", "g5.8xlarge", "g6.4xlarge", "g6.8xlarge"],
+                    instanceTypes: props.instanceTypes ?? [
+                        "g5.4xlarge",
+                        "g5.8xlarge",
+                        "g6.4xlarge",
+                        "g6.8xlarge",
+                    ],
                     ec2Configuration: [
                         {
                             // NVIDIA-accelerated AMI for the GPU instance families above
