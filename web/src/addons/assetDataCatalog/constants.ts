@@ -138,6 +138,10 @@ export const DATA_CATALOG_API_ROUTES = {
     databaseQueries: "/addon/data-catalog/database/{databaseId}/queries",
     query: "/addon/data-catalog/queries/{queryId}",
     queryResolve: "/addon/data-catalog/queries/{queryId}/resolve",
+    ros2Jobs: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs",
+    ros2Job: "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}",
+    ros2JobPromote:
+        "/addon/data-catalog/database/{databaseId}/assets/{assetId}/ros2-jobs/{jobId}/promote",
 } as const;
 
 /** The web route of the database page (the route addonRoutes.tsx registers). */
@@ -160,3 +164,82 @@ export const REPROCESS_DENIED_MESSAGE = `You do not have permission to reprocess
 export const DATABASE_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.database}.`;
 export const NOT_DISTRIBUTABLE_MESSAGE = `${Synonyms.Asset} not distributable: a query returns file content, so it is turned off for this ${Synonyms.asset}.`;
 export const ASSET_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.asset}.`;
+
+/** Whether this deployment publishes the ROS 2 bag health statistics switch (read from the cached config). */
+export function isRos2HealthStatsFeatureEnabled(): boolean {
+    return normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled).includes(
+        addonFeaturesEnabled.ASSET_DATA_CATALOG_ROS2_HEALTH_STATS
+    );
+}
+
+/** Whether this deployment publishes the ROS 2 job routes' switch (a ROS 2 compute sub-switch is on). */
+export function isRos2JobsFeatureEnabled(): boolean {
+    return normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled).includes(
+        addonFeaturesEnabled.ASSET_DATA_CATALOG_ROS2_JOBS
+    );
+}
+
+/** The ROS 2 job kinds, each with the sub-switch that runs it and its label. */
+export const ROS2_JOB_KINDS = [
+    {
+        kind: "camera",
+        feature: addonFeaturesEnabled.ASSET_DATA_CATALOG_ROS2_CAMERA,
+        label: "Camera images",
+        description: "Images from camera topics",
+    },
+    {
+        kind: "pointCloud",
+        feature: addonFeaturesEnabled.ASSET_DATA_CATALOG_ROS2_POINT_CLOUD,
+        label: "Point clouds",
+        description: "LAS files from PointCloud2 topics",
+    },
+    {
+        kind: "conversion",
+        feature: addonFeaturesEnabled.ASSET_DATA_CATALOG_ROS2_CONVERSION,
+        label: "Convert, split or merge",
+        description: "MCAP files",
+    },
+] as const;
+export type Ros2JobKind = (typeof ROS2_JOB_KINDS)[number]["kind"];
+
+/**
+ * The kinds whose sub-switch this deployment publishes. A display hint only: the API refuses a kind
+ * that is not enabled (ROS2_KIND_NOT_ENABLED).
+ */
+export function enabledRos2JobKinds(): Ros2JobKind[] {
+    const enabled = normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled);
+    return ROS2_JOB_KINDS.filter((k) => enabled.includes(k.feature)).map((k) => k.kind);
+}
+
+/** The bag suffixes a job reads (backend BAG_SUFFIXES); the form warns early, the API decides. */
+export const ROS2_BAG_SUFFIXES = [".mcap", ".db3", ".db3.zstd"] as const;
+export const isRos2BagPath = (path: string): boolean =>
+    ROS2_BAG_SUFFIXES.some((suffix) => path.toLowerCase().endsWith(suffix));
+
+export const ROS2_ACTIVE_STATES = ["submitted", "running"] as const;
+export const ROS2_PROMOTABLE_STATES = ["succeeded", "capped"] as const;
+/** The job list is read again at this interval while a job is active, for up to the poll window. */
+export const ROS2_JOB_POLL_MS = 15_000;
+export const ROS2_JOB_POLL_WINDOW_MS = 60 * 60 * 1000;
+/** The most outputs one job read lists (the API's own page bound is its own). */
+export const ROS2_OUTPUTS_PAGE_SIZE = 100;
+/** The most promotion batches one dialog run sends before it stops and says so. */
+export const ROS2_PROMOTE_MAX_BATCHES = 50;
+
+export const ROS2_JOBS_DENIED_MESSAGE = `You do not have permission to list the ROS 2 jobs of this ${Synonyms.asset}.`;
+export const ROS2_START_DENIED_MESSAGE = `You do not have permission to start a ROS 2 job on this ${Synonyms.asset}.`;
+export const ROS2_CANCEL_DENIED_MESSAGE = `You do not have permission to cancel this ${Synonyms.asset}'s ROS 2 jobs.`;
+export const ROS2_PROMOTE_DENIED_MESSAGE = `You do not have permission to copy job outputs into this ${Synonyms.asset}.`;
+export const ROS2_START_OUTCOME_UNKNOWN_MESSAGE =
+    "The start request got no reply, so a job may have started. Refresh the job list before trying again.";
+export const ROS2_PROMOTE_OUTCOME_UNKNOWN_MESSAGE =
+    "The copy request got no reply, so some outputs may have been copied. Refresh the job before trying again.";
+export const ROS2_NO_KIND_MESSAGE = "No ROS 2 job kind is enabled in this deployment.";
+export const ROS2_JOBS_EMPTY_TEXT = `No ROS 2 jobs on this ${Synonyms.asset} yet. Start one on a bag (.mcap, .db3 or .db3.zstd).`;
+
+/**
+ * Shown while the API reports the capability on the asset but its catalog has no record yet: the asset was just
+ * set for Data Catalog and its first catalog run has not started.
+ */
+export const SETTING_UP_TEXT = `Data Catalog is being set up for this ${Synonyms.asset}: its first catalog run starts shortly. Tables and Query open once it has been built.`;
+export const NOT_SET_TEXT = `This ${Synonyms.asset} is not set for Data Catalog.`;

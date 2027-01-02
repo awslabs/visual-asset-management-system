@@ -5710,5 +5710,377 @@
   "rawBase64": "77u/eyJzY2hlbWFWZXJzaW9uIjogMSwgInRhYmxlcyI6IFtdfQ==",
   "valid": false,
   "rule": "notJson"
+ },
+ {
+  "id": "derive-tf-transforms",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [
+      "/tf"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "derive-db3",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "db3",
+     "location": "bag/",
+     "match": [
+      "bag/*.db3"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [
+      "/tf"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "derive-on-csv",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "csv",
+     "location": "bag/",
+     "match": [
+      "bag/*.csv"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [
+      "/tf"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "derive-two-topics",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [
+      "/tf",
+      "/tf_static"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "derive-without-topics",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "derive-unknown-kind",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [
+      "/tf"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "odometry"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
+ },
+ {
+  "id": "derive-bag-format",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "bag",
+     "location": "bag/",
+     "match": [
+      "bag/*.bag"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "bag",
+     "location": "bag/",
+     "match": [
+      "bag/*.bag"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [
+      "/tf"
+     ],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": true,
+  "rule": null
+ },
+ {
+  "id": "derive-empty-topics",
+  "document": {
+   "schemaVersion": 1,
+   "tables": [
+    {
+     "name": "tf",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "topics": [
+      "/tf"
+     ]
+    },
+    {
+     "name": "tf_transforms",
+     "source": "extract",
+     "format": "mcap",
+     "location": "bag/",
+     "match": [
+      "bag/*.mcap"
+     ],
+     "columns": [
+      {
+       "name": "topic",
+       "type": "string"
+      },
+      {
+       "name": "header_stamp_ns",
+       "type": "bigint"
+      }
+     ],
+     "topics": [],
+     "timeColumn": "log_time_ns",
+     "timeUnit": "ns",
+     "derive": "tfTransforms"
+    }
+   ]
+  },
+  "valid": false,
+  "rule": "jsonSchema"
  }
 ]

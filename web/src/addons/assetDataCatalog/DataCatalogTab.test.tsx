@@ -9,6 +9,7 @@ import createWrapper from "@cloudscape-design/components/test-utils/dom";
 import { BucketDisconnectedContext } from "../../context/BucketDisconnectedContext";
 import { useAllowedRoutes } from "../../features/orchestration/permissions/useAllowedRoutes";
 import { PERMISSIONS_FAILED_REASON } from "../../features/orchestration/permissions/routeDisabledReason";
+import { appCache } from "../../services/appCache";
 import { useWebRouteAllowed } from "../../hooks/useWebRouteAllowed";
 import { NETWORK_FAILURE_MESSAGE } from "../../services/networkFailure";
 import {
@@ -18,7 +19,9 @@ import {
 import {
     DATABASE_DATA_CATALOG_WEB_ROUTE,
     DATA_CATALOG_API_ROUTES,
+    NOT_SET_TEXT,
     REPROCESS_OUTCOME_UNKNOWN_MESSAGE,
+    SETTING_UP_TEXT,
 } from "./constants";
 import { clearDataCatalogStatusCache, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import DataCatalogTab from "./DataCatalogTab";
@@ -33,6 +36,22 @@ jest.mock("./api/assetDataCatalogAPIService", () => ({
 }));
 jest.mock("../../features/orchestration/permissions/useAllowedRoutes", () => ({
     useAllowedRoutes: jest.fn(),
+}));
+jest.mock("./TopicHealthPanel", () => ({
+    __esModule: true,
+    default: () => <div data-testid="topic-health-panel" />,
+}));
+jest.mock("./Ros2JobsPanel", () => ({
+    __esModule: true,
+    default: (props: { isActive: boolean }) => (
+        <div data-testid="ros2-jobs-panel" data-active={String(props.isActive)} />
+    ),
+}));
+jest.mock("./playback/PlaybackHost", () => ({
+    __esModule: true,
+    default: (props: { isActive: boolean }) => (
+        <div data-testid="playback-host-stub" data-active={String(props.isActive)} />
+    ),
 }));
 jest.mock("../../hooks/useWebRouteAllowed", () => ({ useWebRouteAllowed: jest.fn() }));
 const mockNotify = jest.fn();
@@ -171,7 +190,8 @@ describe("status header", () => {
         ["notEnabled", "Not enabled"],
         ["deregistered", "Removed"],
     ])("a %s asset shows its status and no panel", (catalogStatus, text) => {
-        seed({ catalogStatus });
+        // The API reports no capability: the asset is really not set (or no longer set).
+        seed({ catalogStatus, capabilityEnabled: false });
         renderTab();
         expect(screen.getByText(text)).toBeTruthy();
         expect(screen.queryByText("file_index")).toBeNull();
@@ -576,7 +596,11 @@ describe("views", () => {
     test.each(["building", "failed", "notEnabled", "deregistered"])(
         "a %s catalog opens on Overview and its Tables and Query views are closed",
         (catalogStatus) => {
-            seed({ catalogStatus });
+            seed({
+                catalogStatus,
+                capabilityEnabled:
+                    catalogStatus !== "notEnabled" && catalogStatus !== "deregistered",
+            });
             renderTabOnDefaultView();
             expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
             expect(screen.queryByTestId("data-catalog-view-query")).toBeNull();
@@ -720,5 +744,156 @@ describe("schema reads", () => {
         await flush();
         await flush();
         expect(getAssetDataCatalogSchema).toHaveBeenCalledTimes(2);
+    });
+});
+
+describe("Topics view", () => {
+    const withSwitch = (on: boolean) =>
+        jest
+            .spyOn(appCache, "getItem")
+            .mockImplementation((key: string) =>
+                key === "config"
+                    ? { featuresEnabled: on ? ["ASSET_DATA_CATALOG_ROS2_HEALTH_STATS"] : [] }
+                    : undefined
+            );
+    afterEach(() => jest.restoreAllMocks());
+
+    test("is offered, and mounts the panel only once opened, while the switch is published", () => {
+        withSwitch(true);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByTestId("topic-health-panel")).toBeNull();
+        fireEvent.click(screen.getByText("Topics"));
+        expect(screen.getByTestId("topic-health-panel")).toBeTruthy();
+    });
+
+    test("is not offered while the switch is not published", () => {
+        withSwitch(false);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByText("Topics")).toBeNull();
+    });
+});
+
+describe("ROS 2 jobs view", () => {
+    const withSwitch = (on: boolean) =>
+        jest
+            .spyOn(appCache, "getItem")
+            .mockImplementation((key: string) =>
+                key === "config"
+                    ? { featuresEnabled: on ? ["ASSET_DATA_CATALOG_ROS2_JOBS"] : [] }
+                    : undefined
+            );
+    afterEach(() => jest.restoreAllMocks());
+
+    test("is offered while the switch is published, and mounts the panel only once opened", () => {
+        withSwitch(true);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByTestId("ros2-jobs-panel")).toBeNull();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        const panel = screen.getByTestId("ros2-jobs-panel");
+        expect(panel.getAttribute("data-active")).toBe("true");
+        // Leaving the view keeps the panel mounted, hidden and not polling.
+        openOverview();
+        expect(screen.getByTestId("ros2-jobs-panel").getAttribute("data-active")).toBe("false");
+    });
+
+    test("opens while the catalog builds or failed: jobs read the bags, not the tables", () => {
+        withSwitch(true);
+        seed({ catalogStatus: "failed", failureReason: "DataCatalogFolderConflict" });
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        expect(screen.getByTestId("ros2-jobs-panel")).toBeTruthy();
+    });
+
+    test("stays closed while the asset is not set for Data Catalog", () => {
+        withSwitch(true);
+        seed({ catalogStatus: "notEnabled", capabilityEnabled: false, tables: [] });
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        expect(screen.queryByTestId("ros2-jobs-panel")).toBeNull();
+        expect(screen.getByTestId("data-catalog-view-overview")).toBeTruthy();
+    });
+
+    test("is not offered while the switch is not published", () => {
+        withSwitch(false);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByText("ROS 2 jobs")).toBeNull();
+        expect(screen.queryByText("Playback")).toBeNull();
+    });
+
+    test("Playback mounts once opened, stays mounted hidden and is active only while shown", () => {
+        withSwitch(true);
+        seed();
+        renderTabOnDefaultView();
+        expect(screen.queryByTestId("playback-host-stub")).toBeNull();
+        fireEvent.click(screen.getByText("Playback"));
+        expect(screen.getByTestId("playback-host-stub").getAttribute("data-active")).toBe("true");
+        expect(screen.getByTestId("data-catalog-playback").hasAttribute("hidden")).toBe(false);
+        openOverview();
+        expect(screen.getByTestId("playback-host-stub").getAttribute("data-active")).toBe("false");
+        expect(screen.getByTestId("data-catalog-playback").hasAttribute("hidden")).toBe(true);
+    });
+
+    test("Playback stays closed while the asset is not set for Data Catalog", () => {
+        withSwitch(true);
+        seed({ catalogStatus: "notEnabled", capabilityEnabled: false, tables: [] });
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("Playback"));
+        expect(screen.queryByTestId("playback-host-stub")).toBeNull();
+    });
+});
+
+describe("an asset just set for Data Catalog (L3)", () => {
+    // The API reports the capability, but the catalog has no record until its first run starts.
+    const settingUp = (over: Record<string, unknown> = {}) =>
+        status({
+            catalogStatus: "notEnabled",
+            tables: [],
+            lastCatalogCompletedAt: null,
+            generation: null,
+            ...over,
+        });
+
+    test.each(["notEnabled", "deregistered"])(
+        "a %s catalog whose capability is set says it is being set up, never that the asset is not set",
+        (catalogStatus) => {
+            setCachedAssetStatus("db1", "a1", settingUp({ catalogStatus }) as any);
+            renderTab();
+            expect(screen.getAllByText("Setting up").length).toBeGreaterThan(0);
+            expect(screen.getByText(SETTING_UP_TEXT)).toBeTruthy();
+            expect(screen.queryByText(NOT_SET_TEXT)).toBeNull();
+            expect(screen.queryByText(/is not set for Data Catalog/)).toBeNull();
+        }
+    );
+
+    test("the tab reads the status again while setting up and opens when the first run is built", async () => {
+        setCachedAssetStatus("db1", "a1", settingUp() as any);
+        mockStatus
+            .mockResolvedValueOnce([true, settingUp()])
+            .mockResolvedValue([true, status({ catalogStatus: "ready" })]);
+        renderTabOnDefaultView();
+        expect(screen.getByText(SETTING_UP_TEXT)).toBeTruthy();
+        await act(async () => {
+            jest.advanceTimersByTime(1000);
+        });
+        await act(async () => {
+            jest.advanceTimersByTime(2000);
+        });
+        expect(mockStatus).toHaveBeenCalledTimes(2);
+        expect(screen.queryByText(SETTING_UP_TEXT)).toBeNull();
+    });
+
+    test("the ROS 2 jobs view opens while setting up: the job routes check the capability themselves", () => {
+        jest.spyOn(appCache, "getItem").mockImplementation((key: string) =>
+            key === "config" ? { featuresEnabled: ["ASSET_DATA_CATALOG_ROS2_JOBS"] } : undefined
+        );
+        setCachedAssetStatus("db1", "a1", settingUp() as any);
+        renderTabOnDefaultView();
+        fireEvent.click(screen.getByText("ROS 2 jobs"));
+        expect(screen.getByTestId("ros2-jobs-panel")).toBeTruthy();
+        jest.restoreAllMocks();
     });
 });

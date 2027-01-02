@@ -34,7 +34,7 @@ While the add-on is on, an asset that carries the Data Catalog capability does n
 
 Each table of each catalogued asset is one table in the add-on's Glue database, named from the asset's key and the table's name, so the number of Glue tables grows with the number of assets and the number of tables each declares or infers. AWS allows 200,000 tables per Glue database. The reconcile sweep logs a warning when the database holds more than 160,000 tables. Above the quota a table's registration fails with `glueTableQuotaExceeded` in the run report, and the asset records `DataCatalogTableRegistrationFailed`.
 
-A producer that creates one asset per session (one asset for each robot run or each recording, for example) adds that session's tables each time, so it reaches the quota sooner than one that appends to a long-lived asset. Two ways to model sessions work. Folders of one asset keep the table count low (tables grow with tables per schema, not with sessions). One asset per session is queried together with a [query across assets](user-guide.md#querying-one-table-across-assets), which names the table once and reads every readable session; the table count is then sessions times tables per session, against the 200,000-table quota. Keep the number of tables a schema declares low in both.
+A producer that creates one asset per session (one asset for each robot run or each recording, for example) adds that session's tables each time, so it reaches the quota sooner than one that appends to a long-lived asset. Two ways to model sessions work. Folders of one asset keep the table count low (tables grow with tables per schema, not with sessions). One asset per session is queried together with a [query across assets](user-guide.md#querying-one-table-across-assets), which names the table once and reads every readable session; the table count is then sessions times tables per session, against the 200,000-table quota. Keep the number of tables a schema declares low in both. A ROS transform topic (`/tf`, `/tf_static`) adds one more table, its derived transforms table. ([#3190](https://github.com/awslabs/visual-asset-management-system/issues/3190))
 
 ## Run folders
 
@@ -78,7 +78,7 @@ The add-on has no provisioned compute. Idle cost is storage: the catalog Parquet
 
 Every file and asset event of the deployment reaches the two add-on subscriber queues, whether or not any database allows the capability, because the subscriptions carry no filter; each event costs one short Lambda invocation that returns when no asset holds the capability. The restricted-partition validation decides whether the queue mappings can carry `ScalingConfig` there.
 
-Catalog writes launch no GenAI metadata run. The GenAI pipeline, its asset summary and their workflows and triggers exclude `/.vams-catalog/schema.json` and `/.vams-catalog/tables/*`. Other source files of a catalogued asset keep their ordinary GenAI run when that pipeline is enabled, which is a cost of that pipeline.
+Catalog writes launch no GenAI metadata run. The GenAI pipeline, its asset summary and their workflows and triggers exclude `/.vams-catalog/schema.json`, `/.vams-catalog/tables/*` and `/.vams-catalog/ros2/*`. Other source files of a catalogued asset keep their ordinary GenAI run when that pipeline is enabled, which is a cost of that pipeline.
 
 ## Audit
 

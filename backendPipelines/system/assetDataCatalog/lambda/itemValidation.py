@@ -41,6 +41,8 @@ MODES = frozenset({"extract", "reuse", "inPlaceCheck", "indexOnly"})
 MAX_INT = 2 ** 63 - 1
 TEXT_MAX = 4096
 LIST_MAX = 4096
+# ``topic_stats`` is a JSON document (catalogTopicStats.DOCUMENT_BYTES_LIMIT).
+TOPIC_STATS_MAX = 48 * 1024
 PARTS_MAX = 10000
 _REASON = re.compile(r"^[A-Za-z]{1,64}$")
 _VERSION = re.compile(r"^[A-Za-z0-9._\-]{1,1024}$")
@@ -114,7 +116,7 @@ def _index_value(name: str, kind: str, value: Any) -> Any:
         return None
     rule = "fileIndexRow " + name
     if kind == "string":
-        return _text(value, rule)
+        return _text(value, rule, TOPIC_STATS_MAX if name == "topic_stats" else TEXT_MAX)
     if kind == "bigint":
         if isinstance(value, bool) or not isinstance(value, int) or abs(value) > MAX_INT:
             raise ResultInvalid(rule)

@@ -483,6 +483,8 @@ All rights reserved.
 | protobuf                  | 7.36.2      | BSD-3-Clause               | Parses protobuf descriptors in MCAP schemas     |
 | zstandard                 | 0.26.0      | BSD-3-Clause               | Bounded decompression of zstd MCAP chunks       |
 | lz4                       | 4.4.5       | BSD-3-Clause               | Bounded decompression of lz4 MCAP chunks        |
+| pillow                    | 13.0.0      | MIT-CMU (HPND)             | Decodes and encodes camera frames (JPEG, PNG)   |
+| numpy                     | 2.5.5       | BSD-3-Clause               | Converts raw camera pixel layouts               |
 | attrs                     | 26.1.0      | MIT                        | Dependency of jsonschema                        |
 | jsonschema-specifications | 2025.9.1    | MIT                        | Dependency of jsonschema                        |
 | referencing               | 0.37.0      | MIT                        | Dependency of jsonschema                        |
@@ -493,6 +495,15 @@ All rights reserved.
 | six                       | 1.17.0      | MIT                        | Dependency of python-dateutil                   |
 | urllib3                   | 2.8.0       | MIT                        | Dependency of botocore                          |
 | typing-extensions         | 4.16.0      | PSF-2.0                    | Dependency of aws-lambda-powertools             |
+
+**ROS 2 message definitions shipped with the Asset Data Catalog pipeline** (`backendPipelines/system/assetDataCatalog/lambda/ros2Definitions/`, generated from the pinned commits listed in each file)
+
+| Repository                  | Licence      | Used for                                                                  |
+| :-------------------------- | :----------- | :------------------------------------------------------------------------ |
+| ros2/common_interfaces      | Apache-2.0   | `.msg` text of std_msgs, sensor_msgs, geometry_msgs, nav_msgs and others  |
+| ros2/rcl_interfaces         | Apache-2.0   | `.msg` text of builtin_interfaces, rcl_interfaces, action_msgs and others |
+| ros2/geometry2              | BSD-3-Clause | `.msg` text of tf2_msgs                                                   |
+| ros2/unique_identifier_msgs | BSD-3-Clause | `.msg` text of unique_identifier_msgs                                     |
 
 ### GenAI CAD STEP Agent Pipeline
 

@@ -285,7 +285,7 @@ export default function DatabaseOverview({
                     </li>
                 </ul>
                 <Box color="text-body-secondary">
-                    {`A file forms a data table when the catalog read it into at least one table (its table_names is not empty): Parquet, CSV, JSON Lines, MCAP and ROS 1 bag files can. A ${Synonyms.asset} can be catalogued and still have no data table; its files are then in the file index only.`}
+                    {`A file forms a data table when the catalog read it into at least one table (its table_names is not empty): Parquet, CSV, JSON Lines, MCAP, ROS 1 bag and ROS 2 .db3 bag files can. A ${Synonyms.asset} can be catalogued and still have no data table; its files are then in the file index only.`}
                 </Box>
             </SpaceBetween>
 

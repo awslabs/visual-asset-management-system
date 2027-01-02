@@ -85,6 +85,8 @@ export function uniqueSuffix(): string {
 export interface ScratchFile {
     key: string;
     content: string;
+    /** Binary content (a ROS 2 bag, say); sent in place of `content` when set. */
+    bytes?: Buffer;
 }
 
 export interface Scratch {
@@ -115,7 +117,7 @@ async function uploadSmallFile(
     assetId: string,
     file: ScratchFile
 ): Promise<void> {
-    const bytes = Buffer.from(file.content, "utf8");
+    const bytes = file.bytes ?? Buffer.from(file.content, "utf8");
     const init = await api.post("/uploads", {
         assetId,
         databaseId,

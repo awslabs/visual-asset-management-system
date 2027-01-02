@@ -19,7 +19,7 @@ _REPO_ROOT = os.path.normpath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", ".."))
 _BUNDLE = os.path.join(_REPO_ROOT, "backendPipelines", "system", "genAiMetadata", "vamsSchema")
 
-EXPECTED = ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"]
+EXPECTED = ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*", "/.vams-catalog/ros2/*"]
 
 
 def _load(*parts):

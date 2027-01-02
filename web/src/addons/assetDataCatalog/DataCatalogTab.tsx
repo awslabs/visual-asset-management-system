@@ -34,6 +34,9 @@ import {
     type DataCatalogSchemaTable,
 } from "./api/assetDataCatalogAPIService";
 import DataCatalogPanel from "./DataCatalogPanel";
+import TopicHealthPanel from "./TopicHealthPanel";
+import Ros2JobsPanel from "./Ros2JobsPanel";
+import PlaybackHost from "./playback/PlaybackHost";
 import RefreshFailedLine from "./RefreshFailedLine";
 import { getCachedAssetStatus, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import {
@@ -42,9 +45,13 @@ import {
     DATA_CATALOG_POLL_WINDOW_MS,
     FAILURE_REASON_TEXT,
     REPROCESS_DENIED_MESSAGE,
+    NOT_SET_TEXT,
     REPROCESS_OUTCOME_UNKNOWN_MESSAGE,
+    SETTING_UP_TEXT,
     UNKNOWN_FAILURE_REASON_TEXT,
     databasePageHref,
+    isRos2HealthStatsFeatureEnabled,
+    isRos2JobsFeatureEnabled,
     nextPollDelayMs,
     noTableNoLiveFilesText,
     noTableRootFilesText,
@@ -53,7 +60,7 @@ import {
 
 const FILE_INDEX = "file_index";
 
-type CatalogView = "overview" | "tables" | "query";
+type CatalogView = "overview" | "tables" | "query" | "topics" | "ros2Jobs" | "playback";
 
 const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synonyms.asset}.`;
 
@@ -66,6 +73,8 @@ const ALREADY_QUEUED_MESSAGE = `A reprocess is already queued for this ${Synonym
 
 const STATUS_TEXT: Record<string, { type: StatusIndicatorProps.Type; text: string }> = {
     notEnabled: { type: "stopped", text: "Not enabled" },
+    // Not a status the API sends: the capability is set and the first run has not started (see settingUp).
+    settingUp: { type: "pending", text: "Setting up" },
     deregistered: { type: "stopped", text: "Removed" },
     building: { type: "in-progress", text: "Building" },
     ready: { type: "success", text: "Ready" },
@@ -112,6 +121,14 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const [pickedView, setPickedView] = useState<CatalogView | null>(null);
     // Set once Tables or Query was shown: the panel (and its schema read) mounts only then.
     const panelOpened = useRef(false);
+    // Set once Topics was shown: its one read starts then, not with the tab.
+    const topicsOpened = useRef(false);
+    const topicsOffered = isRos2HealthStatsFeatureEnabled();
+    // Set once ROS 2 jobs was shown: its list read starts then, not with the tab.
+    const ros2JobsOpened = useRef(false);
+    const ros2JobsOffered = isRos2JobsFeatureEnabled();
+    // Set once Playback was shown: its panes mount then and stay (hidden) so the playhead is kept.
+    const playbackOpened = useRef(false);
 
     useEffect(() => {
         mounted.current = true;
@@ -159,7 +176,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         return false;
     }, [databaseId, assetId]);
 
-    // The first read, when the tab predicate left nothing cached.
+    // The first read, when the tab predicate left nothing cached. A cached answer that says the catalog is still
+    // being set up is not trusted for long: the poll below reads it again within a second.
     useEffect(() => {
         if (status) return;
         setReading(true);
@@ -169,7 +187,14 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
+    // The API reports the capability but the catalog has no record yet: the first run has not started.
+    // A deregistered catalog whose capability was added again is the same: a new first run is due.
+    const settingUp =
+        status?.capabilityEnabled === true &&
+        (status.catalogStatus === "notEnabled" || status.catalogStatus === "deregistered");
     const building = status?.catalogStatus === "building";
+    // Poll while building and while setting up, so the views open without a manual refresh.
+    const polling = building || settingUp;
 
     // The tables the panel is handed: the same array while their names are the same, so a
     // re-render or a status poll gives the panel nothing new to react to.
@@ -191,7 +216,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
 
     // Poll while building: 1, 2, 4, 8, then 10 s, for up to the poll window.
     useEffect(() => {
-        if (!building || !isActive || bucketDisconnected) return;
+        if (!polling || !isActive || bucketDisconnected) return;
         let cancelled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let attempt = 0;
@@ -216,7 +241,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
             if (timer) clearTimeout(timer);
             readController.current?.abort();
         };
-    }, [building, isActive, bucketDisconnected, pollRun, readStatus]);
+    }, [polling, isActive, bucketDisconnected, pollRun, readStatus]);
 
     const onRefresh = async () => {
         awaitingRun.current = null;
@@ -279,7 +304,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         );
     }
 
-    const indicator = STATUS_TEXT[status.catalogStatus] ?? {
+    const indicator = STATUS_TEXT[settingUp ? "settingUp" : status.catalogStatus] ?? {
         type: "info" as StatusIndicatorProps.Type,
         text: status.catalogStatus,
     };
@@ -298,11 +323,16 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const reprocessDisabledReason =
         reprocessReason ?? (building ? ALREADY_BUILDING_REASON : undefined);
 
-    const isSet = status.catalogStatus !== "notEnabled" && status.catalogStatus !== "deregistered";
+    // Set: the API reports the capability (a server decision), or the catalog has a record of its own.
+    const isSet =
+        status.capabilityEnabled === true ||
+        (status.catalogStatus !== "notEnabled" && status.catalogStatus !== "deregistered");
     // Tables and Query read the catalog, so they open once it is ready.
     const queryable = status.catalogStatus === "ready";
     const viewsReason = !isSet
         ? `Tables and Query are not available: this ${Synonyms.asset} is not set for Data Catalog.`
+        : settingUp
+        ? SETTING_UP_TEXT
         : status.catalogStatus === "building"
         ? "Tables and Query open when the catalog has been built."
         : status.catalogStatus === "failed"
@@ -313,8 +343,20 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const defaultView: CatalogView =
         status.catalogStatus === "ready" && dataTables.length > 0 ? "query" : "overview";
     const requested = pickedView ?? defaultView;
-    const view: CatalogView = !queryable ? "overview" : requested;
-    if (view !== "overview") panelOpened.current = true;
+    // ROS 2 jobs read the asset's bags, not the catalog tables, so they open once the asset is set: as soon as the
+    // API reports the capability, before the first catalog run (the job routes check the capability themselves).
+    const view: CatalogView =
+        requested === "ros2Jobs" || requested === "playback"
+            ? isSet
+                ? requested
+                : "overview"
+            : !queryable
+            ? "overview"
+            : requested;
+    if (view === "topics") topicsOpened.current = true;
+    else if (view === "ros2Jobs") ros2JobsOpened.current = true;
+    else if (view === "playback") playbackOpened.current = true;
+    else if (view !== "overview") panelOpened.current = true;
 
     const statusLine = (
         <SpaceBetween direction="horizontal" size="xs" alignItems="center">
@@ -451,11 +493,7 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                     </div>
                 </SpaceBetween>
             )}
-            {!isSet && (
-                <Box color="text-body-secondary">
-                    {`This ${Synonyms.asset} is not set for Data Catalog.`}
-                </Box>
-            )}
+            {!isSet && <Box color="text-body-secondary">{NOT_SET_TEXT}</Box>}
         </SpaceBetween>
     );
 
@@ -474,6 +512,19 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                                 { id: "overview", text: "Overview" },
                                 { id: "tables", text: "Tables", disabled: !queryable },
                                 { id: "query", text: "Query", disabled: !queryable },
+                                ...(topicsOffered
+                                    ? [{ id: "topics", text: "Topics", disabled: !queryable }]
+                                    : []),
+                                ...(ros2JobsOffered
+                                    ? [
+                                          { id: "ros2Jobs", text: "ROS 2 jobs", disabled: !isSet },
+                                          {
+                                              id: "playback",
+                                              text: "Playback",
+                                              disabled: !isSet,
+                                          },
+                                      ]
+                                    : []),
                             ]}
                         />
                         {view !== "overview" && statusLine}
@@ -485,8 +536,40 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                     )}
                     {view === "overview" && overview}
                     {/* Once opened the panel stays mounted (hidden while the catalog is not ready), so a reprocess does not drop the query form and results. */}
+                    {topicsOpened.current && (
+                        <div hidden={view !== "topics"}>
+                            <TopicHealthPanel databaseId={databaseId} assetId={assetId} />
+                        </div>
+                    )}
+                    {ros2JobsOpened.current && (
+                        <div hidden={view !== "ros2Jobs"}>
+                            <Ros2JobsPanel
+                                databaseId={databaseId}
+                                assetId={assetId}
+                                isActive={isActive && view === "ros2Jobs"}
+                            />
+                        </div>
+                    )}
+                    {playbackOpened.current && (
+                        <div hidden={view !== "playback"} data-testid="data-catalog-playback">
+                            <PlaybackHost
+                                databaseId={databaseId}
+                                assetId={assetId}
+                                catalogStatus={status.catalogStatus}
+                                isDistributable={isDistributable}
+                                isActive={isActive && view === "playback"}
+                            />
+                        </div>
+                    )}
                     {panelOpened.current && (
-                        <div hidden={view === "overview"}>
+                        <div
+                            hidden={
+                                view === "overview" ||
+                                view === "topics" ||
+                                view === "ros2Jobs" ||
+                                view === "playback"
+                            }
+                        >
                             <DataCatalogPanel
                                 scope={{
                                     kind: "asset",

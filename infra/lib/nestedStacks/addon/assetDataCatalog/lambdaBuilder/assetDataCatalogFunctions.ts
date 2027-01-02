@@ -272,19 +272,25 @@ function upperSnake(keyPath: string): string {
 }
 
 /**
- * One `DATA_CATALOG_{UPPER_SNAKE(path)}` entry per configuration key of the add-on except `enabled`
- * (14 entries). Booleans are `"true"` or `"false"`.
+ * One `DATA_CATALOG_{UPPER_SNAKE(path)}` entry per configuration key of the add-on except `enabled` and `ros2`
+ * (14 entries), plus `DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED`, the one ROS 2 value a function reads. The other
+ * `ros2` keys (compute caps) are left out: a function's environment is capped at 4 KB and the compute features
+ * that read them add their own variables when they exist. Booleans are `"true"` or `"false"`.
  */
 export function dataCatalogConfigEnvironment(config: Config.Config): Record<string, string> {
     const block = config.app.addons.useAssetDataCatalog as unknown as Record<string, unknown>;
     const environment: Record<string, string> = {};
     for (const group of Object.keys(block)) {
         const value = block[group];
-        if (group === "enabled" || typeof value !== "object" || value === null) continue;
+        if (group === "enabled" || group === "ros2" || typeof value !== "object" || value === null)
+            continue;
         for (const [key, leaf] of Object.entries(value as Record<string, unknown>)) {
             environment[`DATA_CATALOG_${upperSnake(`${group}.${key}`)}`] = String(leaf);
         }
     }
+    environment.DATA_CATALOG_ROS2_HEALTH_STATS_ENABLED = String(
+        config.app.addons.useAssetDataCatalog.ros2.healthStats.enabled
+    );
     return environment;
 }
 
@@ -310,7 +316,7 @@ export function quarantineEnvironment(
 
 type FunctionKind = "api" | "worker";
 
-interface BackendFunctionSpec {
+export interface BackendFunctionSpec {
     name: string;
     kind: FunctionKind;
     recursiveLoop?: lambda.RecursiveLoop;
@@ -354,6 +360,8 @@ function buildBackendFunction(
         props.storageResources.encryption.kmsKey,
         name === "dataCatalogQueryService"
             ? ["dynamodb", "s3", "athena"]
+            : name === "dataCatalogRos2Jobs"
+            ? ["dynamodb", "s3"]
             : ["dynamodb", "s3", "sqs"]
     );
     grantCatalogAuthorizationTables(fn, props.storageResources);
@@ -363,6 +371,15 @@ function buildBackendFunction(
     // Names the table `index/*`, `grantInvoke` and bucket-object `/*` shapes the data plane grants emit.
     suppressCdkNagErrorsByGrantReadWrite(scope);
     return fn;
+}
+
+/** One of the add-on's backend functions (the shared builder, for the builders in sibling files). */
+export function buildAssetDataCatalogBackendFunction(
+    scope: Construct,
+    spec: BackendFunctionSpec,
+    props: AssetDataCatalogFunctionProps
+): lambda.Function {
+    return buildBackendFunction(scope, spec, props);
 }
 
 /** Backs the asset status, schema, reprocess and database schema routes. API default timeout. */

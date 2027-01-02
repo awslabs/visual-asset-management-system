@@ -1,0 +1,108 @@
+{
+ "distros": {
+  "humble": {
+   "branch": "humble",
+   "pins": {
+    "common_interfaces": "08434490d3e4abd37ccc5462cdde69b88853b5b8",
+    "geometry2": "2a812484587119f209de0726f938bfde993ef39f",
+    "rcl_interfaces": "82776fc9068d1e0cd4af11c2e2700195994b2eb1",
+    "unique_identifier_msgs": "27767cefcf8a80da44641dc208c57722c28aa11c"
+   },
+   "repositories": [
+    {
+     "name": "common_interfaces",
+     "packages": [
+      "std_msgs",
+      "sensor_msgs",
+      "geometry_msgs",
+      "nav_msgs",
+      "diagnostic_msgs",
+      "visualization_msgs",
+      "shape_msgs",
+      "stereo_msgs",
+      "trajectory_msgs"
+     ],
+     "url": "https://github.com/ros2/common_interfaces"
+    },
+    {
+     "name": "rcl_interfaces",
+     "packages": [
+      "builtin_interfaces",
+      "rcl_interfaces",
+      "action_msgs",
+      "lifecycle_msgs",
+      "statistics_msgs",
+      "rosgraph_msgs"
+     ],
+     "url": "https://github.com/ros2/rcl_interfaces"
+    },
+    {
+     "name": "geometry2",
+     "packages": [
+      "tf2_msgs"
+     ],
+     "url": "https://github.com/ros2/geometry2"
+    },
+    {
+     "name": "unique_identifier_msgs",
+     "packages": [
+      "unique_identifier_msgs"
+     ],
+     "url": "https://github.com/ros2/unique_identifier_msgs"
+    }
+   ]
+  },
+  "jazzy": {
+   "branch": "jazzy",
+   "pins": {
+    "common_interfaces": "a941f14bb318d8d904505ed935ccbb97f24a70a4",
+    "geometry2": "1e031f4af5c3575e66a9b2630639d2b53f6cb6c0",
+    "rcl_interfaces": "7aa3caf43377ea6ad615bc1040832e2c7566bfbe",
+    "unique_identifier_msgs": "901599ee92c2ee949f42a5c5d821c92b3e515d69"
+   },
+   "repositories": [
+    {
+     "name": "common_interfaces",
+     "packages": [
+      "std_msgs",
+      "sensor_msgs",
+      "geometry_msgs",
+      "nav_msgs",
+      "diagnostic_msgs",
+      "visualization_msgs",
+      "shape_msgs",
+      "stereo_msgs",
+      "trajectory_msgs"
+     ],
+     "url": "https://github.com/ros2/common_interfaces"
+    },
+    {
+     "name": "rcl_interfaces",
+     "packages": [
+      "builtin_interfaces",
+      "rcl_interfaces",
+      "action_msgs",
+      "lifecycle_msgs",
+      "statistics_msgs",
+      "rosgraph_msgs"
+     ],
+     "url": "https://github.com/ros2/rcl_interfaces"
+    },
+    {
+     "name": "geometry2",
+     "packages": [
+      "tf2_msgs"
+     ],
+     "url": "https://github.com/ros2/geometry2"
+    },
+    {
+     "name": "unique_identifier_msgs",
+     "packages": [
+      "unique_identifier_msgs"
+     ],
+     "url": "https://github.com/ros2/unique_identifier_msgs"
+    }
+   ]
+  }
+ }
+}

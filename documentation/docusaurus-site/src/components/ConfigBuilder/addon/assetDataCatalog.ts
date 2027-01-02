@@ -14,7 +14,7 @@
  */
 
 import type { ConfigShape, DerivedChange, FieldMeta, Rule } from "../types";
-import { getByPath } from "../pathUtils";
+import { getByPath, setByPath } from "../pathUtils";
 import { g, isAbsent, partitionForRegionName } from "../ruleHelpers";
 import type { VpcRequiringFeature } from "../ruleHelpers";
 
@@ -25,6 +25,26 @@ export const ASSET_DATA_CATALOG_JSON_ONLY_PATHS: readonly string[] = [
     // The block is a named interface, which configBuilderSync.test.ts records as a path of its own;
     // `launcher`, `catalog` and `query` are inline type literals it walks into.
     "app.addons.useAssetDataCatalog",
+    // The ROS 2 sub-switch objects and the numeric caps of the compute sub-switches are edited in the downloaded
+    // config.json; their enabled flags have fields.
+    "app.addons.useAssetDataCatalog.ros2",
+    "app.addons.useAssetDataCatalog.ros2.healthStats",
+    "app.addons.useAssetDataCatalog.ros2.cameraExtraction",
+    "app.addons.useAssetDataCatalog.ros2.cameraExtraction.maxFramesPerRun",
+    "app.addons.useAssetDataCatalog.ros2.cameraExtraction.maxPixelsPerFrame",
+    "app.addons.useAssetDataCatalog.ros2.cameraExtraction.maxBytesPerRun",
+    "app.addons.useAssetDataCatalog.ros2.cameraExtraction.maxSecondsPerRun",
+    "app.addons.useAssetDataCatalog.ros2.pointCloudExtraction",
+    "app.addons.useAssetDataCatalog.ros2.pointCloudExtraction.maxPointsPerCloud",
+    "app.addons.useAssetDataCatalog.ros2.pointCloudExtraction.maxCloudsPerRun",
+    "app.addons.useAssetDataCatalog.ros2.pointCloudExtraction.maxBytesPerRun",
+    "app.addons.useAssetDataCatalog.ros2.pointCloudExtraction.maxSecondsPerRun",
+    "app.addons.useAssetDataCatalog.ros2.conversion",
+    "app.addons.useAssetDataCatalog.ros2.conversion.maxBytesPerRun",
+    "app.addons.useAssetDataCatalog.ros2.conversion.maxSecondsPerRun",
+    "app.addons.useAssetDataCatalog.ros2.rangeReads",
+    "app.addons.useAssetDataCatalog.ros2.rangeReads.maxBagBytes",
+    "app.addons.useAssetDataCatalog.ros2.rangeReads.maxSecondsPerRun",
 ];
 
 /** The add-on block of the template JSONs (the shipped values; `enabled` is off, an operator turns it on). */
@@ -49,19 +69,50 @@ export const ASSET_DATA_CATALOG_DEFAULTS: ConfigShape = {
             maxAssetsPerDatabaseQuery: 5000,
             maxBytesScannedPerUserPerHour: 107374182400,
         },
+        ros2: {
+            healthStats: { enabled: true },
+            cameraExtraction: {
+                enabled: false,
+                maxFramesPerRun: 10000,
+                maxPixelsPerFrame: 33177600,
+                maxBytesPerRun: 10737418240,
+                maxSecondsPerRun: 3600,
+            },
+            pointCloudExtraction: {
+                enabled: false,
+                maxPointsPerCloud: 20000000,
+                maxCloudsPerRun: 1000,
+                maxBytesPerRun: 10737418240,
+                maxSecondsPerRun: 3600,
+            },
+            conversion: { enabled: false, maxBytesPerRun: 68719476736, maxSecondsPerRun: 7200 },
+            rangeReads: { enabled: false, maxBagBytes: 1099511627776, maxSecondsPerRun: 7200 },
+        },
     },
 };
 
 /**
- * Keeps the add-on off in a restricted-partition preset (GovCloud, EU Sovereign); no preset turns it on
+ * Keeps the add-on off in a restricted-partition preset (GovCloud, EU Sovereign); no preset turns it on,
+ * and the presets ship the ROS 2 health statistics off with it.
  * `getConfig()` treats a configuration with no block as off.
  */
 export function applyAssetDataCatalogRestrictedPartitionDefaults(cfg: ConfigShape): void {
     const block = getByPath(cfg, BLOCK);
-    if (block && typeof block === "object") block.enabled = false;
+    if (block && typeof block === "object") {
+        block.enabled = false;
+        if (block.ros2?.healthStats) block.ros2.healthStats.enabled = false;
+    }
 }
 
 const enabled = (c: ConfigShape): boolean => !!g(c, `${BLOCK}.enabled`);
+
+/** The ROS 2 sub-switches that run compute (assetDataCatalogRos2Config.ts: `ROS2_COMPUTE_SWITCHES`). */
+const ROS2_COMPUTE = ["cameraExtraction", "pointCloudExtraction", "conversion"] as const;
+const ROS2_COMPUTE_LABELS: Record<(typeof ROS2_COMPUTE)[number], string> = {
+    cameraExtraction: "camera extraction",
+    pointCloudExtraction: "point-cloud extraction",
+    conversion: "bag conversion",
+};
 
 /** Range checks: key, label, minimum, maximum (null: no fixed maximum), help. */
 const RANGES: ReadonlyArray<{
@@ -206,7 +257,36 @@ export const ASSET_DATA_CATALOG_FIELDS: FieldMeta[] = [
         input: "boolean",
         section: "addons",
         advanced: true,
-        help: "Not available in this release: the Fargate extractor is not supported. Leave this off. Files above the Lambda size limit are skipped.",
+        help: "The isolated batch compute (AWS Batch on Fargate). A ROS 2 compute sub-switch below turns it on and getConfig() sets this to true for it; it cannot be set to true by hand. Files above the Lambda size limit are skipped while it is off.",
+        visibleWhen: enabled,
+    },
+    {
+        path: `${BLOCK}.ros2.healthStats.enabled`,
+        label: "Data Catalog: ROS 2 bag health statistics",
+        input: "boolean",
+        section: "addons",
+        advanced: true,
+        help: "Per-topic message count, rate, largest gap, out-of-order messages and clock jumps for ROS 2 and MCAP bags, computed during extraction at no extra compute. On by default in the commercial partition. Bags catalogued before it was on show statistics after a reprocess.",
+        visibleWhen: enabled,
+    },
+    ...ROS2_COMPUTE.map(
+        (name): FieldMeta => ({
+            path: `${BLOCK}.ros2.${name}.enabled`,
+            label: `Data Catalog: ROS 2 ${ROS2_COMPUTE_LABELS[name]}`,
+            input: "boolean",
+            section: "addons",
+            advanced: true,
+            help: `Runs on the isolated batch compute (AWS Batch on Fargate in the isolated subnets), which needs the global VPC, and bills only while a job runs. Off by default; not offered in the EU Sovereign partition. Its caps (ros2.${name}.*) are edited in the downloaded config.json.`,
+            visibleWhen: enabled,
+        })
+    ),
+    {
+        path: `${BLOCK}.ros2.rangeReads.enabled`,
+        label: "Data Catalog: ROS 2 range reads",
+        input: "boolean",
+        section: "addons",
+        advanced: true,
+        help: "Not available: ranged reads of bags above the whole-file download bound are not built yet. Leave this off. Its caps are edited in the downloaded config.json.",
         visibleWhen: enabled,
     },
     {
@@ -228,6 +308,15 @@ export const ASSET_DATA_CATALOG_VPC_REQUIRING_FEATURES: VpcRequiringFeature[] = 
         fieldPaths: [`${BLOCK}.catalog.useFargateExtractor`],
         appliesWhen: (c) => enabled(c) && !!g(c, `${BLOCK}.catalog.useFargateExtractor`),
     },
+    // Each enabled ROS 2 compute sub-switch (assetDataCatalogRos2Config.ts: `assetDataCatalogRos2VpcRequiringFeatures`).
+    ...ROS2_COMPUTE.map(
+        (name): VpcRequiringFeature => ({
+            id: `vpc-required-asset-data-catalog-ros2-${name}`,
+            label: `addons.useAssetDataCatalog.ros2.${name}`,
+            fieldPaths: [`${BLOCK}.ros2.${name}.enabled`],
+            appliesWhen: (c) => enabled(c) && g(c, `${BLOCK}.ros2.${name}.enabled`) === true,
+        })
+    ),
 ];
 
 /** True when a present value is not an integer in the range (an absent value is backfilled). */
@@ -244,14 +333,51 @@ function num(c: ConfigShape, key: string): number | undefined {
 }
 
 export const ASSET_DATA_CATALOG_RULES: Rule[] = [
-    // ----- Fargate extractor (assetDataCatalogConfig.ts: "cannot be true in this release") -----
+    // ----- ROS 2 compute sub-switches (assetDataCatalogRos2Config.ts: "while app.addons.useAssetDataCatalog.enabled is false") -----
+    ...ROS2_COMPUTE.map(
+        (name): Rule => ({
+            id: `data-catalog-ros2-${name}-needs-addon`,
+            severity: "error",
+            fieldPaths: [`${BLOCK}.ros2.${name}.enabled`, `${BLOCK}.enabled`],
+            appliesWhen: (c) => g(c, `${BLOCK}.ros2.${name}.enabled`) === true && !enabled(c),
+            message: `addons.useAssetDataCatalog.ros2.${name}.enabled is true while addons.useAssetDataCatalog.enabled is false. A compute sub-switch needs the add-on. Set the sub-switch to false, or enable the add-on.`,
+        })
+    ),
+    // ----- Held sub-switch (assetDataCatalogRos2Config.ts: "has no feature in this release") -----
     {
-        id: "data-catalog-fargate-extractor-unavailable",
+        id: "data-catalog-ros2-rangeReads-unavailable",
         severity: "error",
-        fieldPaths: [`${BLOCK}.catalog.useFargateExtractor`],
-        appliesWhen: (c) => enabled(c) && g(c, `${BLOCK}.catalog.useFargateExtractor`) === true,
+        fieldPaths: [`${BLOCK}.ros2.rangeReads.enabled`],
+        appliesWhen: (c) => g(c, `${BLOCK}.ros2.rangeReads.enabled`) === true,
         message:
-            "addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be true in this release: the Fargate extractor is not supported. Set it to false.",
+            "addons.useAssetDataCatalog.ros2.rangeReads.enabled is true, but rangeReads has no feature in this release (ranged reads of bags above the whole-file download bound are not built yet). Set it to false.",
+    },
+    // ----- ROS 2 compute sub-switches (assetDataCatalogRos2Config.ts: "availability in the aws-eusc partition is unverified") -----
+    {
+        id: "data-catalog-ros2-compute-eusovereign",
+        severity: "error",
+        fieldPaths: [...ROS2_COMPUTE.map((name) => `${BLOCK}.ros2.${name}.enabled`), "env.region"],
+        appliesWhen: (c) =>
+            enabled(c) &&
+            partitionForRegionName(g(c, "env.region")) === "aws-eusc" &&
+            ROS2_COMPUTE.some((name) => g(c, `${BLOCK}.ros2.${name}.enabled`) === true),
+        message:
+            "A ROS 2 compute sub-switch needs the isolated batch compute (AWS Batch on Fargate), whose availability in the aws-eusc partition is unverified. Set it to false.",
+    },
+    // ----- Fargate extractor (assetDataCatalogConfig.ts: "cannot be set to true by hand") -----
+    {
+        id: "data-catalog-fargate-extractor-by-hand",
+        severity: "error",
+        fieldPaths: [
+            `${BLOCK}.catalog.useFargateExtractor`,
+            ...ROS2_COMPUTE.map((name) => `${BLOCK}.ros2.${name}.enabled`),
+        ],
+        appliesWhen: (c) =>
+            enabled(c) &&
+            g(c, `${BLOCK}.catalog.useFargateExtractor`) === true &&
+            !ROS2_COMPUTE.some((name) => g(c, `${BLOCK}.ros2.${name}.enabled`) === true),
+        message:
+            "addons.useAssetDataCatalog.catalog.useFargateExtractor cannot be set to true by hand. The isolated batch compute is turned on by a ROS 2 compute sub-switch (cameraExtraction, pointCloudExtraction, conversion or rangeReads). Set it to false, or enable one of them.",
     },
     // ----- Ranges (assetDataCatalogConfig.ts: "must be a whole number from ... to ...") -----
     ...RANGES.map((r): Rule => {
@@ -348,12 +474,23 @@ export const ASSET_DATA_CATALOG_RULES: Rule[] = [
 ];
 
 /**
- * `getConfig()` performs no normalization on the block, so there is nothing to mirror
- * (assetDataCatalogConfig.ts: `applyAssetDataCatalogDefaults` only backfills absent keys).
+ * `getConfig()` backfills absent keys and derives one value: `catalog.useFargateExtractor` is true while a ROS 2
+ * compute sub-switch is on (assetDataCatalogRos2Config.ts: `deriveFargateExtractor`).
  */
 export function applyAssetDataCatalogDerived(
     input: ConfigShape,
-    _changes: DerivedChange[]
+    changes: DerivedChange[]
 ): ConfigShape {
+    if (
+        ROS2_COMPUTE.some((name) => g(input, `${BLOCK}.ros2.${name}.enabled`) === true) &&
+        g(input, `${BLOCK}.catalog.useFargateExtractor`) !== true
+    ) {
+        changes.push({
+            path: `${BLOCK}.catalog.useFargateExtractor`,
+            to: true,
+            reason: "A ROS 2 compute sub-switch runs on the isolated batch compute; getConfig() resolves this to true while one is on.",
+        });
+        return setByPath(input, `${BLOCK}.catalog.useFargateExtractor`, true);
+    }
     return input;
 }

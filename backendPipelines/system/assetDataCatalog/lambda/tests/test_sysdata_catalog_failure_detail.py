@@ -160,3 +160,11 @@ def test_a_later_failure_with_another_code_drops_the_old_text(pipeline):
     assert catalogState.set_failure_reason(table, "db1", "a1", "DataCatalogCommitFailed")
     record = table.get_item(Key={"databaseId:assetId": "db1:a1", "recordKey": "ASSET"})["Item"]
     assert record["failureReason"] == "DataCatalogCommitFailed" and "failureDetail" not in record
+
+
+def test_the_ros2_output_folder_is_neither_named_nor_counted():
+    names = ["schema.json", "ros2/run1/out.json", "a.txt", "b.txt"]
+    result = preflight.run_preflight(PagedS3(keys_of(names)), "b", ASSET_ROOT, valid)
+    assert result.keys == ("a.txt", "b.txt") and result.more == 0
+    assert "ros2" not in preflight.describe_conflict(result)
+    assert preflight.run_preflight(PagedS3(keys_of(["schema.json", "ros2/run1/out.json"])), "b", ASSET_ROOT, valid).ok

@@ -67,6 +67,7 @@ import {
     grantPruneInvoke,
 } from "./lambdaBuilder/assetDataCatalogFunctions";
 import { FileIndexPartitionIndexConstruct } from "./customResources/fileIndexPartitionIndex";
+import { ROS2_JOB_ROUTE_SUFFIXES, buildRos2JobFunction } from "./lambdaBuilder/ros2JobFunctions";
 import { FILE_INDEX_COLUMNS, FILE_INDEX_PARTITION_KEYS } from "./fileIndexColumns";
 
 export interface AssetDataCatalogBuilderNestedStackProps extends cdk.StackProps {
@@ -132,6 +133,8 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
     public readonly fargateExtractLogGroup?: logs.LogGroup;
     /** The catalog system pipeline (state machine, functions, registration). */
     public catalogPipeline!: AssetDataCatalogConstruct;
+    /** The ROS 2 job launcher, while a ROS 2 compute sub-switch is on. */
+    public ros2JobFunction?: lambda.Function;
 
     constructor(parent: Construct, name: string, props: AssetDataCatalogBuilderNestedStackProps) {
         super(parent, name);
@@ -568,6 +571,25 @@ export class AssetDataCatalogBuilderNestedStack extends NestedStack {
             [queryService, `${base_}/queries/{queryId}/results`, apigwv2.HttpMethod.GET],
             [queryService, `${base_}/queries/{queryId}/resolve`, apigwv2.HttpMethod.POST],
         ];
+        // The ROS 2 job launcher: its function and its five route-methods exist only while a ROS 2 compute
+        // sub-switch is on (the pipeline then builds the ROS 2 job definition).
+        if (this.catalogPipeline.ros2Job) {
+            this.ros2JobFunction = buildRos2JobFunction(this, {
+                ...base,
+                environment: {
+                    ASSET_DATA_CATALOG_STATE_STORAGE_TABLE_NAME:
+                        storage.dynamo.assetDataCatalogStateStorageTable.tableName,
+                },
+                ros2Job: this.catalogPipeline.ros2Job,
+            });
+            for (const [suffix, method] of ROS2_JOB_ROUTE_SUFFIXES) {
+                routes.push([
+                    this.ros2JobFunction,
+                    `${asset}${suffix}`,
+                    method as apigwv2.HttpMethod,
+                ]);
+            }
+        }
         for (const [fn, routePath, method] of routes) {
             attachFunctionToApi(this, fn, { routePath, method, registry: props.registry });
         }

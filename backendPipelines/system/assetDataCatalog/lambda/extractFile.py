@@ -22,6 +22,7 @@ import pyarrow
 
 import catalogClients
 import catalogExtract
+import catalogRosDb3
 import executionLogKeys
 import manifestHelper
 from catalogSchema import parse_catalog_schema
@@ -31,6 +32,7 @@ from customLogging.logger import safeLogger
 logger = safeLogger(service="ExtractFile")
 
 AUXILIARY_BUCKET_NAME = os.environ["ASSET_AUXILIARY_BUCKET_NAME"]
+WORK_PREFIX = "catalog-extract-"
 WORK_ROOT = os.environ.get("CATALOG_WORK_ROOT") or tempfile.gettempdir()
 
 s3 = catalogClients.client("s3")
@@ -59,7 +61,10 @@ def run_item(client: Any, event: Dict[str, Any], limits: catalogExtract.Limits) 
                           event["workflowExecutionId"])
     context = {"databaseId": event["databaseId"], "assetId": event["assetId"],
                "schemaHash": event["schema"]["schemaHash"]}
-    workdir = tempfile.mkdtemp(prefix="catalog-extract-", dir=WORK_ROOT)
+    # An earlier invocation stopped at its time limit leaves its work directory (a downloaded or decompressed bag) in
+    # the /tmp of a warm environment; one invocation runs at a time there, so any such directory is stale.
+    catalogRosDb3.remove_stale_directories(WORK_ROOT, WORK_PREFIX)
+    workdir = tempfile.mkdtemp(prefix=catalogRosDb3.work_directory_prefix(WORK_PREFIX), dir=WORK_ROOT)
     try:
         return catalogExtract.extract_item(client, event["item"], event["run"], stamp, workdir, limits,
                                            document=document, context=context)

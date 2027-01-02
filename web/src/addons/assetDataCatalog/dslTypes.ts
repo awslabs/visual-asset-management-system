@@ -273,6 +273,11 @@ export const FILE_INDEX_COLUMNS: DataCatalogColumn[] = [
     fileIndexColumn("message_count", "bigint", "The number of messages in the file."),
     fileIndexColumn("schema_hash", "string", "A hash of the schema the file was read with."),
     fileIndexColumn("cataloged_at", "timestamp", "When the file was cataloged."),
+    fileIndexColumn(
+        "topic_stats",
+        "string",
+        "Per-topic health statistics of a bag, as JSON; null when none were computed."
+    ),
 ];
 
 /** The tables with `file_index` appended (and its columns filled in) when the asset schema route or the database schema route omit it. */

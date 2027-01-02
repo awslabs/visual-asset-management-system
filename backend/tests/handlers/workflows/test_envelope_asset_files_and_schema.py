@@ -83,7 +83,7 @@ LISTINGS = {
 }
 
 
-CATALOG_EXCLUDE = ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"]
+CATALOG_EXCLUDE = ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*", "/.vams-catalog/ros2/*"]
 
 # LISTINGS with a dataset catalog's own objects under a2.
 CATALOG_LISTINGS = {

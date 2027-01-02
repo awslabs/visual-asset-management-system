@@ -8,6 +8,7 @@
 
 import * as path from "path";
 import { CustomResource, Duration, Stack } from "aws-cdk-lib";
+import * as batch from "aws-cdk-lib/aws-batch";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as kms from "aws-cdk-lib/aws-kms";
@@ -25,6 +26,10 @@ import {
     SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID,
     SYSTEM_WORKFLOW_DATABASE_ID,
 } from "../../../../../common/addonSystemPipelines";
+import {
+    assetDataCatalogRos2AttemptSeconds,
+    assetDataCatalogRos2JobEnvironment,
+} from "../../../../../config/addon/assetDataCatalogRos2Config";
 import * as Config from "../../../../../config/config";
 import {
     NAG_REASON_ECS_TASK_EXECUTION_MANAGED,
@@ -74,6 +79,19 @@ export const CATALOG_EXTRACT_STATE_SECONDS = 7200;
 export const CATALOG_STATE_MACHINE_TIMEOUT_SECONDS = 20700;
 /** Attempts of an extraction job whose task failed to start. */
 export const CATALOG_EXTRACT_ATTEMPTS = 3;
+/**
+ * The most vCPUs the isolated batch compute environment runs at once: 16 four-vCPU jobs. AWS Batch starts no
+ * instance while the queue is empty, so nothing bills at idle, and this ceiling bounds what a burst can cost.
+ * The Batch default is 256.
+ */
+export const CATALOG_BATCH_MAX_VCPUS = 64;
+/**
+ * The auxiliary-bucket prefix the ROS 2 job's request and result objects live under. The job role reads and writes
+ * objects under it and nothing else in the auxiliary bucket; the submitter writes the request and reads the result.
+ */
+export const CATALOG_ROS2_AUX_PREFIX = "pipelines/system-asset-data-catalog/ros2/";
+/** Ephemeral storage of one ROS 2 batch job, the Fargate maximum, which bounds what a job can stage under /tmp. */
+export const CATALOG_ROS2_EPHEMERAL_GIB = 200;
 
 /**
  * The Lambda service-error retrier of every Lambda Task state (in place of CDK's default of 6 attempts, which waits
@@ -224,6 +242,12 @@ export class AssetDataCatalogConstruct extends Construct {
     public readonly imageCode: (handler: string) => lambda.DockerImageCode;
     /** The CodeBuild image build, when `catalog.useCodeBuild` is on: every image function depends on it. */
     public readonly imageBuild?: CustomResource;
+    /**
+     * The ROS 2 batch job, while a compute sub-switch is on: its job definition (revision-less name, which Batch
+     * resolves to the latest active revision) and the job queue. Absent otherwise. The slice that submits a job
+     * grants itself `batch:SubmitJob` on exactly these two and reads the job contract in `ros2Job.py`.
+     */
+    public ros2Job?: { jobDefinitionPhysicalName: string; jobQueue: batch.JobQueue };
     /** The commit step's function: it writes the catalog lag metric (catalogLag.py) under its own name. */
     public commitFunction!: lambda.Function;
     /** The step functions that write into asset folders (extract and commit), for the file-sync filter. */
@@ -315,6 +339,16 @@ export class AssetDataCatalogConstruct extends Construct {
         let batchPipeline: BatchFargatePipelineConstruct | undefined;
         if (catalog.useFargateExtractor) {
             batchPipeline = this.buildFargateExtractor(props, environment, codeBuild);
+            const ros2Environment = assetDataCatalogRos2JobEnvironment(config);
+            if (Object.keys(ros2Environment).length > 0) {
+                this.ros2Job = this.buildRos2Job(
+                    props,
+                    environment,
+                    ros2Environment,
+                    codeBuild,
+                    batchPipeline
+                );
+            }
         }
 
         // ------------------------------------------------------------------ states
@@ -714,6 +748,7 @@ export class AssetDataCatalogConstruct extends Construct {
                 ? { repository: codeBuild.repository, tag: codeBuild.imageTag }
                 : undefined,
             retry: infrastructureFaultRetry(CATALOG_EXTRACT_ATTEMPTS),
+            maxvCpus: CATALOG_BATCH_MAX_VCPUS,
         });
 
         addIamNagSuppressions(executionRole, [
@@ -729,5 +764,95 @@ export class AssetDataCatalogConstruct extends Construct {
         ]);
         if (codeBuild) batchPipeline.node.addDependency(codeBuild.imageBuild);
         return batchPipeline;
+    }
+
+    /**
+     * The ROS 2 batch job (camera and point-cloud extraction, conversion): a second job definition of the same image
+     * (`CATALOG_RUN_MODE=ros2`) on the extractor's own job queue, with the extractor's task execution role (it pulls
+     * the image and writes logs and reaches no data) and its OWN job role, `Ros2JobRole`, created only while a ROS 2
+     * compute sub-switch is on. The process that decodes hostile bags holds nothing the extractor's job role holds:
+     * its grants are the read of asset objects and versions, new objects only under an asset's `.vams-catalog/ros2/`
+     * folder (`catalogRos2Stage`: no `.vams-catalog/tables/`, no delete), the objects under `CATALOG_ROS2_AUX_PREFIX` of
+     * the auxiliary bucket (read the request, write the result) and the deployment key through Amazon S3. No
+     * DynamoDB, queue, Glue or task-token action. One IAM role more than the extractor alone.
+     */
+    private buildRos2Job(
+        props: AssetDataCatalogConstructProps,
+        environment: Record<string, string>,
+        ros2Environment: Record<string, string>,
+        codeBuild: CatalogImageCodeBuildConstruct | undefined,
+        extractor: BatchFargatePipelineConstruct
+    ): { jobDefinitionPhysicalName: string; jobQueue: batch.JobQueue } {
+        const config = props.config;
+        const executionRole = this.node.findChild("FargateExtractExecutionRole") as iam.Role;
+        const jobRole = new iam.Role(this, "Ros2JobRole", {
+            assumedBy: Service("ECS_TASKS").Principal,
+        });
+        grantCatalogAccessToAllAssetBuckets(
+            jobRole,
+            "catalogRos2Stage",
+            config.env.region,
+            DATA_CATALOG_CATALOG_WRITE_NAG_REASON
+        );
+        const aux = props.storageResources.s3.assetAuxiliaryBucket;
+        jobRole.addToPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["s3:GetObject", "s3:PutObject"],
+                resources: [aux.arnForObjects(`${CATALOG_ROS2_AUX_PREFIX}*`)],
+            })
+        );
+        grantCatalogKms(jobRole, props.kmsKey, ["s3"]);
+        addIamNagSuppressions(jobRole, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason: "The ROS 2 job reads its request and writes its result under one auxiliary-bucket prefix (the object names are made per job by the submitter) and uses the deployment key's data-key and re-encrypt actions only through Amazon S3.",
+                appliesTo: [
+                    { regex: "/^Action::kms:(.*)\\*$/g" },
+                    {
+                        regex: "/^Resource::<.*Bucket.*\\.Arn>\\/pipelines\\/system-asset-data-catalog\\/ros2\\/\\*$/g",
+                    },
+                ],
+            },
+        ]);
+        const ros2 = new BatchFargatePipelineConstruct(this, "FargateRos2", {
+            config,
+            vpc: props.vpc,
+            subnets: props.isolatedSubnets,
+            // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
+            securityGroups: [props.vpceSecurityGroup!],
+            jobRole,
+            executionRole,
+            imageAssetPath: path.join(
+                "..",
+                "..",
+                "..",
+                "..",
+                "..",
+                "backendPipelines",
+                "system",
+                "assetDataCatalog",
+                "lambda"
+            ),
+            dockerfileName: "Dockerfile",
+            batchJobDefinitionName:
+                "AssetDataCatalogRos2" + config.name + "_" + config.app.baseStackName,
+            cpu: 4,
+            memoryMiB: 16384,
+            ephemeralStorageGiB: CATALOG_ROS2_EPHEMERAL_GIB,
+            attemptDuration: Duration.seconds(assetDataCatalogRos2AttemptSeconds(config)),
+            logGroup: props.fargateExtractLogGroup,
+            environment: { ...environment, ...ros2Environment, CATALOG_RUN_MODE: "ros2" },
+            ecrImage: codeBuild
+                ? { repository: codeBuild.repository, tag: codeBuild.imageTag }
+                : undefined,
+            retry: infrastructureFaultRetry(CATALOG_EXTRACT_ATTEMPTS),
+            existingJobQueue: extractor.batchJobQueue,
+        });
+        if (codeBuild) ros2.node.addDependency(codeBuild.imageBuild);
+        return {
+            jobDefinitionPhysicalName: ros2.batchJobDefinitionPhysicalName,
+            jobQueue: extractor.batchJobQueue,
+        };
     }
 }
