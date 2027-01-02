@@ -576,6 +576,22 @@ def test_resolve_table_keys_the_cache_by_database_and_table():
     assert set(cache) == {("db1", "a_x_t"), ("db2", "a_x_t")}
 
 
+def test_resolve_table_cache_is_bounded_and_drops_expired_entries_first(monkeypatch):
+    monkeypatch.setattr(cq, "TABLE_CACHE_MAX_ENTRIES", 3)
+    client = _glue()
+    cache = {}
+    with Stubber(client) as stubber:
+        for index in range(5):
+            stubber.add_response("get_table", _table_response(), {"DatabaseName": "db", "Name": f"a_x_t{index}"})
+        for index in range(4):
+            cq.resolve_table(client, "db", "t", f"a_x_t{index}", "extract", cache=cache, now=lambda i=index: float(i))
+        assert len(cache) == 3 and ("db", "a_x_t0") not in cache  # the oldest went first
+        # an entry past its age goes before any live one
+        cq.resolve_table(client, "db", "t", "a_x_t4", "extract", cache=cache, now=lambda: 61.5)
+        assert ("db", "a_x_t4") in cache and ("db", "a_x_t1") not in cache and len(cache) <= 3
+        stubber.assert_no_pending_responses()
+
+
 def test_resolve_table_flags_and_expected_name():
     client = _glue()
     with Stubber(client) as stubber:

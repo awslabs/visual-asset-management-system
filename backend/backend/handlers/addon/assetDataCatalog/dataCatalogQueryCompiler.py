@@ -69,6 +69,8 @@ IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,127}\Z")
 FILE_INDEX_TABLE = "file_index"
 ATHENA_CATALOG = "AwsDataCatalog"
 TABLE_CACHE_SECONDS = 60
+# The cache holds at most this many tables; an insert that passes it first drops the expired entries, then the oldest.
+TABLE_CACHE_MAX_ENTRIES = 256
 
 # Function allow-list and the fixed keywords a compiled statement may hold.
 ALLOWED_FUNCTIONS = ("count", "sum", "min", "max", "avg", "approx_distinct", "contains", "element_at", "strpos",
@@ -269,6 +271,14 @@ def allow_list_from_glue_table(glue_table: Dict[str, Any]) -> Dict[str, ColumnIn
 _TABLE_CACHE: Dict[Tuple[str, str], Dict[str, Any]] = {}
 
 
+def _evict(store: Dict[Tuple[str, str], Dict[str, Any]], current: float) -> None:
+    """Bound the table cache: drop entries past their age, then the oldest until the bound holds."""
+    for key in [k for k, v in store.items() if current - v["fetchedAt"] >= TABLE_CACHE_SECONDS]:
+        del store[key]
+    while len(store) > TABLE_CACHE_MAX_ENTRIES:
+        del store[min(store, key=lambda k: store[k]["fetchedAt"])]
+
+
 def resolve_table(glue_client, glue_database: str, logical_name: str, glue_table_name: str, source: str, *,
                   time_columns: FrozenSet[str] = frozenset(), expected_glue_table: Optional[str] = None,
                   cache: Optional[Dict[Tuple[str, str], Dict[str, Any]]] = None,
@@ -290,6 +300,8 @@ def resolve_table(glue_client, glue_database: str, logical_name: str, glue_table
             entry = {"fetchedAt": current, "versionId": version_id, "columns": allow_list_from_glue_table(table),
                      "location": str((table.get("StorageDescriptor") or {}).get("Location") or "")}
         store[key] = entry
+        if len(store) > TABLE_CACHE_MAX_ENTRIES:
+            _evict(store, current)
     columns = entry["columns"]
     return ResolvedTable(logical_name, glue_database, glue_table_name, source, columns, frozenset(time_columns),
                          "relative_key" in columns and "version_id" in columns,

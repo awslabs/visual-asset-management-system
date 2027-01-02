@@ -79,6 +79,7 @@ from common.s3MetadataKeys import (
     VAMS_CHANGE_USER_ID_METADATA_KEY,
 )
 from common.s3PathPatterns import PREVIEW_FILE_PATTERN
+from common.systemFolders import key_has_system_owned_segment, system_owned_key_refusal
 from common.validators import exceeds_s3_object_key_limit, validate
 from customLogging.auditLogging import audited_handler, log_action
 from customLogging.logger import safeLogger
@@ -770,6 +771,9 @@ def _promote(event, claims_and_roles, database_id, asset_id, job_id):
     destination_prefix = destination_prefix[:-1]
     if destination_prefix.startswith(asset_root + ".vams-catalog/") or destination_prefix == asset_root:
         return validation_error(body={"message": MESSAGE_DESTINATION_INVALID}, event=event)
+    # A system-owned folder name is reserved at any depth below the asset root, as on every user write path.
+    if key_has_system_owned_segment(destination_prefix[len(asset_root):]):
+        return validation_error(body={"message": MESSAGE_DESTINATION_INVALID}, event=event)
     outputs = _job_outputs(job)
     if request.keys is not None:
         wanted = set(request.keys)
@@ -803,10 +807,18 @@ def _promote(event, claims_and_roles, database_id, asset_id, job_id):
         else:
             copied.append(entry["key"])
     if not continuing:
-        promotions.append({"destinationFolder": destination, "by": user, "at": _iso(_now())})
-        catalog_state_table.update_item(Key=_job_key(database_id, asset_id, job_id),
-                                        UpdateExpression="SET promotions = :p", ExpressionAttributeValues={
-                                            ":p": promotions[-20:]})
+        entry = {"destinationFolder": destination, "by": user, "at": _iso(_now())}
+        if len(promotions) < 20:
+            # An append, so two promotes of one job at the same time both keep their entry.
+            catalog_state_table.update_item(
+                Key=_job_key(database_id, asset_id, job_id),
+                UpdateExpression="SET promotions = list_append(if_not_exists(promotions, :empty), :new)",
+                ExpressionAttributeValues={":empty": [], ":new": [entry]})
+        else:
+            promotions.append(entry)
+            catalog_state_table.update_item(Key=_job_key(database_id, asset_id, job_id),
+                                            UpdateExpression="SET promotions = :p", ExpressionAttributeValues={
+                                                ":p": promotions[-20:]})
     next_start = index if index < len(outputs) else None
     log_action(event, "dataCatalogRos2JobPromote", entity_id=job_id, database_id=database_id, asset_id=asset_id,
                details={"jobId": job_id, "destinationFolder": destination, "start": start, "copied": len(copied),
@@ -826,6 +838,8 @@ def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested,
     relative = assetLocations.relative_path_in(asset_root, dest_key)
     if relative is None or "//" in relative:
         return "destinationInvalid"
+    if system_owned_key_refusal(relative) is not None:
+        return "reservedFolder"
     if PREVIEW_FILE_PATTERN in relative:
         return "previewNameReserved"
     if exceeds_s3_object_key_limit(dest_key):
@@ -836,6 +850,8 @@ def _copy_output(s3, bucket, asset_root, job, entry, destination_prefix, nested,
         return "nestedAssetPath"
     if int(entry.get("bytes") or 0) > COPY_OBJECT_LIMIT:
         return "tooLargeToCopy"
+    # The existence check and the copy are not atomic (S3 has no conditional CopyObject): two promotes into one
+    # folder at the same moment can both pass, and the later copy becomes a new version of the key.
     try:
         s3.head_object(Bucket=bucket, Key=dest_key)
         return "destinationExists"
