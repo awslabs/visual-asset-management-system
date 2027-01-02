@@ -221,6 +221,24 @@ def _start_first_pipeline(execution_id, pipeline_execution_id):
             logger.warning(f"Could not start the first pipeline row of execution {execution_id}: {error}")
 
 
+# A throttled or failing StartExecution is tried again twice inline before the run is left to the sweeper, so a
+# short Step Functions throttle does not park every promoted slot for REDRIVE_AFTER_SECONDS.
+START_RETRY_CODES = frozenset({"ThrottlingException", "TooManyRequestsException", "ServiceUnavailable",
+                               "InternalServerError", "InternalFailure"})
+START_RETRY_DELAYS = (0.5, 1.5)
+
+
+def _start_execution_with_retry(state_machine_arn, execution_id, body):
+    for delay in START_RETRY_DELAYS:
+        try:
+            return sfn.start_execution(stateMachineArn=state_machine_arn, name=execution_id, input=body)
+        except ClientError as error:
+            if error.response.get("Error", {}).get("Code", "") not in START_RETRY_CODES:
+                raise
+            time.sleep(delay)
+    return sfn.start_execution(stateMachineArn=state_machine_arn, name=execution_id, input=body)
+
+
 def _start(lane, row, execution_id):
     """StartExecution for a claimed run, then record the ARN. Returns a short outcome string."""
     delay = float(os.environ.get(eq.ENV_PROMOTION_DELAY_SECONDS, "0") or 0)
@@ -238,7 +256,7 @@ def _start(lane, row, execution_id):
         _finish_run(main_item, "FAILED", "The workflow execution could not be started.", lane, release_slot=True)
         return "failed"
     try:
-        response = sfn.start_execution(stateMachineArn=row["stateMachineArn"], name=execution_id, input=body)
+        response = _start_execution_with_retry(row["stateMachineArn"], execution_id, body)
     except ClientError as error:
         code = error.response.get("Error", {}).get("Code", "")
         if code == "ExecutionAlreadyExists":
@@ -352,7 +370,7 @@ def promote_lane(lane, cfg, deadline):
 def _expire_stale_queued(lane, cfg):
     now = int(time.time())
     expired = 0
-    for row in eq.list_queued(_queue(), lane):
+    for row in eq.list_queued(_queue(), lane, attributes=eq.SWEEP_QUEUED_ATTRIBUTES):
         if now - _epoch(row.get("enqueuedAt", "")) <= cfg.max_wait_seconds:
             continue
         main_item = _main_row(row["executionId"], row.get("workflowDatabaseId", ""), row.get("workflowId", ""))
@@ -389,7 +407,7 @@ def _reclaim_slots(lane, now=None):
     are bounded per tick; the window moves each minute so no row is left out of reach."""
     now = int(now if now is not None else time.time())
     reclaimed = 0
-    rows = sorted(eq.list_running(_queue(), lane), key=lambda r: int(r.get("acquiredAt", now)))
+    rows = sorted(eq.list_running(_queue(), lane, attributes=eq.SWEEP_RUNNING_ATTRIBUTES), key=lambda r: int(r.get("acquiredAt", now)))
     rows = [r for r in rows if now - int(r.get("acquiredAt", now)) >= SWEEP_MIN_AGE_SECONDS]
     to_describe = []
     for row in rows:
@@ -412,7 +430,10 @@ def _reclaim_slots(lane, now=None):
             arn = eq.execution_arn_for(row.get("stateMachineArn", ""), execution_id)
         if not arn:
             if status == eq.EXECUTION_STATUS_QUEUED and age > REDRIVE_AFTER_SECONDS and "stateMachineArn" in row:
-                _start(lane, row, execution_id)
+                # The sweep read a projection; a redrive needs the whole row (it still holds its input).
+                full_row = eq.get_run_row(_queue(), lane, execution_id)
+                if full_row:
+                    _start(lane, full_row, execution_id)
             continue
         to_describe.append((execution_id, main_item, arn))
     if len(to_describe) > MAX_SWEEP_DESCRIBES_PER_LANE:
@@ -470,6 +491,12 @@ def lambda_handler(event, context):
         if detail.get("status") in el.SFN_ENDED_STATUSES and execution_id:
             if eq.release_slot(_queue(), execution_id):
                 released = 1
+                # A run stopped outside VAMS never reached the end-state step that releases its locks; a
+                # successful run's locks are released when its outputs are finalized, so leave those.
+                if detail.get("status") != "SUCCEEDED":
+                    main_item = _main_row(execution_id)
+                    if main_item:
+                        _release_locks(execution_id, main_item)
     elif isinstance(event, dict) and event.get("action") != "promote":
         sweep_results = sweep(cfg)
     holder = getattr(context, "aws_request_id", None) or f"local-{os.getpid()}-{time.monotonic()}"

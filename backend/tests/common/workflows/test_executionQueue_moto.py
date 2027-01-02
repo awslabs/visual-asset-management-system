@@ -198,6 +198,32 @@ class TestReconcileAndSummary:
 
 
 @pytest.mark.unit
+class TestSweeperReadsStaySmall:
+    """W5: the sweeper reads a projection, the reconcile counts rows, and a slot row drops the run input."""
+
+    def test_the_sweeper_projection_leaves_the_run_input_out(self, table):
+        _enqueue(table, "Q1")
+        full = eq.list_queued(table, eq.LANE_USER)[0]
+        assert "sfnInput" in full or "stateMachineArn" in full
+        projected = eq.list_queued(table, eq.LANE_USER, attributes=eq.SWEEP_QUEUED_ATTRIBUTES)[0]
+        assert projected["executionId"] == "Q1" and "stateMachineArn" not in projected and "sfnInput" not in projected
+
+    def test_count_queued_returns_a_number_without_items(self, table):
+        for i in range(3):
+            _enqueue(table, f"Q{i}")
+        assert eq.count_queued(table, eq.LANE_USER) == 3 and eq.count_queued(table, eq.LANE_SYSTEM) == 0
+
+    def test_recording_the_execution_arn_drops_the_input_and_state_machine_arn(self, table):
+        _enqueue(table, "E1")
+        row = eq.list_queued(table, eq.LANE_USER)[0]
+        assert eq.promote(table, eq.LANE_USER, 5, row["sortKey"], "E1", TTL, now=NOW,
+                          extra={"sfnInput": "{}", "stateMachineArn": "arn:sm"}) == eq.PROMOTED
+        eq.record_execution_arn(table, eq.LANE_USER, "E1", "arn:exec")
+        row = eq.get_run_row(table, eq.LANE_USER, "E1")
+        assert row["executionArn"] == "arn:exec" and "sfnInput" not in row and "stateMachineArn" not in row
+
+
+@pytest.mark.unit
 class TestReviewFixes:
     def test_an_abort_of_the_groups_newest_run_rewinds_the_group(self, table):
         _enqueue(table, "A0", group="A")
@@ -218,8 +244,8 @@ class TestReviewFixes:
                           UpdateExpression="SET inFlight = :v", ExpressionAttributeValues={":v": 9})
         real = eq.list_running
 
-        def a_release_lands_between_the_reads(t, lane):
-            rows = real(t, lane)
+        def a_release_lands_between_the_reads(t, lane, attributes=None):
+            rows = real(t, lane, attributes=attributes)
             t.update_item(Key={"lane": lane, "sortKey": "COUNTER"},
                           UpdateExpression="SET inFlight = :v", ExpressionAttributeValues={":v": 8})
             return rows

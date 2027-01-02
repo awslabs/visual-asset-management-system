@@ -1765,6 +1765,9 @@ export function buildWorkflowTriggerDispatchFunction(
     const kmsEncryptionKey = storageResources.encryption.kmsKey;
     // Durable buffer: a single upload action can fan out to many files; SQS gives batching + retry.
     const dispatchDlq = new sqs.Queue(scope, "WorkflowTriggerDispatchDLQ", {
+        // It holds launches that ran out of deferrals and wait for a manual redrive: keep them for the
+        // maximum, so a weekend does not lose them.
+        retentionPeriod: Duration.days(14),
         encryption: kmsEncryptionKey ? sqs.QueueEncryption.KMS : sqs.QueueEncryption.SQS_MANAGED,
         encryptionMasterKey: kmsEncryptionKey,
         enforceSSL: true,
