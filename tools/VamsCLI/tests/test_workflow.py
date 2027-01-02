@@ -1109,3 +1109,180 @@ class TestSystemWorkflowSurface:
         payload = json.loads(result.stdout)
         assert payload == {"error": message, "error_type": "InvalidWorkflowTriggerDataError"}
         assert self.TRIGGER_HINT not in result.output
+
+
+class TestWorkflowLaunchRate:
+    ROW = {'workflowId': 'wf1', 'systemConfig': {
+        'concurrencyRestriction': 'perAsset', 'launchRate': {'perAssetPerMinute': 5}}}
+
+    def test_show_prints_limits_and_unlimited(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            result = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'show', '-d', 'db', '-w', 'wf1'])
+            assert result.exit_code == 0
+            assert 'per asset: 5' in result.output
+            assert 'per workflow: unlimited' in result.output
+
+    def test_show_without_block_is_unlimited_json(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': {'workflowId': 'wf1'}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'show', '-d', 'db', '-w', 'wf1', '--json-output'])
+            assert result.exit_code == 0
+            assert json.loads(result.output)['launchRate'] == {}
+
+    def test_set_keeps_other_system_config_and_other_limit(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            mocks['api_client'].update_workflow.return_value = {'message': {'workflowId': 'wf1'}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-workflow', '120'])
+            assert result.exit_code == 0
+            mocks['api_client'].update_workflow.assert_called_once_with('db', 'wf1', {'systemConfig': {
+                'concurrencyRestriction': 'perAsset',
+                'launchRate': {'perAssetPerMinute': 5, 'perWorkflowPerMinute': 120}}})
+
+    def test_set_zero_is_sent_as_zero(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            mocks['api_client'].update_workflow.return_value = {'message': {}}
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-asset', '0'])
+            assert result.exit_code == 0
+            body = mocks['api_client'].update_workflow.call_args.args[2]
+            assert body['systemConfig']['launchRate'] == {'perAssetPerMinute': 0}
+
+    def test_set_requires_a_limit(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            result = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1'])
+            assert result.exit_code != 0
+            mocks['api_client'].get_workflow.assert_not_called()
+
+    def test_set_non_integer_is_refused_before_any_call(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-asset', 'abc'])
+            assert result.exit_code != 0
+            mocks['api_client'].update_workflow.assert_not_called()
+
+    def test_set_server_refusal_is_shown_with_nonzero_exit(self, cli_runner, generic_command_mocks):
+        message = 'systemConfig.launchRate.perAssetPerMinute must be between 0 (unlimited) and 6000'
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            mocks['api_client'].update_workflow.side_effect = InvalidWorkflowDataError(message)
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-asset', '6001'])
+            assert result.exit_code != 0
+            assert message in result.output
+
+    def test_set_workflow_not_found(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.side_effect = WorkflowNotFoundError('nope')
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-asset', '1'])
+            assert result.exit_code != 0
+            mocks['api_client'].update_workflow.assert_not_called()
+
+    def test_clear_removes_only_launch_rate(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            mocks['api_client'].update_workflow.return_value = {'message': {}}
+            result = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'clear', '-d', 'db', '-w', 'wf1'])
+            assert result.exit_code == 0
+            mocks['api_client'].update_workflow.assert_called_once_with(
+                'db', 'wf1', {'systemConfig': {'concurrencyRestriction': 'perAsset'}})
+
+    def test_clear_system_workflow_refusal_is_shown(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            mocks['api_client'].update_workflow.side_effect = InvalidWorkflowDataError(
+                'System workflows are read-only')
+            result = cli_runner.invoke(cli, [
+                'workflow', 'launch-rate', 'clear', '-d', 'db', '-w', 'wf1', '--json-output'])
+            assert result.exit_code != 0
+            assert 'read-only' in result.output
+
+    def test_get_shows_launch_rate_line(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            result = cli_runner.invoke(cli, ['workflow', 'get', '-d', 'db', '-w', 'wf1'])
+            assert result.exit_code == 0
+            assert 'per asset: 5' in result.output
+
+
+class TestWorkflowLaunchRateFixRound2:
+    ROW = {'workflowId': 'wf1', 'systemConfig': {
+        'concurrencyRestriction': 'perAsset', 'launchRate': {'perAssetPerMinute': 5}}}
+    SHAPE = {'databaseId', 'workflowId', 'launchRate'}
+
+    def _json(self, cli_runner, args):
+        result = cli_runner.invoke(cli, args + ['--json-output'])
+        return result, json.loads(result.output) if result.output.strip().startswith('{') else None
+
+    def test_show_set_and_clear_print_one_json_shape(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            api = mocks['api_client']
+            api.get_workflow.return_value = {'message': self.ROW}
+            api.update_workflow.return_value = {'message': {'workflowId': 'wf1', 'systemConfig': {
+                'concurrencyRestriction': 'perAsset', 'launchRate': {'perAssetPerMinute': 5, 'perWorkflowPerMinute': 9}}}}
+            shown = self._json(cli_runner, ['workflow', 'launch-rate', 'show', '-d', 'db', '-w', 'wf1'])[1]
+            was_set = self._json(cli_runner, ['workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1',
+                                              '--per-workflow', '9'])[1]
+            api.update_workflow.return_value = {'message': {'workflowId': 'wf1', 'systemConfig': {
+                'concurrencyRestriction': 'perAsset'}}}
+            cleared = self._json(cli_runner, ['workflow', 'launch-rate', 'clear', '-d', 'db', '-w', 'wf1'])[1]
+            assert set(shown) == set(was_set) == set(cleared) == self.SHAPE
+            assert was_set['launchRate'] == {'perAssetPerMinute': 5, 'perWorkflowPerMinute': 9}
+            assert cleared['launchRate'] == {} and shown['launchRate'] == {'perAssetPerMinute': 5}
+
+    def test_api_warnings_are_printed_and_carried_in_json(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            api = mocks['api_client']
+            api.get_workflow.return_value = {'message': self.ROW}
+            api.update_workflow.return_value = {'message': {
+                'workflowId': 'wf1', 'systemConfig': {'launchRate': {'perAssetPerMinute': 7}},
+                'warnings': ['The workflow deployment is stale and was redeployed']}}
+            text = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-asset', '7'])
+            assert text.exit_code == 0 and 'Warnings:' in text.output and 'stale and was redeployed' in text.output
+            _, data = self._json(cli_runner, ['workflow', 'launch-rate', 'clear', '-d', 'db', '-w', 'wf1'])
+            assert data['warnings'] == ['The workflow deployment is stale and was redeployed']
+
+    def test_a_refusal_about_another_key_says_so(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            api = mocks['api_client']
+            api.get_workflow.return_value = {'message': {'workflowId': 'wf1', 'systemConfig': {
+                'concurrencyRestriction': 'perAsset', 'legacyKey': 1}}}
+            api.update_workflow.side_effect = InvalidWorkflowDataError("systemConfig has an unknown key: legacyKey")
+            result = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'clear', '-d', 'db', '-w', 'wf1'])
+            assert result.exit_code != 0
+            assert 'not the launch rate' in result.output and 'legacyKey' in result.output
+            assert 'nothing was changed' in result.output
+
+    def test_a_refusal_about_launch_rate_is_shown_as_written(self, cli_runner, generic_command_mocks):
+        message = 'systemConfig.launchRate.perAssetPerMinute must be between 0 (unlimited) and 6000'
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': self.ROW}
+            mocks['api_client'].update_workflow.side_effect = InvalidWorkflowDataError(message)
+            result = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1',
+                                             '--per-asset', '9000'])
+            assert result.exit_code != 0 and message in result.output and 'not the launch rate' not in result.output
+
+    @pytest.mark.parametrize('stored,shown', [(10.0, '10'), (10, '10'), (0, 'unlimited'), (0.0, 'unlimited'),
+                                              (10.5, 'unlimited'), (True, 'unlimited'), (-3.0, 'unlimited'),
+                                              (None, 'unlimited'), ('10', 'unlimited')])
+    def test_an_integral_float_is_a_limit_not_unlimited(self, cli_runner, generic_command_mocks, stored, shown):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': {'workflowId': 'wf1', 'systemConfig': {
+                'launchRate': {'perAssetPerMinute': stored}}}}
+            result = cli_runner.invoke(cli, ['workflow', 'launch-rate', 'show', '-d', 'db', '-w', 'wf1'])
+            assert result.exit_code == 0
+            assert f'per asset: {shown}' in result.output
+
+    def test_set_keeps_an_integral_float_it_does_not_change(self, cli_runner, generic_command_mocks):
+        with generic_command_mocks('workflow') as mocks:
+            mocks['api_client'].get_workflow.return_value = {'message': {'workflowId': 'wf1', 'systemConfig': {
+                'launchRate': {'perAssetPerMinute': 10.0}}}}
+            mocks['api_client'].update_workflow.return_value = {'message': {}}
+            cli_runner.invoke(cli, ['workflow', 'launch-rate', 'set', '-d', 'db', '-w', 'wf1', '--per-workflow', '3'])
+            body = mocks['api_client'].update_workflow.call_args.args[2]
+            assert body['systemConfig']['launchRate'] == {'perAssetPerMinute': 10.0, 'perWorkflowPerMinute': 3}

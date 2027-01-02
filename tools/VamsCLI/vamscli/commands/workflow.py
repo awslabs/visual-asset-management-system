@@ -5,6 +5,7 @@ execute, and the per-asset execution history list:
 
     workflow create / get / list / update / delete / unarchive
     workflow trigger list / get / set / delete
+    workflow launch-rate show / set / clear
     workflow execute            asset-less, multi-file
     workflow list-executions    per-asset execution history
 
@@ -110,6 +111,9 @@ def format_workflow_output(workflow: Dict[str, Any]) -> str:
                 lines.append(f"Triggers: {trigger_count} ({enabled_count} enabled)")
             else:
                 lines.append(f"Triggers: {trigger_count}")
+    launch_rate_block = (workflow.get('systemConfig') or {}).get('launchRate')
+    if isinstance(launch_rate_block, dict) and launch_rate_block:
+        lines.append(format_launch_rate(launch_rate_block).replace('\n', '; '))
     workflow_arn = workflow.get('workflow_arn')
     if workflow_arn:
         lines.append(f"State Machine ARN: {workflow_arn}")
@@ -534,6 +538,204 @@ def unarchive_workflow(ctx: click.Context, database_id: str, workflow_id: str,
     except InvalidWorkflowDataError as e:
         output_error(e, json_output, error_type="Invalid Workflow Data")
         raise click.ClickException(str(e))
+
+
+# ---------------------------------------------------------------------------
+# Launch-rate sub-group
+# ---------------------------------------------------------------------------
+
+LAUNCH_RATE_KEY = 'launchRate'
+LAUNCH_RATE_FIELDS = (('perAssetPerMinute', 'per asset'), ('perWorkflowPerMinute', 'per workflow'))
+
+
+def _launch_rate_of(workflow_row: Dict[str, Any]) -> Dict[str, Any]:
+    """The stored `systemConfig.launchRate` object of a workflow row, or {} when there is none."""
+    block = (workflow_row.get('systemConfig') or {}).get(LAUNCH_RATE_KEY)
+    return dict(block) if isinstance(block, dict) else {}
+
+
+def _limit_of(value: Any) -> Optional[int]:
+    """A stored limit as a whole number, or None for unlimited (absent, null, 0, a bool, negative, fractional or
+    anything else). An integral float such as 10.0, which a JSON round trip can produce, is the whole number 10."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if isinstance(value, int) and value > 0 else None
+
+
+def format_launch_rate(block: Dict[str, Any]) -> str:
+    """One line per limit; a limit that is absent, null or 0 reads as unlimited."""
+    lines = []
+    for field, label in LAUNCH_RATE_FIELDS:
+        limit = _limit_of(block.get(field))
+        lines.append(f"Launches per minute, {label}: {limit if limit is not None else 'unlimited'}")
+    return '\n'.join(lines)
+
+
+def _launch_rate_result(database_id: str, workflow_id: str, block: Dict[str, Any],
+                        row: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The one result shape of show, set and clear (and of their --json-output): the database, the workflow, its
+    launch rate block and, when the API sent any, its warnings."""
+    result: Dict[str, Any] = {'databaseId': database_id, 'workflowId': workflow_id, LAUNCH_RATE_KEY: block}
+    warnings = (row or {}).get('warnings')
+    if isinstance(warnings, list) and warnings:
+        result['warnings'] = [str(w) for w in warnings]
+    return result
+
+
+def _format_launch_rate_result(result: Dict[str, Any]) -> str:
+    lines = [format_launch_rate(result[LAUNCH_RATE_KEY])]
+    if result.get('warnings'):
+        lines.append("Warnings:")
+        lines.extend(f"  - {w}" for w in result['warnings'])
+    return '\n'.join(lines)
+
+
+def _launch_rate_refusal(message: str) -> str:
+    """The API's refusal as the user should read it. A message about launchRate is shown as written. Any other
+    refusal (the update route re-checks the whole systemConfig that was sent back) is about a setting this command
+    did not change, and the message says so."""
+    if LAUNCH_RATE_KEY in message:
+        return message
+    return (f"The API refused another part of this workflow's systemConfig, not the launch rate, so nothing was "
+            f"changed: {message} Fix that setting first (for example with 'vamscli workflow update "
+            f"--system-config-file'), then repeat this command.")
+
+
+def _workflow_row(result: Dict[str, Any]) -> Dict[str, Any]:
+    row = _message(result)
+    return row if isinstance(row, dict) else {}
+
+
+def _system_config_with_launch_rate(current: Dict[str, Any], block: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """The workflow's systemConfig with `launchRate` set to `block` (or removed when None).
+
+    The update route replaces `systemConfig` as a whole, so every other key read a moment ago is sent
+    back unchanged; another change to the same workflow between the read and the write is overwritten.
+    """
+    system_config = dict(current.get('systemConfig') or {})
+    if block is None:
+        system_config.pop(LAUNCH_RATE_KEY, None)
+    else:
+        system_config[LAUNCH_RATE_KEY] = block
+    return system_config
+
+
+@workflow.group('launch-rate')
+def launch_rate():
+    """Show, set or clear how many runs a workflow's file-upload triggers start each minute.
+
+    A launch over a limit waits and is retried; a workflow with no limit starts every run at once.
+    System workflows are read-only through the API, so their limits come from the deployment
+    configuration.
+    """
+
+
+@launch_rate.command('show')
+@click.option('-d', '--database-id', required=True, help='Database ID containing the workflow')
+@click.option('-w', '--workflow-id', required=True, help='Workflow ID')
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+def launch_rate_show(ctx: click.Context, database_id: str, workflow_id: str, json_output: bool):
+    """Show a workflow's launch rate limits.
+
+    Example:
+        vamscli workflow launch-rate show -d my-db -w my-workflow
+    """
+    api_client = _api(ctx)
+    output_status(f"Getting launch rate of workflow '{workflow_id}'...", json_output)
+    try:
+        row = _workflow_row(api_client.get_workflow(database_id, workflow_id))
+    except WorkflowNotFoundError as e:
+        output_error(e, json_output, error_type="Workflow Not Found")
+        raise click.ClickException(str(e))
+    result = _launch_rate_result(database_id, workflow_id, _launch_rate_of(row))
+    output_result(result, json_output, cli_formatter=_format_launch_rate_result)
+    return result
+
+
+@launch_rate.command('set')
+@click.option('-d', '--database-id', required=True, help='Database ID containing the workflow')
+@click.option('-w', '--workflow-id', required=True, help='Workflow ID')
+@click.option('--per-asset', 'per_asset', type=int,
+              help='Most runs started for one asset each UTC minute (0 means unlimited)')
+@click.option('--per-workflow', 'per_workflow', type=int,
+              help='Most runs started for the whole workflow each UTC minute (0 means unlimited)')
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+def launch_rate_set(ctx: click.Context, database_id: str, workflow_id: str,
+                    per_asset: Optional[int], per_workflow: Optional[int], json_output: bool):
+    """Set one or both launch rate limits; a limit you do not name keeps its value.
+
+    The API checks the values (whole numbers from 0 to 6000) and its message is shown as it is
+    written. The rest of the workflow's systemConfig is sent back unchanged.
+
+    Examples:
+        vamscli workflow launch-rate set -d my-db -w my-workflow --per-asset 10 --per-workflow 120
+        vamscli workflow launch-rate set -d my-db -w my-workflow --per-workflow 0
+    """
+    if per_asset is None and per_workflow is None:
+        raise click.ClickException("Provide --per-asset, --per-workflow or both.")
+    api_client = _api(ctx)
+    output_status(f"Setting launch rate of workflow '{workflow_id}'...", json_output)
+    try:
+        current = _workflow_row(api_client.get_workflow(database_id, workflow_id))
+        block = _launch_rate_of(current)
+        if per_asset is not None:
+            block['perAssetPerMinute'] = per_asset
+        if per_workflow is not None:
+            block['perWorkflowPerMinute'] = per_workflow
+        result = api_client.update_workflow(
+            database_id, workflow_id,
+            {'systemConfig': _system_config_with_launch_rate(current, block)})
+    except WorkflowNotFoundError as e:
+        output_error(e, json_output, error_type="Workflow Not Found")
+        raise click.ClickException(str(e))
+    except InvalidWorkflowDataError as e:
+        message = _launch_rate_refusal(str(e))
+        output_error(InvalidWorkflowDataError(message), json_output, error_type="Invalid Launch Rate")
+        raise click.ClickException(message)
+    row = _workflow_row(result)
+    shown = _launch_rate_result(database_id, workflow_id, _launch_rate_of(row) or block, row)
+    output_result(shown, json_output, success_message="✓ Launch rate set.",
+                  cli_formatter=_format_launch_rate_result)
+    return shown
+
+
+@launch_rate.command('clear')
+@click.option('-d', '--database-id', required=True, help='Database ID containing the workflow')
+@click.option('-w', '--workflow-id', required=True, help='Workflow ID')
+@click.option('--json-output', is_flag=True, help='Output raw JSON response')
+@click.pass_context
+@requires_setup_and_auth
+def launch_rate_clear(ctx: click.Context, database_id: str, workflow_id: str, json_output: bool):
+    """Remove a workflow's launch rate limits, so its triggers start every run at once.
+
+    Example:
+        vamscli workflow launch-rate clear -d my-db -w my-workflow
+    """
+    api_client = _api(ctx)
+    output_status(f"Clearing launch rate of workflow '{workflow_id}'...", json_output)
+    try:
+        current = _workflow_row(api_client.get_workflow(database_id, workflow_id))
+        result = api_client.update_workflow(
+            database_id, workflow_id,
+            {'systemConfig': _system_config_with_launch_rate(current, None)})
+    except WorkflowNotFoundError as e:
+        output_error(e, json_output, error_type="Workflow Not Found")
+        raise click.ClickException(str(e))
+    except InvalidWorkflowDataError as e:
+        message = _launch_rate_refusal(str(e))
+        output_error(InvalidWorkflowDataError(message), json_output, error_type="Invalid Launch Rate")
+        raise click.ClickException(message)
+    row = _workflow_row(result)
+    shown = _launch_rate_result(database_id, workflow_id, _launch_rate_of(row), row)
+    output_result(shown, json_output, success_message="✓ Launch rate cleared (unlimited).",
+                  cli_formatter=_format_launch_rate_result)
+    return shown
 
 
 # ---------------------------------------------------------------------------
