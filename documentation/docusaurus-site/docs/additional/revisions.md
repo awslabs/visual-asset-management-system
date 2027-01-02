@@ -73,6 +73,7 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 -   **Dependency security update: docutils in the SYSTEM GenAI metadata Blender image** — `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python and resolves two security advisories (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing that Blender or the pipeline runs imports it. (issue #3099)
 -   **Dependency security update: domutils in the VNTANA viewer build and parse5 in the web test tooling** — `domutils` 4.1.2 (with `dom-serializer` 3.2.0 and `entities` 9.0.0) and `parse5` 8.1.1, each forced with an npm `overrides` entry, resolve seven security advisories (GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp, GHSA-67qx-9g9r-35qr, GHSA-wp8c-jm64-5g84). The VNTANA viewer bundle is unchanged. (issue #3024, issue #2994)
+-   **Dependency security update: certifi in the Isaac Lab training image** — `certifi` 2026.11.20 replaces the 2026.7.22 that the NVIDIA base image ships, so the training job's AWS calls no longer trust the emSign root certificates whose intermediate keys were compromised (GHSA-6q48-6c7w-9gw2). It is the one package the image moves away from the base image's version; the pipeline is off by default. (PR #3375)
 
 **Known issues:**
 
