@@ -42,17 +42,39 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Major changes:**
 
+-   Behavior changes to review before upgrading:
+    -   Deployments with the SYSTEM GenAI metadata pipeline and an alarm or report on its FAILED executions: a file for which none of the model's three replies holds a usable JSON answer is reported skipped (`skipped: no usable model reply`) instead of recorded FAILED with `BedrockModelError`; a run in which a throttle used up one of the three attempts and the other replies were unusable is still recorded FAILED, with `BedrockThrottled`. (issue #3091)
+    -   Scripts that run `vamscli industry engineering bom bomassemble`: a part whose GLB cannot be combined is left out with a warning, and a partial assembly exits with code 0 instead of 1; `--json-output` lists each left-out part under `skipped_parts`, and `--asset-create-name` creates the asset from the partial assembly. The command exits with code 1 only when no root node can be assembled. (#2915)
+
 **Breaking changes:**
 
 **Added:**
 
 **Key fixes:**
 
+-   **Large uploads into a disconnected bucket** — A large upload or a large object copy whose bucket registration was removed by a deployment while it was in flight is refused with the same not-connected message as the other upload paths, instead of completing into that registration. (issue #3018)
+-   **Cosmos 3 accepts `.mov` video inputs** — NVIDIA Cosmos 3 Video-to-Video and Control-Signal Transfer runs convert a `.mov` input to `.mp4` (stream copy, or an H.264 re-encode when the stream cannot be copied) before generation, because the Cosmos 3 framework reads only `.mp4` video and failed every such run with "Invalid vision extension: .mov"; a file that cannot be converted fails the run with a message naming its type (issue #3197).
+-   **Diagrams in dark mode** — In the documentation site's dark mode, a flowchart that is not the first diagram of its page is drawn instead of left empty, such as the diagram of how databases, buckets and assets relate in the external S3 bucket guide. (issue #3247)
+-   **Gaussian splat toolbox GPU types by Region** — The toolbox's AWS Batch compute environment lists only the GPU instance types the deployment Region offers, so splat jobs start in Regions without G6 such as `eu-west-1`, and in AWS GovCloud (US) and the AWS European Sovereign Cloud, which offer no G5. The deployment warns about each type left out. In a Region that offers none of `g5.4xlarge`, `g5.8xlarge`, `g6.4xlarge` and `g6.8xlarge`, the list stays as it is and the deployment warns that the toolbox cannot run there. (issue #3089)
+-   **GenAI metadata skips a file the model gave no usable reply for** — The SYSTEM GenAI metadata pipeline reports a file skipped, with the reason `skipped: no usable model reply` and a warning, when none of the model's three replies holds a usable JSON answer, instead of recording the execution FAILED. No generated metadata is written; the file's attributes are. The asset summary step does the same. (issue #3091)
+-   **Cosmos Transfer starts on its multi-GPU instances** — The NVIDIA Cosmos Transfer job definition no longer sets `NCCL_SOCKET_IFNAME=eth0`, which matched no network interface on the `ECS_AL2023_NVIDIA` hosts, so every Transfer job failed about 45 seconds after start with "Bootstrap : no socket interface found"; NCCL picks the host interface itself, as in the other NVIDIA Cosmos job definitions (issue #3159).
+-   **GR00T evaluation skips unused checkpoints** — A GR00T evaluation no longer downloads the intermediate `checkpoint-N` folders of a fine-tune output folder when the folder root holds the final model, which is the one it loads. They are still downloaded when the root has no `config.json`, and a `checkpointFolder` that names one of them works as before. (issue #3200)
+-   **Cosmos Transfer model cache and backup** — The NVIDIA Cosmos Transfer pipeline counts the model's `.pt` checkpoints as weights, so a run backs the downloaded model up to Amazon S3 and the next start finds it in the shared model cache, where every start reported a cache miss and every backup was skipped (issue #3258).
+-   **Cosmos 2.x pipeline ids on their pages** — The NVIDIA Cosmos Predict, Reason and Transfer pages give the registered pipeline ids, with the `nvidia-` prefix. (issue #3196)
+-   **Cosmos 3 preview thumbnail is opt-in** — The NVIDIA Cosmos 3 page says the `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3198)
+-   **Cosmos Predict v2.5 Video2World output name** — The NVIDIA Cosmos Predict page gives the name the v2.5 container writes, `{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4`. (issue #3203)
+-   **Cosmos Predict preview thumbnail is opt-in** — The NVIDIA Cosmos Predict page says the v2.5 `.previewFile.gif` thumbnail is written only when `GENERATE_PREVIEW_GIF` is `true` in the configuration body. (issue #3232)
+-   **BOM assembly** — `bomassemble` keeps usable parts when another part fails GLB combination and reports omitted parts in text warnings or JSON `skipped_parts`; a partial assembly exits with code 0, and the command exits with code 1 only when no root node can be assembled (#2915).
+
 **Other changes:**
 
+-   **Dependency security update: docutils in the SYSTEM GenAI metadata Blender image** — `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python and resolves two security advisories (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing that Blender or the pipeline runs imports it. (issue #3099)
 -   **Dependency security update: domutils in the VNTANA viewer build and parse5 in the web test tooling** — `domutils` 4.1.2 (with `dom-serializer` 3.2.0 and `entities` 9.0.0) and `parse5` 8.1.1, each forced with an npm `overrides` entry, resolve seven security advisories (GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp, GHSA-67qx-9g9r-35qr, GHSA-wp8c-jm64-5g84). The VNTANA viewer bundle is unchanged. (issue #3024, issue #2994)
 
 **Known issues:**
+
+-   The Image to 3D SAM 3D image, off by default, installs `bleach` 6.4.0, which `nbconvert` pulls in through upstream's `jupyter` pin. It has an advisory about CPU exhaustion in `bleach.linkify` with `parse_email=True` (GHSA-g75f-g53v-794x) that no `bleach` release fixes yet. No VAMS code imports `bleach`, and `nbconvert` uses only `bleach.clean`, so the image does not run the affected function. The CI dependency audit accepts the advisory, and the image moves to a fixed `bleach` release once one is published; the advisory is re-checked by 2027-02-28. (issue #1909)
+-   In a commercial Region that does not offer every GPU type a pipeline's `instanceTypes` list names (for example `eu-west-1`, which offers G5 and no G6 or G6e), AWS Batch sets that pipeline's compute environment to `INVALID` at its first job, and no job of that pipeline runs. This applies to the lists in `config.template.commercial.json` (Isaac Lab, Image to 3D, the NVIDIA Cosmos, Cosmos 3 and GR00T models) and to Isaac Lab when `instanceTypes` is not set. Workaround: set `instanceTypes` to the types the Region offers (`aws ec2 describe-instance-type-offerings --location-type region`). A later release leaves the types a Region does not offer out of a list that names at least one type the Region offers. (issue #3089)
 
 ### 2.7.1
 

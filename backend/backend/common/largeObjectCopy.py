@@ -29,6 +29,7 @@ from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeSerializer
 from botocore.exceptions import ClientError
 
+from common.bucketRegistrations import BUCKET_NOT_CONNECTED_MESSAGE
 from common.resourceNames import ResourceParamKey
 from common.s3MetadataKeys import VAMS_COPY_UPLOAD_TOKEN_METADATA_KEY, is_own_upload_object  # noqa: F401
 from common.s3MetadataKeys import encode_metadata
@@ -96,9 +97,13 @@ REASON_CANCELLED = "The copy was cancelled."
 REASON_COPY_FAILED = "The copy did not complete."
 REASON_START_FAILED = "Ingestion of the file could not be started."
 REASON_NOT_REPORTED = "Output ingestion did not report completion."
+# The destination asset's bucket registration is not connected (disconnected by a deployment, or a
+# run-time registration that is pending or disabled): the answer every other upload path gives.
+REASON_NOT_CONNECTED = BUCKET_NOT_CONNECTED_MESSAGE
 # Reasons that mean the file was refused, not that the copy broke. A refused copy ends its execution
 # in its own end state, so the failed-copy alarm counts only operational failures.
-REFUSAL_REASONS = (REASON_SOURCE_CHANGED, REASON_TOO_LARGE, REASON_BLOCKED, REASON_CANCELLED)
+REFUSAL_REASONS = (REASON_SOURCE_CHANGED, REASON_TOO_LARGE, REASON_BLOCKED, REASON_CANCELLED,
+                   REASON_NOT_CONNECTED)
 
 # Copy execution statuses that mean it ended outside its own states (the history quota, a stop in the
 # console or the API, a runtime error): no Fail or notify state ran, so the reconcile finalizes the job.
