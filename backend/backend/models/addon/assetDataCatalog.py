@@ -128,6 +128,12 @@ DATA_CATALOG_RUNTIME_CAP_MESSAGE = "The query exceeded the maximum runtime."
 DATA_CATALOG_QUERY_FAILED_MESSAGE = "The query failed."
 NESTED_ASSET_LOCATION_MESSAGE = (
     "This table reads a folder that another asset also holds, so it cannot be queried.")
+# A database query over one table across assets (``DATA_CATALOG_QUERY_INVALID``) where every readable asset that
+# holds the table holds it as a table that reads files in place: only extract tables join. ``reason`` tells it
+# apart from an unknown table; it names nothing the caller cannot read (the holders are the caller's own).
+TABLE_NOT_JOINABLE_REASON = "tableNotJoinable"
+TABLE_NOT_JOINABLE_MESSAGE = (
+    "This table reads files in place and cannot be queried across assets. Query it from its asset.")
 RELATIVE_FILE_KEY_EMPTY_SEGMENT_MESSAGE = "path has an empty folder name (emptySegment)"
 RELATIVE_FILE_KEY_NOT_IN_ASSET_MESSAGE = "relativeFileKey names no file in this asset"
 
@@ -1183,6 +1189,10 @@ class DataCatalogAssetSchemaResponseModel(BaseModel, extra="ignore"):
 class DataCatalogDatabaseSchemaTableModel(BaseModel, extra="ignore"):
     table: StrictStr
     columns: conlist(DataCatalogColumnModel, max_items=517)
+    # A logical table only (every entry after file_index): readable catalogued assets holding a table of the name,
+    # and True when the time budget made that count a lower bound. Absent on file_index.
+    assetCount: Optional[StrictInt] = None
+    assetCountTruncated: Optional[StrictBool] = None
 
 
 class DataCatalogDatabaseSchemaResponseModel(BaseModel, extra="ignore"):
@@ -1191,6 +1201,9 @@ class DataCatalogDatabaseSchemaResponseModel(BaseModel, extra="ignore"):
     catalogedAssetCount: StrictInt
     # True only when the cap or the time budget stopped the count (it is then a lower bound); absent otherwise.
     catalogedAssetCountTruncated: Optional[StrictBool] = None
+    # True when table discovery stopped early (time budget, the cap on readable assets, or more than 64 tables):
+    # a table held only by assets not read can be missing. Absent otherwise.
+    logicalTablesTruncated: Optional[StrictBool] = None
 
 
 class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):
@@ -1198,6 +1211,12 @@ class DataCatalogQueryStartResponseModel(BaseModel, extra="ignore"):
     status: StrictStr
     catalogStatus: Optional[StrictStr] = None
     warnings: conlist(StrictStr, max_items=MAX_WARNINGS) = Field(default_factory=list)
+    # A database query over a logical table only: how many readable assets the statement includes and how many it
+    # leaves out by reason (counts, never identities). Absent for every other query.
+    assetsIncluded: Optional[StrictInt] = None
+    # The readable assets that hold a table of the name; assetsIncluded of assetsReadable are read.
+    assetsReadable: Optional[StrictInt] = None
+    assetsExcluded: Optional[Dict[StrictStr, StrictInt]] = None
 
 
 class DataCatalogQueryScopeModel(BaseModel, extra="ignore"):

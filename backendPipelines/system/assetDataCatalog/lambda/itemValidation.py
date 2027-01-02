@@ -30,7 +30,9 @@ RESULT_KEYS = frozenset({"status", "relativeFileKey", "versionId", "mode", "file
                          "reason", "freshInvocation"})
 FILE_ROW_KEYS = frozenset({"recordKey", "relativeFileKey", "versionId", "sourceKey", "schemaHash", "contentIdentity",
                            "tableNames", "rowCounts", "sourceSize", "sourceLastModified", "sourceETag"})
-TABLE_ENTRY_KEYS = frozenset({"table", "rows", "parts"})
+TABLE_ENTRY_KEYS = frozenset({"table", "rows", "parts", "timeColumn", "timeMin", "timeMax"})
+TIME_SPAN_KEYS = ("timeColumn", "timeMin", "timeMax")
+_TIME_COLUMN = re.compile(r"^[a-z_][a-z0-9_]{0,127}\Z")
 PART_KEYS = frozenset({"key", "versionId", "bytes", "unchangedCopy"})
 HINT_KEYS = frozenset({"recordKey", "schemaHash", "sourceSize", "sourceLastModified", "sourceETag"})
 INDEX_TYPES = dict(FILE_INDEX_COLUMNS)
@@ -168,8 +170,33 @@ def _tables(entries: Any, key: str, tables: List[str], asset_root: str, run_key:
                 raise ResultInvalid("part unchangedCopy")
             clean.append({"key": record["key"], "versionId": record["versionId"],
                           "bytes": _int(record.get("bytes", 0), "part bytes"), "unchangedCopy": False})
-        out.append({"table": name, "rows": _int(entry.get("rows", 0), "tables rows"), "parts": clean})
+        clean_entry = {"table": name, "rows": _int(entry.get("rows", 0), "tables rows"), "parts": clean}
+        clean_entry.update(_time_span(entry))
+        out.append(clean_entry)
     return out
+
+
+def _time_span(entry: Dict[str, Any]) -> Dict[str, Any]:
+    """The optional time span of a table entry: all three keys or none, a column name and two integers in order."""
+    present = [key for key in TIME_SPAN_KEYS if key in entry]
+    if not present:
+        return {}
+    if len(present) != len(TIME_SPAN_KEYS):
+        raise ResultInvalid("tables time span")
+    column = entry["timeColumn"]
+    if not isinstance(column, str) or not _TIME_COLUMN.fullmatch(column):
+        raise ResultInvalid("tables time column")
+    low = _int_signed(entry["timeMin"], "tables timeMin")
+    high = _int_signed(entry["timeMax"], "tables timeMax")
+    if low > high:
+        raise ResultInvalid("tables time span")
+    return {"timeColumn": column, "timeMin": low, "timeMax": high}
+
+
+def _int_signed(value: Any, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not -MAX_INT - 1 <= value <= MAX_INT:
+        raise ResultInvalid(what)
+    return value
 
 
 def validate_result(result: Any, plan_item: Optional[Dict[str, Any]], context: Dict[str, str]) -> Dict[str, Any]:
@@ -329,7 +356,7 @@ UNDO_VALUE_TYPES = {"state": str, "lastCatalogExecutionId": str, "lastCatalogGen
                     "nextWholeAssetReason": str, "nextSince": str, "nextLaunchSentAt": str}
 _UNDO_STATES = ("enabling", "enabled")
 _TABLE_ROW_KEYS = {"recordKey", "glueTableName", "source", "location", "columnsHash", "partCount",
-                   "glueTableInput", "supersededLocations"}
+                   "glueTableInput", "supersededLocations", "timeColumn", "timeFirstNs", "timeLastNs"}
 
 
 def validate_undo_before(before: Any, asset_key: str, location_prefix: str, execution_id: str) -> None:

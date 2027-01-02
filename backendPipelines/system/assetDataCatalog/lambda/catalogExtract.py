@@ -1261,6 +1261,15 @@ def file_format(relative_key: str) -> Tuple[str, str]:
     return extension, FILE_FORMATS.get(extension, "other")
 
 
+def _time_span(writer: "PartWriter") -> Dict[str, Any]:
+    """The first and last time (ns) a table's rows of one file hold in its time column, for the commit to record on
+    the table so a query across assets can leave out a table whose rows all fall outside a time range. Nothing when
+    the table has no time column or no row carried a time."""
+    if not writer.time_column or writer.time_min is None or writer.time_max is None:
+        return {}
+    return {"timeColumn": writer.time_column, "timeMin": writer.time_min, "timeMax": writer.time_max}
+
+
 def _iso(value: Any) -> Optional[str]:
     if isinstance(value, dt.datetime):
         return value.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
@@ -1479,7 +1488,7 @@ def extract_item(s3: Any, item: Dict[str, Any], run: Dict[str, Any], stamp: Dict
             record_count = max((w.row_count for w in writers.values()), default=0)
         finished_parts = {name: writer.finish() for name, writer in writers.items()}
         written = [{"table": name, "rows": writers[name].row_count,
-                    "parts": _upload(s3, bucket, run, name, parts, stamp)}
+                    "parts": _upload(s3, bucket, run, name, parts, stamp), **_time_span(writers[name])}
                    for name, parts in finished_parts.items()]
         if kind in CONTAINER_FORMATS:
             times = (stats.start, stats.end)

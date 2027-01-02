@@ -34,7 +34,7 @@ While the add-on is on, an asset that carries the Data Catalog capability does n
 
 Each table of each catalogued asset is one table in the add-on's Glue database, named from the asset's key and the table's name, so the number of Glue tables grows with the number of assets and the number of tables each declares or infers. AWS allows 200,000 tables per Glue database. The reconcile sweep logs a warning when the database holds more than 160,000 tables. Above the quota a table's registration fails with `glueTableQuotaExceeded` in the run report, and the asset records `DataCatalogTableRegistrationFailed`.
 
-A producer that creates one asset per session (one asset for each robot run or each recording, for example) adds that session's tables each time, so it reaches the quota sooner than one that appends to a long-lived asset. Put sessions of one dataset into folders of one asset when the data is queried together, and keep the number of tables a schema declares low.
+A producer that creates one asset per session (one asset for each robot run or each recording, for example) adds that session's tables each time, so it reaches the quota sooner than one that appends to a long-lived asset. Two ways to model sessions work. Folders of one asset keep the table count low (tables grow with tables per schema, not with sessions). One asset per session is queried together with a [query across assets](user-guide.md#querying-one-table-across-assets), which names the table once and reads every readable session; the table count is then sessions times tables per session, against the 200,000-table quota. Keep the number of tables a schema declares low in both.
 
 ## Run folders
 

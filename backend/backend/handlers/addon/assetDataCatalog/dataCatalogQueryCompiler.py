@@ -51,6 +51,16 @@ MAX_CELL_CHARS = 2048
 # holds MAX_CELL_CHARS + 1 characters) from one that fits exactly, and warn (``truncated:cells``).
 SQL_CELL_CHARS = MAX_CELL_CHARS + 1
 MAX_WIDE_PROJECTIONS = 16
+# The logical-table union (database scope, a table other than ``file_index``): one SELECT per asset, glued with
+# UNION ALL inside a derived table. The count per statement is provisional until the planning-cost measurement
+# (spike S1) sets it; a statement is also cut by bytes, so the byte limit above always holds.
+MAX_UNION_BRANCHES_PER_STATEMENT = 250
+UNION_STATEMENT_OVERHEAD_BYTES = 30_000
+UNION_ASSET_COLUMN = "asset_id"
+UNION_DATABASE_COLUMN = "database_id"
+UNION_LITERAL_COLUMNS = (UNION_DATABASE_COLUMN, UNION_ASSET_COLUMN)
+# The output name of the asset-name column the results route adds to the rows of a union (never in the SQL).
+UNION_ASSET_NAME_COLUMN = "asset_name"
 CMP_OPS = {"eq": "=", "ne": "<>", "lt": "<", "le": "<=", "gt": ">", "ge": ">="}
 # ``$`` also matches before a final newline, so both patterns are only ever applied with ``fullmatch``.
 HEX32 = re.compile(r"^[0-9a-f]{32}\Z")
@@ -63,11 +73,14 @@ TABLE_CACHE_MAX_ENTRIES = 256
 
 # Function allow-list and the fixed keywords a compiled statement may hold.
 ALLOWED_FUNCTIONS = ("count", "sum", "min", "max", "avg", "approx_distinct", "contains", "element_at", "strpos",
-                     "substr", "length", "json_format", "CAST", "TRY_CAST", "to_iso8601")
+                     "substr", "length", "json_format", "CAST", "TRY_CAST", "to_iso8601", "from_utf8", "from_hex")
 ALLOWED_KEYWORDS = frozenset((
     "SELECT", "DISTINCT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "NULL", "BETWEEN", "LIKE", "ESCAPE",
     "GROUP", "BY", "ORDER", "ASC", "DESC", "NULLS", "FIRST", "LAST", "LIMIT", "AS", "TRUE", "CAST", "TRY_CAST",
-    "JSON", "BIGINT", "DOUBLE"))
+    "JSON", "BIGINT", "DOUBLE", "UNION", "ALL",
+    # The SQL type names of a union branch's casts (``_sql_type``): Hive type names become Athena DML ones.
+    "TINYINT", "SMALLINT", "INTEGER", "REAL", "DECIMAL", "VARCHAR", "BOOLEAN", "VARBINARY", "DATE", "TIMESTAMP",
+    "ARRAY", "MAP", "ROW"))
 _ALLOWED_WORDS = ALLOWED_KEYWORDS | frozenset(ALLOWED_FUNCTIONS)
 
 _INTEGER_RANGES = {
@@ -94,6 +107,17 @@ class DataCatalogScopeTooLarge(Exception):
     """The statement or the key set is above the compiler's limits (400 ``DATA_CATALOG_SCOPE_TOO_LARGE``)."""
 
 
+class DataCatalogUnionAggregateTooLarge(DataCatalogScopeTooLarge):
+    """A summary (``aggregate``) across assets that does not fit one statement: its groups would come back once per
+    statement and cannot be combined into one answer here, so it is refused with the limit and the number of readable
+    assets in the query's range (counts only), for a message that tells the caller how to narrow it."""
+
+    def __init__(self, max_assets: int, assets_in_scope: int):
+        super().__init__("a summary across assets is above the one-statement limit")
+        self.max_assets = max_assets
+        self.assets_in_scope = assets_in_scope
+
+
 class DataCatalogCompilerError(Exception):
     """A defect, not a bad request (500). Logged by ``sqlSha256``."""
 
@@ -114,6 +138,20 @@ class ColumnInfo:
 
 
 @dataclass(frozen=True)
+class UnionBranch:
+    """One asset of a logical-table union. ``asset_id`` and ``database_id`` reach the SQL only as the hex of their
+    UTF-8 bytes, so no id text is ever put in the statement. ``present`` is the set of top-level union columns
+    this asset's table holds; the others are ``NULL`` in its branch."""
+
+    asset_key: str
+    asset_id: str
+    glue_table: str
+    present: FrozenSet[str]
+    # The present columns whose own type differs from the union's (a narrower integer or float): cast in the branch.
+    widened: FrozenSet[str] = frozenset()
+
+
+@dataclass(frozen=True)
 class ResolvedTable:
     logical_name: str
     glue_database: str
@@ -122,6 +160,11 @@ class ResolvedTable:
     columns: Mapping[str, ColumnInfo]
     time_columns: FrozenSet[str]
     has_identity: bool
+    # Set only for a logical-table union (database scope): the included assets in key order, the top-level
+    # columns the derived table carries (the ones the request references) and the database id.
+    union: Optional[Tuple[UnionBranch, ...]] = None
+    union_columns: Tuple[str, ...] = ()
+    union_database_id: str = ""
 
 
 @dataclass(frozen=True)
@@ -526,6 +569,77 @@ def _numeric_literals_cast(literals: Sequence[Any]) -> Optional[str]:
     raise _invalid("literals must all be strings or all be numbers for a map value")
 
 
+def _hex_text(text: str) -> str:
+    """The hex of the UTF-8 bytes of ``text``: the only form an id takes in a statement."""
+    _require_encodable(text)
+    return text.encode("utf-8").hex()
+
+
+def _hex_expression(text: str) -> str:
+    return f"from_utf8(from_hex('{_hex_text(text)}'))"
+
+
+_SQL_SCALARS = {"tinyint": "TINYINT", "smallint": "SMALLINT", "int": "INTEGER", "bigint": "BIGINT",
+                "float": "REAL", "double": "DOUBLE", "string": "VARCHAR", "boolean": "BOOLEAN", "binary": "VARBINARY",
+                "date": "DATE", "timestamp": "TIMESTAMP"}
+
+
+def _sql_type(hive: HiveType) -> str:
+    """The Athena (Trino) SQL type of a Hive type, for a CAST in a union branch. Built from the parsed type only."""
+    if hive.kind in _SQL_SCALARS:
+        return _SQL_SCALARS[hive.kind]
+    if hive.kind == "decimal":
+        return f"DECIMAL({hive.params[0]}, {hive.params[1]})"
+    if hive.kind == "array":
+        return f"ARRAY({_sql_type(hive.children[0])})"
+    if hive.kind == "map":
+        return f"MAP({_sql_type(hive.children[0])}, {_sql_type(hive.children[1])})"
+    if hive.kind == "struct":
+        return "ROW(" + ", ".join(f"{_q(name)} {_sql_type(child)}"
+                                  for name, child in zip(hive.field_names, hive.children)) + ")"
+    raise DataCatalogCompilerError("a column type has no SQL type")
+
+
+def _union_column_text(table: ResolvedTable, branch: UnionBranch, name: str) -> str:
+    """A typed column of a branch: the column, the column cast to the union type when its own type is narrower, or
+    a NULL of the union type when the branch lacks it, so every branch of a statement has the same types (a branch
+    of bare NULLs would leave Athena an unknown type)."""
+    sql_type = _sql_type(table.columns[name].hive)
+    if name not in branch.present:
+        return f"CAST(NULL AS {sql_type}) AS {_q(name)}"
+    if name in branch.widened:
+        return f"CAST({_q(name)} AS {sql_type}) AS {_q(name)}"
+    return _q(name)
+
+
+def _union_branch_text(table: ResolvedTable, branch: UnionBranch) -> str:
+    pieces = [_union_column_text(table, branch, name) for name in table.union_columns]
+    pieces.append(f"{_hex_expression(table.union_database_id)} AS {_q(UNION_DATABASE_COLUMN)}")
+    pieces.append(f"{_hex_expression(branch.asset_id)} AS {_q(UNION_ASSET_COLUMN)}")
+    return f"SELECT {', '.join(pieces)} FROM {_q(table.glue_database)}.{_q(branch.glue_table)}"
+
+
+def _union_from_text(table: ResolvedTable, keys: Sequence[str]) -> str:
+    by_key = {branch.asset_key: branch for branch in table.union or ()}
+    return "(" + " UNION ALL ".join(_union_branch_text(table, by_key[key]) for key in keys) + ")"
+
+
+def split_union_branches(table: ResolvedTable) -> List[Tuple[str, ...]]:
+    """The keys of the union's branches cut into statements: at most ``MAX_UNION_BRANCHES_PER_STATEMENT`` branches
+    and at most ``MAX_STATEMENT_BYTES`` minus a fixed overhead of text each. Deterministic, in key order."""
+    budget = MAX_STATEMENT_BYTES - UNION_STATEMENT_OVERHEAD_BYTES
+    chunks: List[List[str]] = []
+    used = 0
+    for branch in sorted(table.union or (), key=lambda item: item.asset_key):
+        size = len(_union_branch_text(table, branch).encode("utf-8")) + len(" UNION ALL ")
+        if not chunks or len(chunks[-1]) >= MAX_UNION_BRANCHES_PER_STATEMENT or used + size > budget:
+            chunks.append([])
+            used = 0
+        chunks[-1].append(branch.asset_key)
+        used += size
+    return [tuple(chunk) for chunk in chunks]
+
+
 class _Compiler:
     def __init__(self, request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope):
         self.request = request
@@ -650,12 +764,22 @@ class _Compiler:
                 name = item.as_
             if name in self.alias_of:
                 raise _invalid(f"{where}: duplicate output name")
+            if self.table.union is not None and name in (UNION_ASSET_COLUMN, UNION_ASSET_NAME_COLUMN) and not (
+                    isinstance(item, DataCatalogColumnProjectionModel) and item.ref.path() == UNION_ASSET_COLUMN
+                    and item.ref.mapKey is None and name == UNION_ASSET_COLUMN):
+                raise _invalid(f"{where}: this output name is reserved for a query across assets")
             self.alias_of[name] = alias
             self.visible_aliases.append(alias)
             self.columns.append({"name": name, "type": type_text})
             parts.append(f"{sql} AS {_q(alias)}")
         if wide and len(request.select or []) > MAX_WIDE_PROJECTIONS:
             raise _invalid(f"at most {MAX_WIDE_PROJECTIONS} projections are allowed with a wide column")
+        if self.table.union is not None and request.mode == "rows" and UNION_ASSET_COLUMN not in self.alias_of:
+            alias = f"c{len(request.select or [])}"
+            self.alias_of[UNION_ASSET_COLUMN] = alias
+            self.visible_aliases.append(alias)
+            self.columns.append({"name": UNION_ASSET_COLUMN, "type": "string"})
+            parts.append(f"{_q(UNION_ASSET_COLUMN)} AS {_q(alias)}")
         return parts
 
     def _aggregate(self, item: DataCatalogAggregateProjectionModel, where: str) -> Tuple[str, str]:
@@ -689,7 +813,12 @@ class _Compiler:
 
     def _files_projections(self) -> List[str]:
         table = self.table
-        if table.source == "extract" and table.logical_name != FILE_INDEX_TABLE:
+        if table.union is not None:
+            if table.source != "extract" or not table.has_identity:
+                raise _invalid("a files query over a logical table needs extract tables with file identity columns")
+            identity = [(UNION_DATABASE_COLUMN, "c0"), (UNION_ASSET_COLUMN, "c1"),
+                        ("relative_key", "c2"), ("version_id", "c3")]
+        elif table.source == "extract" and table.logical_name != FILE_INDEX_TABLE:
             if not table.has_identity:
                 raise _invalid("this table has no file identity columns")
             identity = [("relative_key", "c2"), ("version_id", "c3")]
@@ -725,7 +854,9 @@ class _Compiler:
 
     def _scope_text(self, keys: Optional[Tuple[str, ...]], reuse_eligible: bool) -> str:
         scope = self.scope
-        if self.table.logical_name == FILE_INDEX_TABLE or scope.kind == "database":
+        if self.table.union is not None:
+            parts = ["TRUE"]
+        elif self.table.logical_name == FILE_INDEX_TABLE or scope.kind == "database":
             parts = [f'{_q("db_key")} = \'{scope.db_key}\'']
             if scope.kind == "asset":
                 parts.append(f'{_q("asset_key")} = \'{scope.asset_key}\'')
@@ -832,20 +963,52 @@ def _chunk_keys(scope: CompileScope) -> List[Optional[Tuple[str, ...]]]:
     return chunks
 
 
+def _check_union(table: ResolvedTable, scope: CompileScope) -> None:
+    """A union is compiled only for a database scope that names its assets, and only over branches that belong to
+    the scope and name the asset's own Glue table. Anything else is a defect, not a bad request."""
+    if table.logical_name == FILE_INDEX_TABLE or scope.kind != "database" or scope.all_assets_in_database \
+            or not scope.asset_keys:
+        raise DataCatalogCompilerError("a logical-table union needs a database scope with named assets")
+    if not table.union_database_id or not table.union:
+        raise DataCatalogCompilerError("a union holds no assets")
+    allowed = set(scope.asset_keys)
+    seen = set()
+    for branch in table.union:
+        if HEX32.fullmatch(branch.asset_key) is None or branch.asset_key not in allowed or branch.asset_key in seen:
+            raise DataCatalogCompilerError("a union branch is outside the scope")
+        if branch.glue_table != f"a_{branch.asset_key}_{table.logical_name}":
+            raise DataCatalogCompilerError("a union branch names another Glue table than the asset's")
+        if not branch.present <= set(table.union_columns) or not branch.widened <= branch.present:
+            raise DataCatalogCompilerError("a union branch holds a column the union does not")
+        seen.add(branch.asset_key)
+    if not set(table.union_columns) <= {path for path in table.columns if "." not in path}:
+        raise DataCatalogCompilerError("a union column is not on the allow-list")
+    if any(name in table.union_columns for name in UNION_LITERAL_COLUMNS):
+        raise DataCatalogCompilerError("a union column is reserved")
+
+
 def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope, *,
                   reuse_max_age_minutes: int) -> CompiledQuery:
     """Compile a validated request for one resolved table and one scope. Deterministic."""
     if request.table != table.logical_name:
         raise DataCatalogCompilerError("the request names another table than the resolved one")
-    if table.logical_name == FILE_INDEX_TABLE:
-        if table.glue_table != FILE_INDEX_TABLE:
-            raise DataCatalogCompilerError("the file index is not the expected Glue table")
+    if table.union is not None:
+        _check_union(table, scope)
+        chunk_keys = [chunk for chunk in split_union_branches(table)]
+        if not chunk_keys:
+            raise DataCatalogCompilerError("a union holds no assets")
+        if len(chunk_keys) > MAX_CHUNKS_PER_QUERY:
+            raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
     else:
-        if scope.kind != "asset":
-            raise _invalid("this table can only be queried for one asset")
-        if table.glue_table != f"a_{scope.asset_key}_{table.logical_name}":
-            raise DataCatalogCompilerError("the Glue table is not the asset's table")
-    chunk_keys = _chunk_keys(scope)
+        if table.logical_name == FILE_INDEX_TABLE:
+            if table.glue_table != FILE_INDEX_TABLE:
+                raise DataCatalogCompilerError("the file index is not the expected Glue table")
+        else:
+            if scope.kind != "asset":
+                raise _invalid("this table can only be queried for one asset")
+            if table.glue_table != f"a_{scope.asset_key}_{table.logical_name}":
+                raise DataCatalogCompilerError("the Glue table is not the asset's table")
+        chunk_keys = _chunk_keys(scope)
     if request.mode == "aggregate" and len(chunk_keys) > 1:
         raise DataCatalogScopeTooLarge("the query scope exceeds the maximum number of assets")
 
@@ -868,7 +1031,9 @@ def compile_query(request: DataCatalogQueryRequestModel, table: ResolvedTable, s
         tail += f" ORDER BY {order_by}"
     chunks: List[CompiledChunk] = []
     for index, keys in enumerate(chunk_keys):
-        text = (f'{verb} {", ".join(projections)} FROM {_q(table.glue_database)}.{_q(table.glue_table)} '
+        source = (_union_from_text(table, keys) if table.union is not None
+                  else f"{_q(table.glue_database)}.{_q(table.glue_table)}")
+        text = (f'{verb} {", ".join(projections)} FROM {source} '
                 f'WHERE ({compiler._scope_text(keys, reuse_eligible)}) AND ({predicate}){tail} '
                 f'LIMIT {request.limit}')
         if len(text.encode("utf-8")) > MAX_STATEMENT_BYTES:
@@ -1173,7 +1338,7 @@ class _Expected:
         request = self.request
         pieces: List[List[SqlToken]] = []
         if request.mode == "files":
-            fi = self.table.logical_name == FILE_INDEX_TABLE
+            fi = self.table.logical_name == FILE_INDEX_TABLE or self.table.union is not None
             if fi or (self.table.source == "extract"):
                 identity = ([("database_id", "c0"), ("asset_id", "c1")] if fi else []) + [
                     ("relative_key", "c2"), ("version_id", "c3")]
@@ -1187,6 +1352,11 @@ class _Expected:
         else:
             for index, item in enumerate(request.select or []):
                 pieces.append(self._projection(index, item))
+            if self.table.union is not None and request.mode == "rows" and UNION_ASSET_COLUMN not in self.names:
+                alias = f"c{len(request.select or [])}"
+                self.names[UNION_ASSET_COLUMN] = alias
+                self.visible.append(alias)
+                pieces.append([_ident(UNION_ASSET_COLUMN), _word("AS"), _ident(alias)])
         if self.scope.kind == "database" and request.mode != "aggregate":
             pieces.append([_ident("database_id"), _word("AS"), _ident("h0")])
             pieces.append([_ident("asset_id"), _word("AS"), _ident("h1")])
@@ -1201,7 +1371,9 @@ class _Expected:
     def _scope(self) -> List[SqlToken]:
         scope = self.scope
         tokens: List[SqlToken]
-        if self.table.logical_name == FILE_INDEX_TABLE or scope.kind == "database":
+        if self.table.union is not None:
+            tokens = [_word("TRUE")]
+        elif self.table.logical_name == FILE_INDEX_TABLE or scope.kind == "database":
             tokens = [_ident("db_key"), SqlToken("PUNCT", "="), _string(scope.db_key)]
             if scope.kind == "asset":
                 tokens += [_word("AND"), _ident("asset_key"), SqlToken("PUNCT", "="), _string(scope.asset_key)]
@@ -1314,14 +1486,44 @@ class _Expected:
             tokens.extend(piece)
         return tokens
 
+    def _source(self) -> List[SqlToken]:
+        table = self.table
+        if table.union is None:
+            return [_ident(table.glue_database), _DOT, _ident(table.glue_table)]
+        by_key = {branch.asset_key: branch for branch in table.union}
+        tokens: List[SqlToken] = [_OPEN]
+        for index, key in enumerate(self.chunk_keys or ()):
+            branch = by_key[key]
+            if index:
+                tokens += [_word("UNION"), _word("ALL")]
+            tokens.append(_word("SELECT"))
+            for name in table.union_columns:
+                type_tokens = _type_tokens(table.columns[name].hive)
+                if name not in branch.present:
+                    tokens += [_word("CAST"), _OPEN, _word("NULL"), _word("AS"), *type_tokens, _CLOSE,
+                               _word("AS"), _ident(name)]
+                elif name in branch.widened:
+                    tokens += [_word("CAST"), _OPEN, _ident(name), _word("AS"), *type_tokens, _CLOSE,
+                               _word("AS"), _ident(name)]
+                else:
+                    tokens.append(_ident(name))
+                tokens.append(_COMMA)
+            for value, name in ((table.union_database_id, UNION_DATABASE_COLUMN), (branch.asset_id, UNION_ASSET_COLUMN)):
+                tokens += [_word("from_utf8"), _OPEN, _word("from_hex"), _OPEN, _string(value.encode("utf-8").hex()),
+                           _CLOSE, _CLOSE, _word("AS"), _ident(name)]
+                if name == UNION_DATABASE_COLUMN:
+                    tokens.append(_COMMA)
+            tokens += [_word("FROM"), _ident(table.glue_database), _DOT, _ident(branch.glue_table)]
+        tokens.append(_CLOSE)
+        return tokens
+
     def tokens(self) -> Tuple[SqlToken, ...]:
         request = self.request
         out: List[SqlToken] = [_word("SELECT")]
         if request.mode == "files":
             out.append(_word("DISTINCT"))
         out += self._projections()
-        out += [_word("FROM"), _ident(self.table.glue_database), _DOT, _ident(self.table.glue_table),
-                _word("WHERE"), _OPEN, *self._scope(), _CLOSE, _word("AND"), _OPEN,
+        out += [_word("FROM"), *self._source(), _word("WHERE"), _OPEN, *self._scope(), _CLOSE, _word("AND"), _OPEN,
                 *(self._predicate(request.where, True) if request.where is not None else [_word("TRUE")]), _CLOSE]
         if request.groupBy:
             out += [_word("GROUP"), _word("BY")]
@@ -1338,6 +1540,29 @@ class _Expected:
         out += self._order()
         out += [_word("LIMIT"), _number(request.limit)]
         return tuple(out)
+
+
+_TYPE_WORDS = {"tinyint": "TINYINT", "smallint": "SMALLINT", "int": "INTEGER", "bigint": "BIGINT",
+               "float": "REAL", "double": "DOUBLE", "string": "VARCHAR", "boolean": "BOOLEAN", "binary": "VARBINARY",
+               "date": "DATE", "timestamp": "TIMESTAMP"}
+
+
+def _type_tokens(hive: HiveType) -> List[SqlToken]:
+    """The tokens of a cast type, written from the parsed type apart from ``_sql_type``."""
+    if hive.kind in _TYPE_WORDS:
+        return [_word(_TYPE_WORDS[hive.kind])]
+    if hive.kind == "decimal":
+        return [_word("DECIMAL"), _OPEN, _number(hive.params[0]), _COMMA, _number(hive.params[1]), _CLOSE]
+    if hive.kind == "array":
+        return [_word("ARRAY"), _OPEN, *_type_tokens(hive.children[0]), _CLOSE]
+    if hive.kind == "map":
+        return [_word("MAP"), _OPEN, *_type_tokens(hive.children[0]), _COMMA, *_type_tokens(hive.children[1]), _CLOSE]
+    tokens: List[SqlToken] = [_word("ROW"), _OPEN]
+    for index, (name, child) in enumerate(zip(hive.field_names, hive.children)):
+        if index:
+            tokens.append(_COMMA)
+        tokens += [_ident(name), *_type_tokens(child)]
+    return [*tokens, _CLOSE]
 
 
 def expected_chunk_tokens(request: DataCatalogQueryRequestModel, table: ResolvedTable, scope: CompileScope,
@@ -1408,6 +1633,10 @@ def verify_compiled(compiled: CompiledQuery, table: ResolvedTable, scope: Compil
     allowed_identifiers.update(compiled.aliases)
     allowed_identifiers.update((table.glue_database, table.glue_table, "db_key", "asset_key", "$path"))
     allowed_strings = {"", "\\"}
+    if table.union is not None:
+        allowed_identifiers.update(branch.glue_table for branch in table.union)
+        allowed_strings.add(table.union_database_id.encode("utf-8").hex())
+        allowed_strings.update(branch.asset_id.encode("utf-8").hex() for branch in table.union)
     if scope.generation is not None:
         allowed_strings.add(str(scope.generation))
     if len(expected_tokens) != len(compiled.chunks):
