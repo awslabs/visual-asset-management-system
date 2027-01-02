@@ -39,6 +39,7 @@ import {
     UNKNOWN_TOKEN_MAX_LENGTH,
     worstCaseValueChars,
 } from "../../lib/nestedStacks/resourceNames/resourceNameChunks";
+import { enableAssetDataCatalog } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
 import { enableEdh } from "../addon/edh/support/edhSynth";
 import {
     actionsOf,
@@ -411,6 +412,7 @@ describe("lane names reach the chunks, which all live in the root stack", () => 
 /** Every add-on on, with placeholder settings (no real credential). */
 function allAddonsOn(c: any): void {
     enableEdh(c);
+    enableAssetDataCatalog(c);
     c.app.addons.usePhysnaSync.enabled = true;
     c.app.addons.usePhysnaSync.tenantId = "11111111-2222-3333-4444-555555555555";
     c.app.addons.useGarnetFramework.enabled = true;
@@ -647,13 +649,14 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
 
     test("commercial template, add-ons off", () => {
         const s = synthFor("commercial", false);
+        // No add-on ships on in the commercial template, so every chunk is a core chunk.
         expect(layout(s)).toEqual({
             chunks: 7,
             names: 86,
             perSource: { core: 7 },
             stacks: ["root"],
         });
-        // The six late core names fill the last core chunk's spare room: no chunk is added.
+        // The six late core names fill the last core chunk's spare room.
         expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 15]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
@@ -676,16 +679,19 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
     test("commercial template, every add-on on", () => {
         const s = synthFor("commercial", true);
         expect(layout(s)).toEqual({
-            chunks: 8,
-            names: 88,
-            perSource: { core: 7, addon: 1 },
+            chunks: 9,
+            names: 89,
+            perSource: { core: 7, addon: 2 },
             stacks: ["root"],
         });
-        // The add-on's names are packed after the core's, late core names included, in a chunk of
-        // their own.
+        // Each add-on stack's names are packed after the core's, late core names included, in a chunk
+        // of its own, in the order the stacks first published: EDH, then the Asset Data Catalog.
         const edhKeys = Object.values(ADDON_RESOURCE_PARAM_KEYS.dynamoTables);
         const edhChunks = chunksOf(s).filter((c) => edhKeys.some((k) => k in c.parsed.m));
         expect(edhChunks.map((c) => c.index)).toEqual([7]);
+        const catalogKeys = Object.values(ADDON_RESOURCE_PARAM_KEYS.s3Buckets);
+        const catalogChunks = chunksOf(s).filter((c) => catalogKeys.some((k) => k in c.parsed.m));
+        expect(catalogChunks.map((c) => c.index)).toEqual([8]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk, the core ones included, waits for the add-on stack as well.
         for (const chunk of chunksOf(s)) {
@@ -751,7 +757,7 @@ describe("turning the add-ons on keeps every chunk on the same root-stack resour
             if (offIds.has(index)) expect({ index, id }).toEqual({ index, id: offIds.get(index) });
         }
         // The core chunks keep their contents too: only the add-on's chunk is new.
-        for (const chunk of off) {
+        for (const chunk of off.filter((c) => sourceOf(c) === "core")) {
             expect(Object.keys(on[chunk.index].parsed.m)).toEqual(Object.keys(chunk.parsed.m));
         }
     });

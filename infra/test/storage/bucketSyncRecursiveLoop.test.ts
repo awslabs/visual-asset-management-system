@@ -31,6 +31,7 @@
 
 import * as Config from "../../config/config";
 import { Resource, SynthResult, synthTemplate, TemplateName } from "../support/templateSynth";
+import { assetDataCatalogSynth } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
 
 const TEMPLATES: TemplateName[] = ["commercial", "govcloud", "eusovereign"];
 
@@ -43,8 +44,20 @@ const LAUNCHER_HANDLER = "handlers.osVectorSearch.systemWorkflowLauncher.lambda_
 const VECTOR_SELF_CONTINUING_HANDLERS = [REINDEXER_HANDLER, INDEXER_HANDLER, LAUNCHER_HANDLER];
 const COMPLIANCE_TRIGGER_HANDLER = "handlers.compliance.complianceTrigger.lambda_handler";
 const COMPLIANCE_JOBS_HANDLER = "handlers.compliance.complianceJobs.lambda_handler";
+// The Asset Data Catalog add-on is off in every shipped template; the recursive-loop cell below turns it
+// on so its functions are checked. Its launcher re-sends to its own
+// queue and its sweep invokes itself, so both opt out where the partition has detection; the add-on's
+// own test (assetDataCatalogStackFunctions.test.ts) pins which functions do and which do not.
+const ADDON_SELF_CONTINUING_HANDLERS = [
+    "handlers.addon.assetDataCatalog.catalogLauncher.lambda_handler",
+    "handlers.addon.assetDataCatalog.assetDataCatalogReconcileSweep.lambda_handler",
+];
 /** The functions that opt out of recursive-loop detection where the partition has it. */
-const OPTED_OUT = new Set([COMPLIANCE_JOBS_HANDLER, ...VECTOR_SELF_CONTINUING_HANDLERS]);
+const OPTED_OUT = new Set([
+    COMPLIANCE_JOBS_HANDLER,
+    ...VECTOR_SELF_CONTINUING_HANDLERS,
+    ...ADDON_SELF_CONTINUING_HANDLERS,
+]);
 
 /** An opted-out function's `RecursiveLoop` per template: `Allow` where the partition has detection. */
 const EXPECTED_RECURSIVE_LOOP: Record<TemplateName, "Allow" | undefined> = {
@@ -153,7 +166,7 @@ describe.each(TEMPLATES)("%s: bucket-sync recursive-loop setting", (templateName
     let synth: SynthResult;
 
     beforeAll(() => {
-        synth = synthTemplate(templateName);
+        synth = assetDataCatalogSynth(templateName);
     });
 
     test("both bucket-sync directions emit functions", () => {
@@ -254,6 +267,8 @@ describe.each(TEMPLATES)("%s: bucket-sync and indexer DLQ alarms", (templateName
             // The bucket-sync rejected-record queue's alarm is pinned in
             // bucketSyncRejectedQueueAndIndexMarker.test.ts.
             .filter((q) => !q.logicalId.startsWith("bucketSyncRejectedQueue"))
+            // The add-on's own dead-letter queue alarms are pinned in assetDataCatalogStackFunctions.test.ts.
+            .filter((q) => !q.logicalId.startsWith("AssetDataCatalog"))
             .filter((q) => alarmsFor(q).length > 0)
             .map((q) => q.logicalId);
         expect(others).toEqual([]);

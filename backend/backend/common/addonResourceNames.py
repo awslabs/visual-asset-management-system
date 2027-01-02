@@ -23,3 +23,5 @@ class AddonResourceKeys:
     EDH_AMI_RECIPE_STORAGE_TABLE = ResourceParamKey("addon/dynamoTables/edhAmiRecipeStorage", ("EDH_AMI_RECIPE_STORAGE_TABLE_NAME",))
     # Miris Spatial Streaming: per-view viewer key records
     MIRIS_VIEWER_KEY_STORAGE_TABLE = ResourceParamKey("addon/dynamoTables/mirisViewerKeyStorage", ("MIRIS_VIEWER_KEY_STORAGE_TABLE_NAME",))
+    # Asset Data Catalog: the query results bucket
+    ASSET_DATA_CATALOG_QUERY_RESULTS_BUCKET = ResourceParamKey("addon/s3Buckets/assetDataCatalogQueryResults", ("ASSET_DATA_CATALOG_QUERY_RESULTS_BUCKET_NAME",))

@@ -244,6 +244,18 @@ _alcv_module = _s3mk_importlib_util.module_from_spec(_alcv_spec)
 _alcv_spec.loader.exec_module(_alcv_module)
 sys.modules['common.assetLocationConversion'] = _alcv_module
 sys.modules['common'].assetLocationConversion = _alcv_module
+# catalogPaths composes the key of an asset's catalog folder and the asset-relative path of an object key from
+# the asset's row and its registration (pure; it imports common.assetLocations and common.fileAttribution,
+# registered above), so load the REAL module by path. test_catalog_layout_root_agreement.py imports
+# it at module level, before the autouse fixture of backend/conftest.py runs.
+_cpt_spec = _s3mk_importlib_util.spec_from_file_location(
+    'common.catalogPaths',
+    os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', 'catalogPaths.py')
+)
+_cpt_module = _s3mk_importlib_util.module_from_spec(_cpt_spec)
+_cpt_spec.loader.exec_module(_cpt_module)
+sys.modules['common.catalogPaths'] = _cpt_module
+sys.modules['common'].catalogPaths = _cpt_module
 # vamsObjectTags writes the two VAMS object tags through the S3 client its caller passes and builds no
 # client of its own, so load the REAL module by path.
 _vot_spec = _s3mk_importlib_util.spec_from_file_location(
@@ -507,7 +519,10 @@ sys.modules['common.dynamodb'].ARCHIVED_ASSET_DATABASE_SUFFIX = \
 # rather than a MagicMock (same approach as s3MetadataKeys above). The route type module, the add-on
 # feature switches (common/addonFeatures.py, which the add-on route list and apiRoutes import; it reads
 # its environment variable on each call) and the add-on route list are loaded first, for the same reason.
-for _apir_dep in ('apiRouteTypes', 'addonFeatures', 'addonApiRoutes'):
+# The add-on scoped listing table (common/addonScopedListingChecks.py, route constants only) follows: the
+# real handlers/auth/routes.py imports it through common/auth/scopedListingChecks.py when the stand-in
+# above first loads it, and a load that fails there leaves the route tests reading the mock.
+for _apir_dep in ('apiRouteTypes', 'addonFeatures', 'addonApiRoutes', 'addonScopedListingChecks'):
     _apir_dep_spec = _s3mk_importlib_util.spec_from_file_location(
         f'common.{_apir_dep}',
         os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', f'{_apir_dep}.py')
@@ -709,8 +724,9 @@ sys.modules['common.addonResourceNames'] = _addon_rn_module
 # s3EventBridge (stdlib only: the EventBridge S3 event in the S3 notification record shape) and
 # runtimeBucketEvents (pure data and helpers over assetLocations and resourceNames, registered above) are
 # imported by bucket sync, the bucket routes and the rules reconcile at load; register the REAL modules.
-# bucketAccessPolicy (stdlib and assetLocations: the generated access of a run-time bucket) likewise.
-for _name in ('s3EventBridge', 'runtimeBucketEvents', 'bucketAccessPolicy'):
+# bucketAccessPolicy (stdlib and assetLocations: the generated access of a run-time bucket) likewise, after
+# its add-on lane addonBucketAccess (stdlib only).
+for _name in ('s3EventBridge', 'runtimeBucketEvents', 'addonBucketAccess', 'bucketAccessPolicy'):
     _rbe_spec = _s3mk_importlib_util.spec_from_file_location(
         'common.' + _name,
         os.path.join(os.path.dirname(os.path.dirname(__file__)), 'backend', 'common', _name + '.py')

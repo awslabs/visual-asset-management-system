@@ -107,7 +107,7 @@ A database decides which [asset capabilities](assets.md#asset-capabilities) its 
 How the lists start:
 
 -   A database created through the API, the web application, VamsCLI or by bucket sync (a folder named after a database that does not exist yet) allows the capabilities that are available in the deployment, are set to be allowed on new databases and suit the database's default bucket. A capability that does not suit the bucket (for example a bucket in another Region, or without S3 versioning, depending on the capability) is left out without an error. A request can name its own lists instead, and a named list is checked as written.
--   The default list starts empty, so a new asset gets no capability on its own until an administrator chooses one.
+-   The default list starts empty, so a new asset gets no capability on its own until an administrator chooses one. Once the default list holds a capability, every new asset in the database that does not name its own list gets it, including an asset that bucket sync creates for a new folder written straight to the bucket; with an empty default list those assets get none.
 -   A database that exists when a deployment is upgraded, and a database created while a capability was not available, keep two empty lists. Turning a capability on later never rewrites a database; an administrator edits it.
 
 Changing the lists:

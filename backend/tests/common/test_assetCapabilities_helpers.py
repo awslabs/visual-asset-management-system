@@ -309,6 +309,7 @@ class TestSecureConfig:
         assert set(entries[ALPHA]) == {"id", "kind", "label", "description", "filesConsidered", "produces",
                                        "removalEffect", "available"}
 
-    def test_an_empty_registry_lists_nothing(self):
+    def test_an_empty_registry_lists_nothing(self, monkeypatch):
+        install(monkeypatch, registry=[], available=())
         assert secure_config_entries() == []
         assert capability_by_id("anything") is None

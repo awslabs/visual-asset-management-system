@@ -192,10 +192,10 @@ class TestShippedTemplates:
         assert enforcer.enforce(_bucket(name="anything", region="", source="runtime"), "GET") is True
         assert enforcer.enforce(_bucket(), "POST") is False
 
-    def test_twelve_templates_are_covered_and_only_the_overlay_is_an_exception(self):
-        assert len(shipped_constraints.template_names()) == 12
+    def test_fourteen_templates_are_covered_and_only_the_overlay_is_an_exception(self):
+        assert len(shipped_constraints.template_names()) == 14
         assert OVERLAY_TEMPLATE in shipped_constraints.template_names()
-        assert len(ROLE_TEMPLATES) == 11
+        assert len(ROLE_TEMPLATES) == 13
 
     def test_the_overlay_template_grants_no_bucket(self, build_enforcer):
         document = json.loads((TEMPLATES_DIR / OVERLAY_TEMPLATE).read_text(encoding="utf-8"))

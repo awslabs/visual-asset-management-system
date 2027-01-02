@@ -16,6 +16,7 @@ section below, and ``ADDON_ROUTES`` lists every one of them.
 
 from typing import Tuple
 
+from common.addonFeatures import ADDON_FEATURE_ASSET_DATA_CATALOG as _ASSET_DATA_CATALOG
 from common.addonFeatures import ADDON_FEATURE_EDH_AMI_RECIPES as _EDH_AMI_RECIPES
 from common.addonFeatures import ADDON_FEATURE_EDH_CONTAINERS as _EDH_CONTAINERS
 from common.addonFeatures import ADDON_FEATURE_EDH_WORKSTATIONS as _EDH
@@ -148,6 +149,45 @@ MIRIS_ROUTES: Tuple[ApiRoute, ...] = (
 )
 
 # ---------------------------------------------------------------------------
+# Asset Data Catalog
+# ---------------------------------------------------------------------------
+API_ADDON_DATA_CATALOG_ASSET_STATUS = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/status", (GET,), "addons",
+    addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_ASSET_SCHEMA = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/schema", (GET,), "addons",
+    addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_ASSET_REPROCESS = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/reprocess", (POST,), "addons",
+    addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_ASSET_QUERIES = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/assets/{assetId}/queries", (POST,), "addons",
+    addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_DATABASE_SCHEMA = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/schema", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_DATABASE_QUERIES = ApiRoute(
+    "/addon/data-catalog/database/{databaseId}/queries", (POST,), "addons", addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_QUERY = ApiRoute(
+    "/addon/data-catalog/queries/{queryId}", (GET, DELETE), "addons", addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_QUERY_RESULTS = ApiRoute(
+    "/addon/data-catalog/queries/{queryId}/results", (GET,), "addons", addon_feature=_ASSET_DATA_CATALOG)
+API_ADDON_DATA_CATALOG_QUERY_RESOLVE = ApiRoute(
+    "/addon/data-catalog/queries/{queryId}/resolve", (POST,), "addons", addon_feature=_ASSET_DATA_CATALOG)
+
+ADDON_ASSET_DATA_CATALOG_ROUTES: Tuple[ApiRoute, ...] = (
+    API_ADDON_DATA_CATALOG_ASSET_STATUS,
+    API_ADDON_DATA_CATALOG_ASSET_SCHEMA,
+    API_ADDON_DATA_CATALOG_ASSET_REPROCESS,
+    API_ADDON_DATA_CATALOG_ASSET_QUERIES,
+    API_ADDON_DATA_CATALOG_DATABASE_SCHEMA,
+    API_ADDON_DATA_CATALOG_DATABASE_QUERIES,
+    API_ADDON_DATA_CATALOG_QUERY,
+    API_ADDON_DATA_CATALOG_QUERY_RESULTS,
+    API_ADDON_DATA_CATALOG_QUERY_RESOLVE,
+)
+
+# ---------------------------------------------------------------------------
 # Every add-on route
 # ---------------------------------------------------------------------------
-ADDON_ROUTES: Tuple[ApiRoute, ...] = (API_ADDON_PHYSNA_VIEWER, *EDH_ROUTES, *MIRIS_ROUTES)
+ADDON_ROUTES: Tuple[ApiRoute, ...] = (
+    API_ADDON_PHYSNA_VIEWER, *EDH_ROUTES, *MIRIS_ROUTES, *ADDON_ASSET_DATA_CATALOG_ROUTES)

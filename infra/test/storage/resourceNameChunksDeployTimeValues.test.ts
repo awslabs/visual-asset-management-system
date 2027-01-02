@@ -97,6 +97,7 @@ interface Cell {
 }
 
 const everyLateKey = LATE_KEYS;
+// No add-on ships on, so AddonBuilder is not read from in a commercial cell.
 const DEFAULT_READ = [
     "ApiBuilder2",
     "LocationService",

@@ -7,6 +7,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as cxapi from "aws-cdk-lib/cx-api";
 import { expectAbsent, synthTemplate, SynthResult, TemplateName } from "../support/templateSynth";
+import { enableAssetDataCatalog } from "../addon/assetDataCatalog/support/assetDataCatalogSynth";
+import { enableRouteContributingAddons } from "../addon/support/addonTestHooks";
 
 /**
  * Grounds the numbers the API-stack-split rationale states in the synthesized templates rather than
@@ -85,6 +87,8 @@ const WORST_CASE_CELLS: WorstCaseCell[] = [
             c.app.useGlobalVpc.enabled = true;
             c.app.useGlobalVpc.useForAllLambdas = true;
             c.app.pipelines.useZipDownloads.enabled = true;
+            // The worst case includes the Asset Data Catalog add-on, which the shipped config leaves off.
+            enableAssetDataCatalog(c);
         },
     },
     {
@@ -292,6 +296,14 @@ describe("API stack split — the ceilings the rationale names", () => {
             );
         }
     );
+
+    test("the REST API path tree is within the quota with every route-contributing add-on on", () => {
+        const s = synthTemplate("commercial", {
+            mutate: enableRouteContributingAddons,
+            mutateKey: "routeContributingAddons",
+        });
+        expect(restApiPathNodes(s)).toBeLessThan(APIGW_RESOURCES_PER_REST_API);
+    });
 
     test("one REST API materializes the routes of both API stacks", () => {
         // Grounds the documented claim that splitting the CDK stacks does NOT relieve the API

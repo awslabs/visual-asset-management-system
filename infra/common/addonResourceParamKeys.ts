@@ -19,4 +19,8 @@ export const ADDON_RESOURCE_PARAM_KEYS: Record<string, Record<string, string>> =
         // Miris Spatial Streaming: per-view viewer key records
         mirisViewerKeyStorage: "addon/dynamoTables/mirisViewerKeyStorage",
     },
+    s3Buckets: {
+        // Asset Data Catalog: the Athena query results bucket
+        assetDataCatalogQueryResults: "addon/s3Buckets/assetDataCatalogQueryResults",
+    },
 };

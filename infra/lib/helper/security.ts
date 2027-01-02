@@ -20,6 +20,7 @@ import { readFileSync, rmSync } from "fs";
 import { join } from "path";
 import { INDEX_HTML_INLINE_SCRIPT_HASHES } from "./cspInlineScriptHashes";
 import { addonCspSources } from "../nestedStacks/addon/addonCsp";
+import { addonTagsOfGrantMode } from "../../common/addonRuntimeBucketAccess";
 
 /**
  * Interface for additional CSP configuration
@@ -1383,6 +1384,8 @@ export type RuntimeBucketAccess = "read" | "readWrite";
 interface RuntimeBucketAccessState {
     enabled: boolean;
     roles: Map<iam.IRole, RuntimeBucketAccess>;
+    /** The add-on lane tags (`tagRuntimeBucketAddonAccess`) of each role: tag key to value. */
+    addonTags: Map<iam.IRole, Record<string, string>>;
 }
 const runtimeBucketAccessByApp = new WeakMap<IConstruct, RuntimeBucketAccessState>();
 
@@ -1390,7 +1393,7 @@ function runtimeBucketAccessState(scope: IConstruct): RuntimeBucketAccessState {
     const root = scope.node.root;
     let state = runtimeBucketAccessByApp.get(root);
     if (!state) {
-        state = { enabled: false, roles: new Map() };
+        state = { enabled: false, roles: new Map(), addonTags: new Map() };
         runtimeBucketAccessByApp.set(root, state);
     }
     return state;
@@ -1441,20 +1444,241 @@ export function tagRuntimeBucketAccess(
 }
 
 /**
+ * Tags a role with the principal tag of an add-on's contribution to the access of run-time buckets
+ * (`common/addonRuntimeBucketAccess.ts`): the contribution's key and one of the values its statements admit.
+ * The add-on calls it beside its own grants. A no-op when app.assetBuckets.runtimeRegistration is off. The role
+ * is tagged in the bundle for pre-created roles like the core tags (`runtimeBucketAccessTagsOf`). It does not
+ * add the core read or write tag: call `tagRuntimeBucketAccess` for those.
+ */
+export function tagRuntimeBucketAddonAccess(
+    role: iam.IRole | undefined,
+    tagKey: string,
+    tagValue: string,
+    config?: Config.ConfigPublic
+): void {
+    if (!role) {
+        return;
+    }
+    if (
+        !/^vams:[A-Za-z][A-Za-z0-9]{1,63}$/.test(tagKey) ||
+        tagKey === "vams:stackname" ||
+        tagKey === RUNTIME_BUCKET_READ_TAG_KEY ||
+        tagKey === RUNTIME_BUCKET_WRITE_TAG_KEY ||
+        !/^[a-z0-9][a-z0-9-]{0,31}$/.test(tagValue)
+    ) {
+        throw new Error(`${tagKey}=${tagValue} is not an add-on run-time bucket access tag`);
+    }
+    const state = runtimeBucketAccessState(role);
+    const enabled = config ? Config.isRuntimeBucketsEnabled(config) : state.enabled;
+    if (!enabled) {
+        return;
+    }
+    Tags.of(role).add(tagKey, tagValue);
+    state.addonTags.set(role, { ...(state.addonTags.get(role) ?? {}), [tagKey]: tagValue });
+}
+
+/**
  * The access tags `tagRuntimeBucketAccess` gave a role of this app, by the role's construct path: what the
  * IAM role bundle lists for a pre-created role. Empty with the switch off.
  */
 export function runtimeBucketAccessTagsOf(scope: IConstruct): Map<string, Record<string, string>> {
     const out = new Map<string, Record<string, string>>();
-    for (const [role, access] of runtimeBucketAccessState(scope).roles) {
+    const state = runtimeBucketAccessState(scope);
+    for (const [role, access] of state.roles) {
         out.set(role.node.path, {
             [RUNTIME_BUCKET_READ_TAG_KEY]: RUNTIME_BUCKET_ACCESS_TAG_VALUE,
             ...(access === "readWrite"
                 ? { [RUNTIME_BUCKET_WRITE_TAG_KEY]: RUNTIME_BUCKET_ACCESS_TAG_VALUE }
                 : {}),
+            ...(state.addonTags.get(role) ?? {}),
         });
     }
+    for (const [role, tags] of state.addonTags) {
+        if (!state.roles.has(role)) out.set(role.node.path, { ...tags });
+    }
     return out;
+}
+
+/**
+ * The three ways a role reaches the asset buckets' files for catalog work (`grantCatalogAccessToAllAssetBuckets`).
+ *
+ * - `queryRead`: reads the current objects (an Athena query reads S3 as the calling role).
+ * - `catalogWrite`: reads, lists versions, checks a bucket's versioning and default encryption, and writes and
+ *   deletes versions at any key under the registration's base prefix that has a `.vams-catalog/` folder segment (the handlers confine them to each asset's own folder).
+ * - `subscriberRead`: reads, and lists versions anywhere in the bucket (current truth lists any file key).
+ */
+export type CatalogBucketAccessMode = "queryRead" | "catalogWrite" | "subscriberRead";
+
+/**
+ * Reason for the object-ARN wildcard of `queryRead` and `subscriberRead`.
+ *
+ * The bucket ARNs are enumerated from the deployment's asset bucket records, so a bucket is named in full: the
+ * wildcard is the key part Amazon S3 requires to cover the objects of one named bucket, and a bucket in another
+ * Region (which Athena and Glue cannot read in place) is never named.
+ */
+export const CATALOG_ACCESS_READ_NAG_REASON =
+    "Object ARNs of the named same-Region asset buckets: the read covers their asset files, which Amazon S3 expresses only as a bucket ARN plus a key wildcard.";
+
+/**
+ * Reason for the object-ARN wildcards of `catalogWrite`.
+ *
+ * Reads cover the asset files as above. Writes and version deletes use one pattern per registration: the
+ * bucket ARN, the registration's base prefix, then `*`, `/.vams-catalog/` and `*`. IAM `*` spans `/`, so the
+ * pattern reaches any key under that base prefix that has a `.vams-catalog/` folder segment: the `.vams-catalog/` folder
+ * of every asset the registration holds whatever its layout, and also a folder with that name deeper inside
+ * an asset or inside another folder of the prefix. The grant cannot name each asset's own root (it differs
+ * per row); the handlers confine every write and version delete to the asset's own catalog folder through
+ * `catalogPaths.catalog_key`, which also refuses a key held by a nested asset.
+ */
+export const CATALOG_ACCESS_WRITE_NAG_REASON =
+    "Object ARNs of the named same-Region asset buckets: reads cover their asset files, and writes and version deletes reach any key under the registration's base prefix that has a .vams-catalog/ folder segment, which the handlers confine to each asset's own catalog folder.";
+
+/**
+ * The asset bucket records a catalog role may be granted on: those in the deployment Region (the record's
+ * `region` is unset, or equal to `deploymentRegion`). Athena and Glue read a Location in the deployment Region,
+ * so a bucket in another Region is not catalogued and no statement names it.
+ */
+export function catalogEligibleAssetBucketRecords(
+    deploymentRegion: string
+): s3AssetBuckets.S3AssetBucketRecord[] {
+    return s3AssetBuckets
+        .getS3AssetBucketRecords()
+        .filter((record) => !record.region || record.region === deploymentRegion);
+}
+
+/** A registration's base prefix as an object-key prefix: no leading slash, a trailing slash, `""` for the root. */
+function catalogBasePrefix(prefix: string | undefined): string {
+    const trimmed = (prefix ?? "").replace(/^\/+|\/+$/g, "");
+    return trimmed ? `${trimmed}/` : "";
+}
+
+/**
+ * Grants a role the explicit S3 and KMS actions one catalog mode needs on every eligible asset bucket
+ * (`catalogEligibleAssetBucketRecords`). Names no feature: the callers decide which role gets which mode.
+ *
+ * | mode | objects | bucket | writes (`<base prefix>*` + `/.vams-catalog/*`) | external keys |
+ * | --- | --- | --- | --- | --- |
+ * | queryRead | GetObject, GetObjectVersion | ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
+ * | catalogWrite | GetObject, GetObjectVersion | ListBucket, GetBucketLocation, GetBucketVersioning, GetEncryptionConfiguration, ListBucketVersions | PutObject, PutObjectAcl, DeleteObjectVersion, AbortMultipartUpload | Decrypt, GenerateDataKey*, DescribeKey |
+ * | subscriberRead | GetObject, GetObjectVersion | ListBucketVersions, ListBucket, GetBucketLocation | none | Decrypt, DescribeKey |
+ *
+ * `s3:ListBucketVersions` is granted on the bucket ARN with no prefix condition, as `ListObjectVersions` is
+ * authorized on the bucket. The key statements name the key of the eligible records only
+ * (`kmsKeyArn || registrationKmsKeyArn`); the shared key of a VAMS-created bucket stays with each consumer's
+ * own KMS grant. The IAM5 entry for the object wildcards is written with `addIamNagSuppressions` when the
+ * grantee is a construct, with `nagReason` or the mode's default reason.
+ */
+export function grantCatalogAccessToAllAssetBuckets(
+    grantee: iam.IGrantable,
+    mode: CatalogBucketAccessMode,
+    deploymentRegion: string,
+    nagReason?: string
+): void {
+    const records = catalogEligibleAssetBucketRecords(deploymentRegion);
+    if (records.length === 0) {
+        return;
+    }
+    // The run-time bucket access tag (#1735): an add-on role reads only, so a catalog role carries the read tag
+    // whatever its mode; a run-time bucket's policy does not admit it to write. No-op with the switch off.
+    const granteeRole =
+        grantee.grantPrincipal instanceof iam.Role
+            ? grantee.grantPrincipal
+            : (grantee as { role?: iam.IRole }).role;
+    tagRuntimeBucketAccess(granteeRole, "read");
+    // A mode that writes also carries the tag its add-on contribution gives it (#3315, the add-on lane of
+    // common/addonRuntimeBucketAccess.ts): the bucket policy the administrator applies admits it to write the
+    // add-on's own folders only. A read-only mode has no entry, so it gets no such tag.
+    for (const { tagKey, tagValue } of addonTagsOfGrantMode(mode)) {
+        tagRuntimeBucketAddonAccess(granteeRole, tagKey, tagValue);
+    }
+    const write = mode === "catalogWrite";
+    const listVersions = mode !== "queryRead";
+    const bucketActions = ["s3:ListBucket", "s3:GetBucketLocation"];
+    if (listVersions) bucketActions.push("s3:ListBucketVersions");
+    if (write) bucketActions.push("s3:GetBucketVersioning", "s3:GetEncryptionConfiguration");
+
+    const principal = grantee.grantPrincipal;
+    principal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: bucketActions,
+            resources: records.map((record) => record.bucket.bucketArn),
+        })
+    );
+    principal.addToPrincipalPolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["s3:GetObject", "s3:GetObjectVersion"],
+            resources: records.map((record) => record.bucket.arnForObjects("*")),
+        })
+    );
+    if (write) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                // PutObjectAcl: VAMS sets the bucket-owner-full-control ACL on every asset bucket write.
+                // AbortMultipartUpload: a failed multipart write must be able to remove its own parts.
+                // Scoped to the registration's base prefix (the bucket root when it has none).
+                actions: [
+                    "s3:PutObject",
+                    "s3:PutObjectAcl",
+                    "s3:DeleteObjectVersion",
+                    "s3:AbortMultipartUpload",
+                ],
+                resources: records.map((record) =>
+                    record.bucket.arnForObjects(
+                        `${catalogBasePrefix(record.prefix)}*/.vams-catalog/*`
+                    )
+                ),
+            })
+        );
+    }
+
+    const keyArns = Array.from(
+        new Set(
+            records
+                .map((record) => record.kmsKeyArn || record.registrationKmsKeyArn)
+                .filter((keyArn): keyArn is string => !!keyArn)
+        )
+    );
+    if (keyArns.length > 0) {
+        principal.addToPrincipalPolicy(
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: write
+                    ? ["kms:Decrypt", "kms:GenerateDataKey*", "kms:DescribeKey"]
+                    : ["kms:Decrypt", "kms:DescribeKey"],
+                resources: keyArns,
+            })
+        );
+    }
+
+    if (Construct.isConstruct(grantee)) {
+        const appliesTo = [
+            { regex: "/^Resource::<.*Bucket.*\\.Arn>/\\*$/g" },
+            { regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/\\*$/g" },
+        ];
+        if (write) {
+            appliesTo.push(
+                // The base prefix is literal (no `*` or `?`), so a wildcard prefix stays a finding.
+                {
+                    regex: "/^Resource::<.*Bucket.*\\.Arn>/(?:[^\\*?]+/)?\\*/\\.vams-catalog/\\*$/g",
+                },
+                {
+                    regex: "/^Resource::arn:[a-z-]+:s3:::[^/\\*?]+/(?:[^\\*?]+/)?\\*/\\.vams-catalog/\\*$/g",
+                }
+            );
+        }
+        addIamNagSuppressions(grantee as Construct, [
+            {
+                id: "AwsSolutions-IAM5",
+                reason:
+                    nagReason ??
+                    (write ? CATALOG_ACCESS_WRITE_NAG_REASON : CATALOG_ACCESS_READ_NAG_REASON),
+                appliesTo,
+            },
+        ]);
+    }
 }
 
 /**

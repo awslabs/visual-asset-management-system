@@ -12,6 +12,7 @@ import { Stack, NestedStack } from "aws-cdk-lib";
 import { GarnetFrameworkBuilderNestedStack } from "./garnetFramework/garnetFrameworkBuilder-nestedStack";
 import { PhysnaSyncBuilderNestedStack } from "./physna/physnaSyncBuilder-nestedStack";
 import { EdhWorkstationsBuilderNestedStack } from "./edhWorkstations/edhWorkstationsBuilder-nestedStack";
+import { AssetDataCatalogBuilderNestedStack } from "./assetDataCatalog/assetDataCatalogBuilder-nestedStack";
 import { MirisBuilderNestedStack } from "./miris/mirisBuilder-nestedStack";
 import { MirisUploadBuilderNestedStack } from "./miris/upload/mirisUploadBuilder-nestedStack";
 import { SecurityGroupGatewayPipelineConstruct } from "../pipelines/constructs/securitygroup-gateway-pipeline-construct";
@@ -39,6 +40,12 @@ export interface AddonBuilderNestedStackProps extends cdk.StackProps {
     apiKeyServiceFunction: lambda.IFunction;
     // vamsSchema import CR lambda name (ApiBuilder2), for add-on pipelines that register with VAMS.
     importGlobalPipelineWorkflowV2FunctionName: string;
+    // Names of the ApiBuilder2 functions an add-on invokes (never function objects, so nothing crosses the
+    // stack boundary but a string): the asset-less execute-workflow function, the execution service function
+    // (abort) and the execution details function (status read).
+    executeWorkflowV2FunctionName: string;
+    executionAbortFunctionName: string;
+    executionDetailsFunctionName: string;
 }
 
 /**
@@ -56,8 +63,10 @@ export class AddonBuilderNestedStack extends NestedStack {
      */
     public readonly usesApiKeyService: boolean = false;
     /**
-     * True when an enabled add-on builds a pipeline that registers with VAMS through the vamsSchema
-     * import Lambda (ApiBuilder2); the core stack then deploys this stack after ApiBuilder2.
+     * True when an enabled add-on invokes a function ApiBuilder2 builds, by name: the vamsSchema import
+     * Lambda a pipeline registers through, or the execute, execution service or execution details
+     * functions. The core stack then deploys this stack after ApiBuilder2. With no such add-on the stack
+     * keeps the dependencies it has without one.
      */
     public invokesVamsSchemaImportFunction = false;
 
@@ -192,6 +201,34 @@ export class AddonBuilderNestedStack extends NestedStack {
                 // Gates the viewer's "Stream with Miris" action, which runs this pipeline.
                 this.enabledFeatures.push(ADDON_APP_FEATURES.MIRIS_UPLOAD);
             }
+        }
+
+        //Asset Data Catalog
+        if (props.config.app.addons.useAssetDataCatalog.enabled) {
+            const assetDataCatalogBuilderNestedStack = new AssetDataCatalogBuilderNestedStack(
+                this,
+                "AssetDataCatalogBuilderNestedStack",
+                {
+                    config: props.config,
+                    storageResources: props.storageResources,
+                    vpc: props.vpc,
+                    vpceSecurityGroup: props.vpceSecurityGroup,
+                    isolatedSubnets: props.isolatedSubnets,
+                    lambdaCommonBaseLayer: props.lambdaCommonBaseLayer,
+                    registry: props.registry,
+                    executeWorkflowV2FunctionName: props.executeWorkflowV2FunctionName,
+                    importGlobalPipelineWorkflowV2FunctionName:
+                        props.importGlobalPipelineWorkflowV2FunctionName,
+                    executionAbortFunctionName: props.executionAbortFunctionName,
+                    executionDetailsFunctionName: props.executionDetailsFunctionName,
+                }
+            );
+
+            // The add-on invokes the ApiBuilder2 execute, import, execution service and execution
+            // details functions by name, so AddonBuilder deploys after ApiBuilder2.
+            this.invokesVamsSchemaImportFunction = true;
+
+            this.enabledFeatures.push(ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON);
         }
 
         // Add-on switches are declared in ADDON_APP_FEATURES (common/addonAppFeatures.ts). A core

@@ -55,8 +55,11 @@ def probe(capability_id, **overrides):
     return entry
 
 
-def test_every_lane_ships_empty_so_the_registry_is_the_empty_core_list():
-    assert ASSET_CAPABILITIES == CORE_ASSET_CAPABILITIES == []
+def test_the_core_and_custom_lanes_ship_empty_and_the_registry_is_the_add_on_lane():
+    import custom.customAssetCapabilities as custom_lane
+    assert CORE_ASSET_CAPABILITIES == [] and custom_lane.CUSTOM_ASSET_CAPABILITIES == []
+    assert addon_lane.ADDON_ASSET_CAPABILITIES  # anti-vacuous: the add-on lane holds its entries
+    assert ASSET_CAPABILITIES == addon_lane.ADDON_ASSET_CAPABILITIES
 
 
 def test_the_registry_has_fourteen_keys_and_three_rules():
@@ -65,8 +68,11 @@ def test_the_registry_has_fourteen_keys_and_three_rules():
         "sameRegionBucketOnly", "versionedBucketOnly", "derivedRootOnly"}
 
 
-def test_the_location_check_lane_ships_empty_and_imports_only_typing():
-    assert addon_lane.ADDON_ASSET_CAPABILITY_LOCATION_CHECKS == {}
+def test_the_location_check_lane_holds_one_pure_check_per_registered_entry_and_imports_only_typing():
+    checks = addon_lane.ADDON_ASSET_CAPABILITY_LOCATION_CHECKS
+    registered = {entry["id"] for entry in ASSET_CAPABILITIES}
+    assert checks and set(checks) <= registered
+    assert all(callable(check) for check in checks.values())
     assert caps.ADDON_ASSET_CAPABILITY_LOCATION_CHECKS is addon_lane.ADDON_ASSET_CAPABILITY_LOCATION_CHECKS
     tree = ast.parse(open(addon_lane.__file__).read())
     imported = set()

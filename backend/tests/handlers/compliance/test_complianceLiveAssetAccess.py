@@ -598,7 +598,7 @@ def test_the_engine_says_which_templates_have_asset_rules(template, role_enforce
     walks), never from role or template names: a template has asset rules exactly when it carries a
     constraint on the asset object type. Of the shipped templates only the global Compliance Admin,
     the Database Tag Admin, the Audit Reader (audit log, route and page constraints only) and the EDH Workstations add-on's two templates (workstation, image and
-    route constraints only) have none; the database-scoped Compliance Admin and Read-only grant
+    route constraints only) and the Asset Data Catalog add-on's two (route constraints only) have none; the database-scoped Compliance Admin and Read-only grant
     the asset GET on their database."""
     constraints = _template(template, "r-main", DB1)
     enforcer = role_enforcer(["r-main"], constraints)
@@ -608,7 +608,9 @@ def test_the_engine_says_which_templates_have_asset_rules(template, role_enforce
                                          "compliance-global-admin.json",
                                          "database-tag-admin.json",
                                          "edh-admin.json",
-                                         "edh-user.json")), template
+                                         "edh-user.json",
+                                         "asset-data-catalog-readonly.json",
+                                         "asset-data-catalog-user.json")), template
 
 
 @pytest.mark.unit

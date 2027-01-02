@@ -76,10 +76,14 @@ const vectorSearchOff = (c: any) => {
 // natural-language search (app.vectorSearch.enabled), both on there.
 const COMMERCIAL_CORE = [CORE_FEATURES.AUDITLOGSEARCH, CORE_FEATURES.VECTORSEARCH];
 
+// Every shipped template has every add-on off, the Asset Data Catalog included, so no add-on switch
+// is part of what a shipped template publishes.
+const COMMERCIAL_ADDON: string[] = [];
+
 // What each shipped template publishes with no add-on: GovCloud has audit log search but ships
 // vector search off, and EU Sovereign ships both off.
 const SHIPPED: Record<TemplateName, string> = {
-    commercial: COMMERCIAL_CORE.join(","),
+    commercial: [...COMMERCIAL_ADDON, ...COMMERCIAL_CORE].join(","),
     govcloud: CORE_FEATURES.AUDITLOGSEARCH,
     eusovereign: "",
 };
@@ -95,7 +99,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
     // templates and off in the EU Sovereign one, where Logs Insights is not available. Natural-language
     // search, the other one, is on in the commercial template only.
     test.each(ALL_TEMPLATES)(
-        "%s as shipped: each of the three carries the variable, with no add-on",
+        "%s as shipped: each of the three carries the variable, with no add-on but the shipped one",
         (name: TemplateName) => {
             expectEveryListingLambda(synthTemplate(name), SHIPPED[name]);
         }
@@ -104,14 +108,14 @@ describe("the add-on switches reach the listing Lambdas", () => {
     test("audit log search switched off: the variable leaves out its switch only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: auditSearchOff, mutateKey: "auditSearchOff" }),
-            CORE_FEATURES.VECTORSEARCH
+            [...COMMERCIAL_ADDON, CORE_FEATURES.VECTORSEARCH].join(",")
         );
     });
 
     test("natural-language search switched off: the variable leaves out VECTORSEARCH only", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: vectorSearchOff, mutateKey: "vectorSearchOff" }),
-            CORE_FEATURES.AUDITLOGSEARCH
+            [...COMMERCIAL_ADDON, CORE_FEATURES.AUDITLOGSEARCH].join(",")
         );
     });
 
@@ -127,8 +131,10 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 },
                 mutateKey: "runtimeBucketsOn",
             }),
-            // In build order: audit log search, run-time bucket registration, natural-language search.
+            // In build order: the shipped add-on, audit log search, run-time bucket registration,
+            // natural-language search.
             [
+                ...COMMERCIAL_ADDON,
                 CORE_FEATURES.AUDITLOGSEARCH,
                 CORE_FEATURES.RUNTIMEBUCKETS,
                 CORE_FEATURES.VECTORSEARCH,
@@ -139,7 +145,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
     test("with EDH Workstations on: its switch", () => {
         expectEveryListingLambda(
             synthTemplate("commercial", { mutate: enableEdh, mutateKey: "edhWorkstationsEnabled" }),
-            [ADDON_APP_FEATURES.EDH_WORKSTATIONS, ...COMMERCIAL_CORE].join(",")
+            [ADDON_APP_FEATURES.EDH_WORKSTATIONS, ...COMMERCIAL_ADDON, ...COMMERCIAL_CORE].join(",")
         );
     });
 
@@ -155,6 +161,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 ADDON_APP_FEATURES.EDH_CONTAINERS,
                 ADDON_APP_FEATURES.EDH_AMI_RECIPES,
                 ADDON_APP_FEATURES.MIRIS_ADDON,
+                ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,
                 ...COMMERCIAL_CORE,
             ].join(",")
         );

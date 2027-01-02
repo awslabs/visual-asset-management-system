@@ -40,6 +40,8 @@ export interface AddonInterfaceEndpoint {
 export function addonInterfaceEndpoints(config: Config.Config): AddonInterfaceEndpoint[] {
     const edh = config.app.addons.useEdhWorkstations;
     const edhEnabled = edh?.enabled === true;
+    const catalog = config.app.addons.useAssetDataCatalog;
+    const catalogEnabled = catalog?.enabled === true;
     const endpoints: AddonInterfaceEndpoint[] = [
         // Whenever the add-on is enabled, its capacity reservation reads (DescribeCapacityReservations,
         // DescribeSubnets) and its launch worker (DescribeInstances,
@@ -81,6 +83,27 @@ export function addonInterfaceEndpoints(config: Config.Config): AddonInterfaceEn
         // ECR. The ids match the container-pipeline endpoints the VPC builder creates, so an endpoint
         // a core pipeline already needs is not repeated.
         ...(config.app.addons.useMirisStreaming?.upload?.enabled === true
+            ? [
+                  { id: "BatchEndpoint", service: ec2.InterfaceVpcEndpointAwsService.BATCH },
+                  { id: "ECRAPIEndpoint", service: ec2.InterfaceVpcEndpointAwsService.ECR },
+                  {
+                      id: "ECRDockerEndpoint",
+                      service: ec2.InterfaceVpcEndpointAwsService.ECR_DOCKER,
+                  },
+              ]
+            : []),
+        // The Asset Data Catalog functions call Athena and the AWS Glue Data Catalog from the isolated
+        // subnets when every Lambda runs in the VPC. Each interface endpoint bills hourly while it exists.
+        ...(catalogEnabled && config.app.useGlobalVpc.useForAllLambdas
+            ? [
+                  { id: "AthenaEndpoint", service: ec2.InterfaceVpcEndpointAwsService.ATHENA },
+                  { id: "GlueEndpoint", service: ec2.InterfaceVpcEndpointAwsService.GLUE },
+              ]
+            : []),
+        // The Asset Data Catalog Fargate extractor runs as an AWS Batch job in the isolated subnets and
+        // pulls its image from Amazon ECR; it reaches Amazon S3 through the gateway endpoint. The ids are
+        // the core ids, so an endpoint a pipeline block or another add-on created is reused.
+        ...(catalogEnabled && catalog?.catalog?.useFargateExtractor === true
             ? [
                   { id: "BatchEndpoint", service: ec2.InterfaceVpcEndpointAwsService.BATCH },
                   { id: "ECRAPIEndpoint", service: ec2.InterfaceVpcEndpointAwsService.ECR },

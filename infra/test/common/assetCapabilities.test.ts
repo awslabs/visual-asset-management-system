@@ -67,11 +67,12 @@ const lane = (
 });
 
 describe("asset capability registry lanes", () => {
-    test("every lane ships empty, so the registry is the empty core list", () => {
-        expect(ASSET_CAPABILITIES).toEqual([]);
+    test("the core and custom lanes ship empty, so the registry is the add-on lane", () => {
         expect(CORE_ASSET_CAPABILITIES).toEqual([]);
-        expect(ADDON_ASSET_CAPABILITIES).toEqual([]);
         expect(CUSTOM_ASSET_CAPABILITIES).toEqual([]);
+        // Anti-vacuous: the add-on lane holds its entries and the merge keeps them in order.
+        expect(ADDON_ASSET_CAPABILITIES.length).toBeGreaterThan(0);
+        expect(ASSET_CAPABILITIES).toEqual(ADDON_ASSET_CAPABILITIES);
     });
 
     test("the eligibility rule table matches the backend's three rules", () => {

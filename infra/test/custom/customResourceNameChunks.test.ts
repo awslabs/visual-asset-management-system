@@ -137,6 +137,7 @@ describe("a fork's custom resource name", () => {
         expect(all.map((c) => Object.keys(c.parsed.m).length)).toEqual([
             13, 13, 13, 13, 10, 9, 15, 1,
         ]);
+        // (The last 1 is the fork's chunk; no add-on ships on.)
         // No nested stack waits for a chunk.
         const chunkIds = new Set(all.map((c) => c.logicalId));
         const root = s.templates[rootStackKey(s)];

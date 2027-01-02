@@ -1,0 +1,91 @@
+{
+    "metadata": {
+        "name": "Asset Data Catalog User",
+        "description": "Use the Asset Data Catalog add-on: GET and POST on every /addon/data-catalog/ route (check status and schema, run and resolve queries, reprocess an asset) and DELETE on /addon/data-catalog/queries/ (cancel a query), plus the login-profile calls the web app and CLI use at sign-in. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
+        "version": "1.0"
+    },
+    "variables": [
+        {
+            "name": "ROLE_NAME",
+            "required": true,
+            "description": "The existing role to attach these constraints to"
+        }
+    ],
+    "constraints": [
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-api-routes-get",
+            "description": "Allow GET on the Asset Data Catalog routes and the login profile for {{ROLE_NAME}}",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/auth/loginProfile"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/addon/data-catalog/"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "GET",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-api-routes-post",
+            "description": "Allow POST on the Asset Data Catalog routes (queries, resolve, reprocess) and the login profile for {{ROLE_NAME}}",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/auth/loginProfile"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/addon/data-catalog/"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "POST",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-api-routes-delete",
+            "description": "Allow DELETE on the Asset Data Catalog query route (cancel a query) for {{ROLE_NAME}}",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/addon/data-catalog/queries/"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "DELETE",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-buckets",
+            "description": "Allow read of every asset bucket registration. Listing buckets also needs the /buckets route; putting a database on a bucket needs read on that bucket",
+            "objectType": "bucket",
+            "criteriaAnd": [{ "field": "bucketId", "operator": "contains", "value": ".*" }],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        }
+    ]
+}

@@ -16,7 +16,8 @@ form, and the API decides them when the form is submitted. A check on an object 
 decides (the schema bound to a database, a metadata schema's own database) is ``RECORD_UNKNOWN``:
 the listing cannot decide it, so the route keeps its unscoped answer.
 
-Every public route with a ``{databaseId}`` segment has an entry; a route added without one fails
+Every public route with a ``{databaseId}`` segment has an entry (an add-on route in
+``common/addonScopedListingChecks.py``); a route added without one fails
 ``tests/handlers/auth/test_routes_allowed_scope.py``. Keep an entry in step with its handler.
 
 A route whose path names no database but whose handler takes the database from the request body is
@@ -25,6 +26,8 @@ route keeps its unscoped answer in a scoped listing.
 """
 
 from typing import Dict, NamedTuple, Optional, Tuple
+
+from common.addonScopedListingChecks import ADDON_SCOPED_TIER_TWO_CHECKS as _ADDON_CHECKS
 
 # The partition-key suffix of an archived asset or deleted database record; the same value as
 # handlers/authz ARCHIVED_DATABASE_ID_SUFFIX, which decides such a record on both forms.
@@ -90,7 +93,7 @@ _WORKFLOW = "/database/{databaseId}/workflows/{workflowId}"
 
 # (route template, method) -> the checks, in the handler's order. An empty tuple: the route has no
 # Tier 2 gate (a list the handler filters per item), so Tier 1 decides it.
-SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
+CORE_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     # databases/databaseService.py
     ("/database/{databaseId}", "GET"): (_database("GET"),),
     ("/database/{databaseId}", "PUT"): (_database("PUT"),),
@@ -217,6 +220,17 @@ SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
     ("/compliance/quarantine/{databaseId}/{assetId}/exception", "DELETE"):
         _compliance_asset("DELETE", "exception"),
     ("/compliance/audit/{databaseId}/{assetId}", "GET"): _compliance_asset("GET", ""),
+}
+
+# The add-ons' routes with a {databaseId} segment (common/addonScopedListingChecks.py), in the same form.
+ADDON_SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
+    route: tuple(ScopedCheck(object_type, action) for object_type, action in checks)
+    for route, checks in _ADDON_CHECKS.items()
+}
+
+SCOPED_TIER_TWO_CHECKS: Dict[Tuple[str, str], Tuple[ScopedCheck, ...]] = {
+    **CORE_SCOPED_TIER_TWO_CHECKS,
+    **ADDON_SCOPED_TIER_TWO_CHECKS,
 }
 
 

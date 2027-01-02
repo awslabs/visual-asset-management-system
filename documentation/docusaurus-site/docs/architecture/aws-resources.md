@@ -106,7 +106,7 @@ The table is created in every deployment, vector search on or off, and holds ite
 | AssetDataCatalogStateStorageTable | `databaseId:assetId` | `recordKey`   | `CatalogedAssetsByDatabaseGSI` (PK: catalogedDatabaseId, SK: assetId; ALL), `CatalogedAssetsGSI` (PK: allListPartition, SK: dateModified; ALL) | Per-asset catalog state of the dataset catalog |
 | AssetDataCatalogQueryStorageTable | `queryKey`           | --            | --                                                                                                                                             | Query state of the dataset catalog             |
 
-Both tables are created by the second core storage nested stack (`StorageResourcesBuilder2`) in every deployment, with the Asset Data Catalog add-on on or off, are retained on delete and auto-named, have a time-to-live on `expiresAt` and no stream, and hold items only once an add-on that uses them is enabled. They are kept across a disable so the state survives it. The add-on that uses them describes their records on its resources page (Asset Data Catalog Add-on Resources).
+Both tables are created by the second core storage nested stack (`StorageResourcesBuilder2`) in every deployment, with the Asset Data Catalog add-on on or off, are retained on delete and auto-named, have a time-to-live on `expiresAt` and no stream, and hold items only once an add-on that uses them is enabled. They are kept across a disable so the state survives it. The add-on that uses them describes their records on its resources page ([Asset Data Catalog Add-on Resources](../developer/addon/asset-data-catalog/resources.md)).
 
 ### Asset Links Tables
 

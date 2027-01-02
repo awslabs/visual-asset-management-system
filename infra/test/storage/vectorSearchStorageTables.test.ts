@@ -216,9 +216,10 @@ describe("ResourceNamesBuilder publishes the vector table name", () => {
         "%s: the registry-published parameter count equals the registry minus the late-published categories",
         (name) => {
             // lambdaFunctions/* and the deploy-time openSearch/*, web/* and location/* values are
-            // published by the stacks that create them, each only when its feature is on, so they are
+            // published by the stacks that create them, each only when its feature is on (add-on names live under
+            // addon/, which the registry does not hold), so they are
             // excluded from both sides of the comparison.
-            const latePublished = ["lambdaFunctions", "openSearch", "web", "location"];
+            const latePublished = ["lambdaFunctions", "openSearch", "web", "location", "addon"];
             const s = synthTemplate(name);
             const published = resourceNameParams(s).filter(
                 (r) =>

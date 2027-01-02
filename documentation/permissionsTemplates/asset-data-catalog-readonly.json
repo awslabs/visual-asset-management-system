@@ -1,0 +1,82 @@
+{
+    "metadata": {
+        "name": "Asset Data Catalog Read Only",
+        "description": "Read the Asset Data Catalog add-on: GET on every /addon/data-catalog/ route (asset status and schema, database schema, query status and results) and POST on the three query-read routes (run an asset query, run a database query, resolve query results to files), plus the login-profile calls the web app and CLI use at sign-in. A read-only role cannot reprocess an asset or cancel a query. Templates create constraints only: create the role first (POST /roles or `vamscli role create`), import this template with variableValues.ROLE_NAME beside a core template, which supplies the Tier 2 database and asset constraints and the web rows, then assign users. Tier 2 still decides which databases and assets each route reaches.",
+        "version": "1.0"
+    },
+    "variables": [
+        {
+            "name": "ROLE_NAME",
+            "required": true,
+            "description": "The existing role to attach these constraints to"
+        }
+    ],
+    "constraints": [
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-api-routes-get",
+            "description": "Allow GET on the Asset Data Catalog routes and the login profile for {{ROLE_NAME}}",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/auth/loginProfile"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/addon/data-catalog/"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "GET",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-data-catalog-api-routes-post",
+            "description": "Allow POST on the three Asset Data Catalog query-read routes and the login profile for {{ROLE_NAME}}; reprocess is not granted",
+            "objectType": "api",
+            "criteriaAnd": [],
+            "criteriaOr": [
+                {
+                    "field": "route__path",
+                    "operator": "starts_with",
+                    "value": "/auth/loginProfile"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/data-catalog/database/[^/]+/assets/[^/]+/queries"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/data-catalog/database/[^/]+/queries"
+                },
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/addon/data-catalog/queries/[^/]+/resolve"
+                }
+            ],
+            "groupPermissions": [
+                {
+                    "action": "POST",
+                    "type": "allow"
+                }
+            ]
+        },
+        {
+            "name": "{{ROLE_NAME}}-buckets",
+            "description": "Allow read of every asset bucket registration. Listing buckets also needs the /buckets route; putting a database on a bucket needs read on that bucket",
+            "objectType": "bucket",
+            "criteriaAnd": [{ "field": "bucketId", "operator": "contains", "value": ".*" }],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        }
+    ]
+}
