@@ -11,6 +11,7 @@ import LoadingSpinner from "../../components/LoadingSpinner";
 import { VIEWER_LAYER, aboveHostFooter } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
 import { auxiliaryPreviewStreamUrl, POTREE_VIEWER_METADATA } from "../../core/viewerData";
+import { buildFileStreamUrl } from "../../../services/downloadContext";
 import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
 import {
     apiRefusalMessage,
@@ -208,24 +209,17 @@ const VeerumViewerComponent: React.FC<VeerumViewerProps> = ({
                         if (ext === ".json") {
                             // 3D Tileset file - use TileModel with streaming URL (similar to Cesium)
                             // Construct streaming URL similar to Cesium viewer
-                            const pathSegments = fileKey.split("/");
-                            const encodedSegments = pathSegments.map((segment) =>
-                                encodeURIComponent(segment)
-                            );
-                            const encodedFileKey = encodedSegments.join("/");
-                            let assetUrl = `${
-                                config.api
-                            }database/${fileDatabaseId}/assets/${encodeURIComponent(
-                                fileAssetId
-                            )}/download/stream/${encodedFileKey}`;
-
                             // assetVersionId takes precedence (used for all files including deps)
                             // versionId is S3 file version, only for the primary file
-                            if (assetVersionId) {
-                                assetUrl += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
-                            } else if (versionId) {
-                                assetUrl += `?versionId=${encodeURIComponent(versionId)}`;
-                            }
+                            const assetUrl = buildFileStreamUrl({
+                                apiBase: config.api,
+                                databaseId: fileDatabaseId,
+                                assetId: fileAssetId,
+                                fileKey,
+                                assetVersionId,
+                                versionId,
+                                downloadContext: "viewer",
+                            });
 
                             console.log(`VEERUM Viewer: Loading 3D tileset from ${assetUrl}`);
 

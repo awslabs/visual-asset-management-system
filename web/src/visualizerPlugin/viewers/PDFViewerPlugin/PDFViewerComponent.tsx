@@ -55,6 +55,7 @@ const PDFViewerComponent: React.FC<ViewerPluginProps> = ({
                 setError(null);
 
                 const response = await downloadAsset({
+                    downloadContext: "viewer",
                     assetId: assetId,
                     databaseId: databaseId,
                     key: assetKey || "",

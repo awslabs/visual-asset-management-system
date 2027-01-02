@@ -17,7 +17,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Alert from "@cloudscape-design/components/alert";
 import Spinner from "@cloudscape-design/components/spinner";
-import { downloadAsset } from "../../../services/APIService";
+import { downloadAsset, DownloadAssetParams } from "../../../services/APIService";
 import { downloadStatusMessage } from "../../core/streamFailure";
 import { ViewerPluginProps } from "../../core/types";
 import {
@@ -151,11 +151,12 @@ const RoboticsDataViewerComponent: React.FC<ViewerPluginProps> = ({
                 selected.map(async (file): Promise<PreparedFile> => {
                     const name = fileNameOf(file.key);
                     try {
-                        const params: Record<string, string> = {
+                        const params: DownloadAssetParams & Record<string, string> = {
                             databaseId: file.databaseId,
                             assetId: file.assetId,
                             key: file.key,
                             downloadType: "assetFile",
+                            downloadContext: "viewer",
                         };
                         if (file.versionId) params.versionId = file.versionId;
                         if (file.assetVersionId) params.assetVersionId = file.assetVersionId;

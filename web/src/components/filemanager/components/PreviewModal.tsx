@@ -64,6 +64,7 @@ const PreviewModal: React.FC<PreviewModalProps> = ({
                     // A file preview names the file by its path in the asset; an asset preview is
                     // the one the asset stores, so it names none
                     const response = await downloadAsset({
+                        downloadContext: "preview",
                         databaseId,
                         assetId,
                         ...(isFilePreview ? { key: previewKey } : {}),

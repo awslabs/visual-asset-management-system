@@ -8,6 +8,8 @@ import {
 } from "../types/FileManagerTypes";
 import Synonyms from "../../../synonyms";
 import { useAssetArchived } from "../../../context/ArchivedAssetContext";
+import { FileUsagePopover } from "../../usageMetrics/FileUsage";
+import { usageMetricsEnabled } from "../../usageMetrics/usageMetricsView";
 import "./FileTreeView.css";
 
 // Create a context that will be overridden by the main component
@@ -16,7 +18,8 @@ export const FileManagerContext = React.createContext<FileManagerContextType | u
 );
 
 // Tree Item Component
-function TreeItem({ item }: TreeItemProps) {
+// `usageOn` is read once by DirectoryTree (the switch is the same for every row of one tree).
+function TreeItem({ item, usageOn = false }: TreeItemProps & { usageOn?: boolean }) {
     const context = useContext(FileManagerContext);
     if (!context) {
         throw new Error("TreeItem must be used within a FileManagerContext.Provider");
@@ -92,6 +95,9 @@ function TreeItem({ item }: TreeItemProps) {
                     {!isFolder && item.primaryType && (
                         <span className="folder-count">({item.primaryType})</span>
                     )}
+                    {!isFolder && item.metrics && usageOn && (
+                        <FileUsagePopover fileName={item.displayName} metrics={item.metrics} />
+                    )}
                     {item.isPermanentlyDeleted && (
                         <span className="deleted-icon" title="Permanently Deleted">
                             <Icon name="status-negative" variant="error" />
@@ -120,7 +126,7 @@ function TreeItem({ item }: TreeItemProps) {
             {isFolder && item.expanded && (
                 <div className="tree-item-children">
                     {item.subTree.map((child) => (
-                        <TreeItem key={child.keyPrefix} item={child} />
+                        <TreeItem key={child.keyPrefix} item={child} usageOn={usageOn} />
                     ))}
                 </div>
             )}
@@ -219,6 +225,7 @@ function SearchResults({}: SearchResultsProps) {
 
 // Directory Tree Component
 export function DirectoryTree({}: DirectoryTreeProps) {
+    const usageOn = usageMetricsEnabled();
     const context = useContext(FileManagerContext);
     if (!context) {
         throw new Error("DirectoryTree must be used within a FileManagerContext.Provider");
@@ -295,7 +302,7 @@ export function DirectoryTree({}: DirectoryTreeProps) {
                 <SearchResults />
             ) : (
                 <div className="directory-tree">
-                    <TreeItem item={state.fileTree} />
+                    <TreeItem item={state.fileTree} usageOn={usageOn} />
                 </div>
             )}
 

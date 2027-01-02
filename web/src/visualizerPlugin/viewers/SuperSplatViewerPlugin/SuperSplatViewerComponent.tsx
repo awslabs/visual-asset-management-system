@@ -5,7 +5,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import Spinner from "@cloudscape-design/components/spinner";
-import { downloadAsset } from "../../../services/APIService";
+import { downloadAsset, DownloadAssetParams } from "../../../services/APIService";
 import { downloadFailureMessage } from "../../core/streamFailure";
 import { ViewerPluginProps } from "../../core/types";
 import styles from "./SuperSplatViewer.module.css";
@@ -45,11 +45,12 @@ const SuperSplatViewerComponent: React.FC<ViewerPluginProps> = ({
                 setError(null);
                 setLoadingMessage("Preparing file...");
 
-                const downloadParams: any = {
+                const downloadParams: DownloadAssetParams = {
                     databaseId,
                     assetId,
                     key: assetKey,
                     downloadType: "assetFile",
+                    downloadContext: "viewer",
                 };
                 if (versionId) downloadParams.versionId = versionId;
                 if (assetVersionId) downloadParams.assetVersionId = assetVersionId;

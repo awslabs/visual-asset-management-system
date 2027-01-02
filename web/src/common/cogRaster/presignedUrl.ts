@@ -66,6 +66,7 @@ export function refreshDelayMs(url: string, nowMs: number = Date.now()): number 
 /** Asks the download route for a presigned URL. The API decides access; a refusal carries its reason. */
 export async function requestPresignedUrl(file: RasterFileRef): Promise<string> {
     const response = await downloadAsset({
+        downloadContext: "viewer",
         databaseId: file.databaseId,
         assetId: file.assetId,
         key: file.key,

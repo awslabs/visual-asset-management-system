@@ -159,7 +159,9 @@ describe("ApiBuilder3 follows either switch", () => {
         expect(apiPaths(s).filter((p) => p.startsWith("/audit"))).toEqual([]);
     });
 
-    test("both off builds no ApiBuilder3", () => {
+    test("both off still builds ApiBuilder3 for the usage metrics read service, with neither switch's service", () => {
+        // ApiBuilder3 is always built: it holds the usage metrics read routes (#3103), which deploy
+        // whatever app.usageMetrics.enabled says. The audit and bucket services stay behind their switches.
         const s = synthTemplate("commercial", {
             mutate: (c: any) => {
                 setRegistration(false)(c);
@@ -167,7 +169,25 @@ describe("ApiBuilder3 follows either switch", () => {
             },
             mutateKey: "runtime-buckets-off-audit-off",
         });
-        expect(apiBuilder3Keys(s)).toEqual([]);
+        expect(apiBuilder3Keys(s).length).toBeGreaterThan(0);
+        expect(bucketFunctions(s)).toHaveLength(0);
+        expect(
+            s.where(
+                "AWS::Lambda::Function",
+                (r) => r.properties.Handler === "handlers.audit.auditLogService.lambda_handler"
+            )
+        ).toHaveLength(0);
+        expect(
+            s.where(
+                "AWS::Lambda::Function",
+                (r) =>
+                    r.properties.Handler ===
+                    "handlers.usageMetrics.usageMetricsService.lambda_handler"
+            )
+        ).toHaveLength(1);
+        expect(
+            apiPaths(s).filter((p) => p.startsWith("/audit") || p.startsWith("/buckets/"))
+        ).toEqual([]);
     });
 });
 

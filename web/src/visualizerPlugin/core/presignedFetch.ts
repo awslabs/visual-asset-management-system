@@ -133,6 +133,7 @@ export async function resolvePresignedFileUrl(
     }
 
     const result: any = await downloadAsset({
+        downloadContext: "viewer",
         databaseId: request.databaseId,
         assetId: request.assetId,
         key: request.key,

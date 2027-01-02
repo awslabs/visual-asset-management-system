@@ -57,6 +57,7 @@ describe("downloadAsset request body", () => {
 
     it("sends no key for an asset preview, even when a caller passes the stored preview key", async () => {
         const result = await downloadAsset({
+            downloadContext: "standard",
             databaseId: "db1",
             assetId: "..model",
             key: "previews/..model/preview.png",
@@ -69,6 +70,7 @@ describe("downloadAsset request body", () => {
 
     it("sends the key it is given for a file", async () => {
         await downloadAsset({
+            downloadContext: "standard",
             databaseId: "db1",
             assetId: "..model",
             key: "/scene.glb",

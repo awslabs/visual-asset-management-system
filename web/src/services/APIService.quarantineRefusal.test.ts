@@ -54,14 +54,24 @@ describe("the API's quarantine refusal, as the web receives it", () => {
     });
 
     it("comes back from downloadAsset as the tuple the viewer tests use", async () => {
-        const result = await downloadAsset({ databaseId: "db1", assetId: "a1", key: "/m.glb" });
+        const result = await downloadAsset({
+            databaseId: "db1",
+            assetId: "a1",
+            key: "/m.glb",
+            downloadContext: "standard",
+        });
 
         expect(result).toStrictEqual(QUARANTINE_REFUSED_DOWNLOAD);
         expect(global.fetch).toHaveBeenCalledTimes(1);
     });
 
     it("is shown as it is by the download and the streaming surfaces", async () => {
-        const result = await downloadAsset({ databaseId: "db1", assetId: "a1", key: "/m.glb" });
+        const result = await downloadAsset({
+            databaseId: "db1",
+            assetId: "a1",
+            key: "/m.glb",
+            downloadContext: "standard",
+        });
 
         expect(downloadFailureMessage(result, "Failed to download file")).toBe(
             QUARANTINE_REFUSAL_MESSAGE

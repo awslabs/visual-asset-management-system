@@ -90,6 +90,13 @@ describe("presignedFetch", () => {
         expect(options.credentials).toBeUndefined();
     });
 
+    it("names every presign a viewer read, so it is counted as a viewer download (#3103)", async () => {
+        await fetchPresignedFile({ ...REQUEST }, "Failed to load: model.glb");
+
+        expect(mockedDownloadAsset).toHaveBeenCalledTimes(1);
+        expect(mockedDownloadAsset.mock.calls[0][0].downloadContext).toBe("viewer");
+    });
+
     it("reads a dependency from a single-origin bucket: web Origin, no Authorization (#1623)", async () => {
         // A bucket whose CORS rule lists only the web origin. The streaming route's 307 reached it
         // with `Origin: null` and no `Access-Control-Allow-Origin` came back; a read that carries

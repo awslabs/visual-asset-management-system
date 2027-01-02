@@ -14,6 +14,7 @@ import { Alert } from "@cloudscape-design/components";
 import { AssetDetailContext, AssetDetailContextType } from "../../context/AssetDetailContext";
 import { useAssetArchived } from "../../context/ArchivedAssetContext";
 import { fetchAssetS3FilesStreaming } from "../../services/APIService";
+import { usageMetricsEnabled } from "../usageMetrics/usageMetricsView";
 import { fetchFileInfo } from "../../services/APIService";
 import AssetPreviewModal from "./modals/AssetPreviewModal";
 import { DirectoryTree, FileManagerContext } from "./components/FileTreeView";
@@ -318,6 +319,9 @@ export function EnhancedFileManager({
                     basic,
                     assetVersionId,
                     showArchived: assetArchived,
+                    // Per-file usage counters ride on the detailed pages only, and only when the
+                    // USAGEMETRICS switch is on; the API still decides what each caller receives.
+                    includeMetrics: !basic && usageMetricsEnabled() && !assetArchived,
                 });
 
                 for await (const page of stream) {

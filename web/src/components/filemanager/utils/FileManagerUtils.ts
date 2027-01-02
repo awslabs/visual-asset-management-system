@@ -318,6 +318,9 @@ export function mergeFiles(
                     newNode.dateCreatedCurrentVersion =
                         update.dateCreatedCurrentVersion || newNode.dateCreatedCurrentVersion;
                     newNode.size = update.size !== undefined ? update.size : newNode.size;
+                    // Usage counters arrive with the detailed pages only; a page without them keeps the last.
+                    newNode.metrics =
+                        update.metrics !== undefined ? update.metrics : newNode.metrics;
                     newNode.keyPrefix = update.key || newNode.keyPrefix;
                     newNode.changeSource =
                         update.changeSource !== undefined
@@ -491,6 +494,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     changeWorkflowId: fileKey.changeWorkflowId,
                     changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
                     relocatedBy: fileKey.relocatedBy,
+                    metrics: fileKey.metrics,
                 });
             } else {
                 // For nested files, find or create parent directories
@@ -571,6 +575,7 @@ export function addFiles(fileKeys: FileKey[], root: FileTree, expandedFolders?: 
                     changeWorkflowId: fileKey.changeWorkflowId,
                     changeWorkflowExecutionId: fileKey.changeWorkflowExecutionId,
                     relocatedBy: fileKey.relocatedBy,
+                    metrics: fileKey.metrics,
                 });
             }
 
@@ -781,6 +786,7 @@ export async function downloadFile(
 ): Promise<DownloadFileResult> {
     try {
         const response = await downloadAsset({
+            downloadContext: "standard",
             assetId: assetId,
             databaseId: databaseId,
             key: filePath,

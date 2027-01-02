@@ -37,6 +37,21 @@ The details pane is the top section and displays the asset's core properties alo
 | **Version selector**     | A dropdown showing all versions. Select a version to view the asset at that point in time. When viewing a historical version, file operations become read-only. |
 | **Database**             | Shown in the breadcrumb trail.                                                                                                                                  |
 
+### Usage and Favorites
+
+With usage metrics on (`app.usageMetrics.enabled`, on by default), the details pane lets you mark the asset as a favorite, and the file manager shows how the asset is used. Nothing in this section shows, and the page asks for none of it, when the deployment turns usage metrics off.
+
+![The asset details pane with the Favorite button beside Delete](/img/asset_usage_favorites_20261228.png)
+
+| Element       | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Star**      | The **Favorite** button beside **Delete** adds the asset to, or removes it from, your own favorites, and shows in brackets the number of people who favorited the asset. When the asset is your favorite the star fills, the button reads **Favorited**, and its name says so (for example "Remove Widget from your favorites"). The star changes at once and goes back if the change is refused.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| **Usage row** | Select the asset's top node in the file manager to see a **Usage** row in its details: one information icon. Select it, or focus it and press Enter, to open a tooltip with **Downloads** (with the number of files delivered), **Viewer downloads**, **Uploads**, **Workflow runs**, **Favorites**, and the dates of the **Last download**, **Last viewed**, **Last upload** and **Last workflow run**. A date that has not happened shows a dash. The name of the user who acted last appears only when the API returns it for your role, which is a role that may also edit the asset. The figures sit in columns by kind (favorites and workflow runs, downloads and views, uploads) that stack on a narrow screen. A count of 1,000 or more is shortened (`5.5k`, `2.5M`, `1.2B`, `3T`); hover over it or move the keyboard focus to it to see the full number. |
+
+An archived asset shows a short notice in place of the star and has no usage row, because it has no live counters; restore the asset to see them again.
+
+**Last viewed** is the last time a viewer read one of the asset's files. A viewer read counts once as a viewer download for each user and file in a short window (10 minutes by default), and a thumbnail or preview never counts. The window is tracked inside each API function instance, so when several instances serve your views in the same window a file can count once per instance (a few extra counts at most), and the same file opened again after the window counts again. If the usage cannot be read, the tooltip says usage metrics are not available instead of showing zeros. If your own favorite state cannot be read (the counts still show), the star is disabled with the name "Your favorite state for <asset> is not known" and **Retry** beside it reads it again; the star never guesses "not a favorite". If the star cannot be changed, a message says why: you reached the limit of favorites (5000 by default), many people changed favorites at once and you should try again in a moment, or favorites are turned off on this deployment. Archived assets show neither the star nor the usage row.
+
 ### Action Buttons
 
 The buttons follow what your role may do. **Edit**, **Delete** and **Subscribe** are shown disabled, with the reason on hover or focus, when your role does not include the action. They are decided for this asset and its database, so a role allowed to update the assets of one database only is offered **Edit** there. A rule on the asset's name, type or tags cannot be decided that way: for a role with such a rule, **Edit** follows the role's route permissions alone, so it can be disabled for an asset the role may update, or enabled for one it may not. When the API refuses a save, the update asset modal stays open and shows the reason. The API checks every request, so a button that is enabled can still be refused for one asset. If the permission check could not run, the buttons say so and are checked again when you select one or return to the page. A server error while loading the asset says to try again in a moment.
@@ -199,6 +214,14 @@ The left panel displays a hierarchical directory tree:
 
 ![File Manager tab showing the tab strip, directory tree and File Operations menu](/img/file_manager_operations_20261207_v2.7.png)
 
+### File Usage in the File Tree
+
+With usage metrics on, each file in the tree has a small information button after its name. Select it, or focus it and press Enter, to open a popover beside the file tree that names the file and shows its downloads, viewer downloads, last download and last viewed. The file's **Usage** row in the details pane is the same kind of icon with the same tooltip. The tree itself shows no counts, so a long list stays readable, and selecting the button does not select the file.
+
+![The file manager with the usage popover open on a file](/img/file_manager_usage_popover_20261228.png)
+
+<!-- TODO screenshot: the asset usage popover in three columns, and a shortened count with its full number on hover -->
+
 ### File Details Panel
 
 **Automation > Execute Workflow** is disabled, with the reason, when your role may not run workflows. When the asset's details cannot be loaded, the panel shows an error and hides the export actions, because it cannot tell whether the asset is distributable. The **Show archived files** and **Filter for non-included** toggles under the file tree wrap onto two lines in a narrow panel.
@@ -215,6 +238,7 @@ When you select a file in the tree, the right panel displays:
 | **Last modified**  | The date and time the file was last modified.                                                                                                                                                                                                                                                                                                                                                               |
 | **Archive status** | Whether the file is currently archived.                                                                                                                                                                                                                                                                                                                                                                     |
 | **Change source**  | How the current version was created (for example **Upload**, **Workflow Execution**, or **File Copy**) and the user it is attributed to. When a workflow execution wrote the version, a **View execution** link opens that execution's quick view beside the page; its **Open full details** link leads to the execution detail page. The link appears only when you are allowed to view execution details. |
+| **Usage**          | With usage metrics on, an information icon whose tooltip shows the file's **Downloads**, **Viewer downloads**, **Last download** and **Last viewed** (the last time a viewer read the file), and who acted last when the API returns it for your role. A dash with the label "Usage not available" shows when none were returned.                                                                           |
 | **Preview**        | If the file has a preview image, it is displayed inline.                                                                                                                                                                                                                                                                                                                                                    |
 | **Actions**        | Contextual action buttons based on the file state.                                                                                                                                                                                                                                                                                                                                                          |
 
@@ -369,6 +393,8 @@ For distributable assets, you can generate shareable download URLs:
     - **URLs (API Stream)** -- Generates long-lasting streaming URLs that require an Authorization header with a Bearer token. These do not expire as long as the caller is authenticated.
 
 ![Share files modal for generating presigned URLs](/img/share_files_modal_20261109_v2.7.png)
+
+With usage metrics on, a file shared as a presigned URL counts as a download when the URL is created. A streaming URL copied from **URLs (API Stream)** is a link for viewing and streaming: each file read through it counts as a viewer download (once per user and file in a short window), not as a normal download.
 
 Large uploads and downloads can be faster when your administrator has turned on Amazon S3 Transfer Acceleration for the asset bucket. Nothing changes in how you use VAMS.
 
@@ -575,6 +601,19 @@ Each user subscribes and unsubscribes only themselves, on the asset detail page.
 :::tip[CLI alternative]
 Asset operations can also be performed via the command line. See [CLI Asset Commands](../cli/commands/assets.md) and [CLI File Commands](../cli/commands/files.md).
 :::
+
+## Favorites
+
+A star marks an asset as a favorite. Favorites are yours alone: no one else sees them, and the only effect on others is that the asset's favorite count goes up by one.
+
+-   You can hold up to 5000 favorites (a deployment can set another limit). At the limit, adding another is refused with a plain message; remove a favorite to make room.
+-   Adding an asset that is already a favorite, or removing one that is not, does nothing and is not an error.
+-   An archived asset, or one in a deleted database, drops out of your list and comes back when it is restored. Its favorite count does not change while it is archived. It still counts toward your limit, and you can remove it from your favorites while it is hidden.
+-   When an asset is permanently deleted, every user's favorite of it is removed within seconds, and an asset created again with the same ID starts with no favorites. The usage counts of the deleted asset are removed with it, but the database's download, upload and workflow totals keep what the asset contributed (they are history and never go down). A database created again with the ID of a deleted database starts at zero.
+-   An asset you can no longer read is left out of your list without being named.
+-   The favorite counts of a whole database are kept up to date in the background and can be off by one for a while after a failure; an administrator can have them recomputed. After an administrator turns usage metrics off and on again, favorites of assets deleted in the meantime stay hidden but still count toward your limit until that recomputation runs.
+
+See the [Favorites API](../api/favorites.md) for the routes the web app, the CLI and integrations use.
 
 ## Related Topics
 

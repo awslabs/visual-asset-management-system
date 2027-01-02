@@ -18,6 +18,7 @@ import {
 import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
+import { DownloadContext, downloadContextBody } from "./downloadContext";
 
 // Components tell a blocked request from a permission denial through the service layer.
 export { isRequestBlocked };
@@ -224,9 +225,31 @@ export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; asset
  * @param {string} [params.versionId] - Optional version ID
  * @param {string} [params.assetVersionId] - Optional asset version ID
  * @param {string} [params.downloadType="assetFile"] - Download type: "assetFile" (default) or "assetPreview"
+ * @param {string} params.downloadContext - Required: "standard" (a user download action), "viewer" or "preview"
+ * @param {boolean} [params.isResume=false] - A link renewal for a download under way; not counted again. Sent only when true
  * @returns {Promise<boolean|{message}|any>} `[true, url]` on success; `[false, message, status?]` on
  *   failure, where `status` is the HTTP status when the request itself was rejected (e.g. 403, 410).
  */
+export interface DownloadAssetParams {
+    databaseId: string;
+    assetId: string;
+    key?: string;
+    versionId?: string;
+    assetVersionId?: any;
+    downloadType?: "assetFile" | "assetPreview";
+    signal?: AbortSignal;
+    /**
+     * Why the file is read (usage metrics). Required: name `standard` only for a real user download
+     * action, `viewer` for a viewer's file reads, `preview` for thumbnails and previews.
+     */
+    downloadContext: DownloadContext;
+    /**
+     * The request renews a link for a download already under way (a resumed or retried download of
+     * the same file): the API then does not count it again. Sent only when true; the default is false.
+     */
+    isResume?: boolean;
+}
+
 export const downloadAsset = async ({
     databaseId,
     assetId,
@@ -235,11 +258,17 @@ export const downloadAsset = async ({
     assetVersionId = undefined,
     downloadType = "assetFile",
     signal = undefined,
-}: any) => {
+    downloadContext,
+    isResume = false,
+}: DownloadAssetParams) => {
     try {
         // Build request body with new model structure
         // Only include one version parameter — assetVersionId takes priority over versionId
-        const body: any = { downloadType: downloadType };
+        const body: any = {
+            downloadType: downloadType,
+            ...downloadContextBody(downloadContext),
+            ...(isResume ? { isResume: true } : {}),
+        };
         // An asset preview names no file: the API serves the preview the asset record stores
         if (downloadType !== "assetPreview") {
             body.key = key;
@@ -426,9 +455,19 @@ export const createUpdateElements = async ({ pluralName, config }: any) => {
  * Returns array of all databases the current user can access, or false if error.
  * @returns {Promise<boolean|{message}|any>}
  */
-export const fetchAllDatabases = async () => {
+export const fetchAllDatabases = async (
+    options: { includeMetrics?: boolean } = {}
+): Promise<any> => {
+    // includeMetrics adds each database's usage counters (`metrics`, null when unreadable). It is
+    // sent only when asked, so every other caller's request is unchanged.
+    const metricsQuery: Record<string, string> = options?.includeMetrics
+        ? { includeMetrics: "true" }
+        : {};
     try {
-        let response = await apiClient.get("database", {});
+        let response = await apiClient.get(
+            "database",
+            options?.includeMetrics ? { queryStringParameters: metricsQuery } : {}
+        );
 
         // If response is directly an array, return it
         if (Array.isArray(response)) {
@@ -438,7 +477,7 @@ export const fetchAllDatabases = async () => {
         // If response has Items property, process it
         let items: any[] = [];
         const init: { queryStringParameters: Record<string, any> } = {
-            queryStringParameters: { startingToken: null },
+            queryStringParameters: { startingToken: null, ...metricsQuery },
         };
 
         if (response && response.Items) {
@@ -2468,6 +2507,7 @@ export const fetchAssetS3FilesPage = async ({
     assetVersionId = null,
     prefix = null,
     showArchived = false,
+    includeMetrics = false,
 }: any) => {
     try {
         if (!databaseId || !assetId) {
@@ -2505,6 +2545,11 @@ export const fetchAssetS3FilesPage = async ({
         // An archived asset is only found when asked for; a live asset's listing is unchanged.
         if (showArchived) {
             queryParams.showArchived = "true";
+        }
+
+        // Each file's usage counters (one batched read per page); sent only when asked for.
+        if (includeMetrics) {
+            queryParams.includeMetrics = "true";
         }
 
         const response = await apiClient.get(`database/${databaseId}/assets/${assetId}/listFiles`, {
@@ -2577,6 +2622,7 @@ export async function* fetchAssetS3FilesStreaming({
     pageSize,
     assetVersionId = null,
     showArchived = false,
+    includeMetrics = false,
 }: {
     databaseId: string;
     assetId: string;
@@ -2585,6 +2631,7 @@ export async function* fetchAssetS3FilesStreaming({
     pageSize?: any;
     assetVersionId?: string | null | undefined;
     showArchived?: boolean;
+    includeMetrics?: boolean;
 }) {
     let nextToken = null;
     let pageNumber = 0;
@@ -2600,6 +2647,7 @@ export async function* fetchAssetS3FilesStreaming({
             pageSize,
             assetVersionId,
             showArchived,
+            includeMetrics,
         });
 
         if (!result.success) {

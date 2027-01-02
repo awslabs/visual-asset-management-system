@@ -91,7 +91,13 @@ describe("downloadAsset", () => {
     beforeEach(() => jest.clearAllMocks());
 
     const download = () =>
-        downloadAsset({ databaseId: "db1", assetId: "a1", key: "/f.txt", versionId: "v1" });
+        downloadAsset({
+            databaseId: "db1",
+            assetId: "a1",
+            key: "/f.txt",
+            versionId: "v1",
+            downloadContext: "standard",
+        });
 
     it("returns a blocked request's message without the status", async () => {
         (apiClient.post as jest.Mock).mockRejectedValue(blocked());

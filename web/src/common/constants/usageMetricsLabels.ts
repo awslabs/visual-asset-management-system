@@ -1,0 +1,93 @@
+/*
+ * Copyright 2026 Amazon.com, Inc. or its affiliates. All Rights Reserved.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/**
+ * Every user-visible word of the usage metrics and favorites views (#3103) in one place: labels,
+ * tooltips, notices, toast titles and accessible names. The views import from here instead of
+ * writing the text in the component, so a wording change (or a translation) is one edit.
+ *
+ * Text that names the entity ("asset") is built by a function from `Synonyms`, as everywhere else in
+ * the app (web/CLAUDE.md section 9.4); the plain labels below name no entity.
+ */
+
+import Synonyms from "../../synonyms";
+
+/** Metric names, used by the asset panel, the file popover, the database columns and the sort. */
+export const USAGE_LABELS = {
+    downloads: "Downloads",
+    viewerDownloads: "Viewer downloads",
+    uploads: "Uploads",
+    workflowRuns: "Workflow runs",
+    favorites: "Favorites",
+    lastDownload: "Last download",
+    lastViewed: "Last viewed",
+    lastUpload: "Last upload",
+    lastWorkflowRun: "Last workflow run",
+} as const;
+
+/** Headings of the columns in the usage popovers. */
+export const USAGE_GROUPS = {
+    favoritesWorkflows: "Favorites and workflow runs",
+    downloads: "Downloads and views",
+    uploads: "Upload activity",
+} as const;
+
+/** Column headers of the databases list: counts read "Total ...", dates keep "Last ...". */
+export const USAGE_COLUMN_LABELS = {
+    downloads: "Total Downloads",
+    viewerDownloads: "Total Viewer downloads",
+    uploads: "Total Uploads",
+    favorites: "Total Favorites",
+} as const;
+
+export const USAGE_TEXT = {
+    /** Header of the file usage popover and the details-panel row. */
+    usage: "Usage",
+    loadingUsage: "Loading usage",
+    retry: "Retry",
+    /** Read by a screen reader in place of a dash. */
+    noneRecorded: "none recorded",
+    usageNotAvailable: "Usage not available",
+    favoriteCountNotAvailable: "Favorite count not available",
+    closeUsage: "Close usage",
+    /** Toast title when a favorite change is refused; neighbouring toasts read "<Noun> <verb> failed". */
+    favoriteUpdateFailed: "Favorite update failed",
+    /** Visible text of the favorite toggle, like Subscribe / Subscribed beside it. */
+    favorite: "Favorite",
+    favorited: "Favorited",
+} as const;
+
+/** "5 files" beside a download count. */
+export const filesDelivered = (files: number): string => `${files.toLocaleString()} files`;
+
+export const favoriteCountSpoken = (count: number): string =>
+    `${count} ${count === 1 ? "favorite" : "favorites"}`;
+
+export const usageSectionLabel = (): string => `${Synonyms.Asset} usage`;
+
+export const usageUnavailableForAsset = (): string =>
+    `Usage metrics are not available for this ${Synonyms.asset}.`;
+
+/** Shown in place of the star and the usage block of an archived asset, which has no live counters. */
+export const usageHiddenForArchived = (): string =>
+    `Usage metrics and favorites are not shown for an archived ${Synonyms.asset}. Restore the ${Synonyms.asset} to see them.`;
+
+export const usageOfFile = (fileName: string): string => `Usage of ${fileName}`;
+
+export const lastActor = (actor: string): string => `by ${actor}`;
+
+export const favoriteStateUnknown = (name: string): string =>
+    `Your favorite state for ${name} is not known`;
+export const removeFromFavorites = (name: string): string => `Remove ${name} from your favorites`;
+export const addToFavorites = (name: string): string => `Add ${name} to your favorites`;
+export const retryFavoriteState = (name: string): string =>
+    `Retry reading your favorite state for ${name}`;
+
+/**
+ * The accessible name of the favorite toggle: it starts with the visible text (for example
+ * "Favorite (3)") so the name contains the label (WCAG 2.5.3), then says what the button does.
+ */
+export const favoriteButtonName = (visibleText: string, action: string): string =>
+    `${visibleText}: ${action}`;

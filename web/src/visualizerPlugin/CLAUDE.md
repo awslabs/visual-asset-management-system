@@ -193,6 +193,10 @@ Each `compareFiles` entry is a fully resolved `{ databaseId, assetId, key, versi
     410 (archived) or 404 must be rendered as **that entry's** state while the other entries still
     render; do not collapse the comparison into one error. `downloadAsset` returns
     `[false, message, status]` on failure so the status can be classified.
+-   Every `downloadAsset` call in a viewer sets `downloadContext: "viewer"` (a required field), so the read
+    is counted as a viewer download (once per user and file in a window) and never as a normal download;
+    a viewer that streams builds its URL with `buildFileStreamUrl` (`services/downloadContext.ts`, context
+    `viewer`) or reads through `fetchPresignedFile`, which sends it. Thumbnails and previews send `preview`.
 -   A viewer that opts into `allowCrossAsset` should offer a per-entry **version picker**
     (`fetchFileVersions` from `AssetVersionService`, one list per db+asset+key) and re-fetch only the
     entry whose version changed.

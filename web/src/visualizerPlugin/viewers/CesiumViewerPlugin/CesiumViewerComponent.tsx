@@ -10,6 +10,7 @@ import { ViewerPluginProps } from "../../core/types";
 import { VIEWER_LAYER, PANEL_BOTTOM, aboveHostFooter } from "../../core/viewerLayers";
 import { CesiumDependencyManager } from "./dependencies";
 import { installPresignedStreamReads } from "./presignedStreamReads";
+import { buildFileStreamUrl, fileStreamPrefix } from "../../../services/downloadContext";
 import CesiumSceneGraph from "./components/CesiumSceneGraph";
 import {
     describeTilesetFailure,
@@ -95,9 +96,7 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
     useEffect(() => {
         if (!cesiumLoaded || !config) return;
         return installPresignedStreamReads((window as any).Cesium, {
-            streamPrefix: `${config.api}database/${databaseId}/assets/${encodeURIComponent(
-                assetId
-            )}/download/stream/`,
+            streamPrefix: fileStreamPrefix(config.api, databaseId, assetId),
             databaseId,
             assetId,
         });
@@ -184,18 +183,15 @@ const CesiumViewerComponent: React.FC<ViewerPluginProps> = ({
                 throw new Error("Configuration not available");
             }
 
-            // Don't encode the entire path - Cesium needs the slashes to resolve relative paths
-            // Only encode individual path segments to handle special characters
-            const pathSegments = fileKey.split("/");
-            const encodedSegments = pathSegments.map((segment) => encodeURIComponent(segment));
-            const encodedFileKey = encodedSegments.join("/");
-
-            let url = `${config.api}database/${databaseId}/assets/${encodeURIComponent(
-                assetId
-            )}/download/stream/${encodedFileKey}`;
-            if (assetVersionId) {
-                url += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
-            }
+            // Only each path segment is encoded: Cesium needs the slashes to resolve relative paths.
+            const url = buildFileStreamUrl({
+                apiBase: config.api,
+                databaseId,
+                assetId,
+                fileKey,
+                assetVersionId,
+                downloadContext: "viewer",
+            });
             // Note: versionId (S3 file version) is NOT passed for Cesium — tileset viewers
             // require all files from the same version context, which only assetVersionId provides
             return url;

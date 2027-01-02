@@ -444,6 +444,8 @@ const MyViewerComponent: React.FC<ViewerPluginProps> = ({
                     versionId: versionId || "",
                     assetVersionId,
                     downloadType: "assetFile",
+                    // Required: a viewer read is counted as a viewer download, never a normal download.
+                    downloadContext: "viewer",
                 });
 
                 if (response !== false && Array.isArray(response)) {
@@ -609,6 +611,7 @@ const MyMultiFileComponent: React.FC<ViewerPluginProps> = ({
                         versionId: "",
                         assetVersionId,
                         downloadType: "assetFile",
+                        downloadContext: "viewer",
                     });
                     if (response && response[0] !== false) {
                         urls.push(response[1]);

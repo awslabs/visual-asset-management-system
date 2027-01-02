@@ -1063,6 +1063,58 @@ From v2.8.0, the AWS Step Functions state machine VAMS creates for a workflow ca
 -   **Tagging does not block a save or a subscription.** When the tag call is refused, for example by a role without the new grant or by an AWS Organizations tag policy, VAMS logs a warning and the state machine or topic stays untagged.
 -   **Existing state machines and topics stay untagged.** The uninstall page selects them by the workflow role, the workflow tables and the asset table instead.
 
+### v2.8.0 and later: usage metrics upload backfill and reconcile
+
+Usage counting and favorites (`app.usageMetrics`) start counting at the deploy. Two tools in `infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/` bring an existing deployment in line. Both are dry runs unless `--apply` is given (with `--confirm-account <account id>`), idempotent, resumable with `--resume`, rate limited, and safe to run while VAMS is live. The README beside the tools (`infra/deploymentDataMigration/v2.7_to_v2.8/upgrade/v2.7_to_v2.8_migration_README.md` in the repository) lists every argument, the IAM actions and the dry run output.
+
+1.  **Upload backfill (once, after the deploy).** Gives each asset the upload count and last upload from the file version history. `--cutover` is required: the time the live counters began counting, which is the end of the stack update that deployed the aggregator. Run the backfill promptly after that update. When unsure choose the earlier time: a later cutover counts uploads twice, an earlier one only undercounts. A dry run flags the assets whose live counters show counting started before the cutover and `--apply` is refused until you fix it or give `--skip-flagged` or `--accept-double-count-risk`; the check sees only assets whose newest live upload is before the cutover, so it is a partial safeguard, not a guarantee (`--find-first-live-count` explains what its output can and cannot prove).
+
+    ```bash
+    cd infra/deploymentDataMigration/v2.7_to_v2.8/upgrade
+    python usage_upload_backfill.py --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --cutover 2026-12-30T08:00:00Z
+    python usage_upload_backfill.py --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --cutover 2026-12-30T08:00:00Z --apply --confirm-account <account id>
+    ```
+
+2.  **Reconcile (after the upload backfill, and again when needed).** Repairs favorite counts, each user's favorites counter, rows of assets that no longer exist, and the database roll-ups. **It is a release prerequisite of the favorites feature.** Run it after turning `app.usageMetrics.enabled` off and on again, after a favorite count looks wrong, and before a release (`--fail-on-drift` makes a dry run exit 3 when anything drifted).
+
+    ```bash
+    python usage_metrics_reconcile.py all --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region>
+    python usage_metrics_reconcile.py all --resource-prefix <ResourceNamesSSMParamPrefixOutput> --region <region> --apply --confirm-account <account id>
+    ```
+
+    The roll-up repairs need the usage metrics queue to be empty. A second dry run must report no drift.
+
+-   **Download counts are not backfilled.** They are not rebuilt from the audit log; counting starts at the deploy. The reconcile tool compares each database's download counters with the sum of its assets and only rewrites them with `--fix-rollups`. Roll-ups sum the assets that exist, so a repair can lower a database's number. `orphan-metrics` removes the counters of permanently deleted assets for good, download counts included: run it last, read its dry run (`download-counts-removed`) first, and give `--delete-orphans` beside `--apply` when it reports orphan rows. Without that flag the apply command above runs as written when there are no orphan rows, and exits with code 2 before writing anything when there are.
+
+### v2.8.0 and later: permissions for usage metrics and favorites
+
+The usage metrics and favorites routes are new, and the update changes no existing role. A role keeps the constraints it was created with, so what a role can do with the new routes depends on the permission template it was built from. Every role also keeps what it had: no role loses access to an existing route. Each metrics route and the favorite mark still check `GET` on the asset, so a role sees counters and marks favorites only for assets it can read, and it sees the names of the users who acted last only where it also holds `PUT` on the asset.
+
+**Gets the new grants automatically (the next deployment writes them):**
+
+-   `admin`: its allow-all API constraint covers all four routes.
+-   `basicReadOnly`: the update adds two constraints, `GET /favorites` and `PUT` and `DELETE` on the favorite route (`initial_basicro_allow_favorites_api` and `initial_basicro_allow_favorite_api`). The metrics routes follow its existing `GET /database` grant.
+
+**Needs the constraints added (custom roles built from a template):**
+
+| Role built from (before this release)                                   | Reaches without any change                                                                                                                | Needs a constraint added                                                                                                            |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Database Admin                                                          | `GET .../metrics` and `.../metrics/files` (through `GET /database`); favorite `PUT` and `DELETE` (through its `/database` write prefix)   | `GET /favorites` (outside `/database`): the role can mark and unmark a favorite but cannot list them                                |
+| Database User                                                           | The metrics routes; favorite `PUT` (through `PUT /database/<id>/`)                                                                        | `GET /favorites` and the favorite `DELETE`: the role can mark a favorite but cannot unmark or list it                               |
+| Database Read-Only, Global Read-Only                                    | The metrics routes (through `GET /database`)                                                                                              | `GET /favorites` and the favorite `PUT` and `DELETE`: no favorites at all                                                           |
+| Other templates (tag admin, audit reader, compliance, EDH, deny-tagged) | The metrics routes, where the template grants `GET /database`; none of them can read an asset through the API, so the routes answer `404` | Nothing: these templates are not meant to read assets, and the usage metrics release gives them no favorites grant (no change made) |
+
+A role created from the current templates has all of this. Do not import a template again into a role that exists: each import creates new constraints next to the old ones. Add the two constraints to the role instead, once per role, with `<ROLE>` set to the role name:
+
+```bash
+vamscli role constraint create -c <ROLE>-api-routes-favorites --json-input '{"name":"<ROLE>-api-routes-favorites","description":"Allow listing the own favorite assets of the user","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/favorites"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<ROLE>","permission":"GET","permissionType":"allow"}]}'
+vamscli role constraint create -c <ROLE>-api-routes-favorite --json-input '{"name":"<ROLE>-api-routes-favorite","description":"Allow marking an asset as favorite and removing the mark","objectType":"api","criteriaAnd":[{"field":"route__path","operator":"equals","value":"/database/[^/]+/assets/[^/]+/favorite"}],"criteriaOr":[],"groupPermissions":[{"groupId":"<ROLE>","permission":"PUT","permissionType":"allow"},{"groupId":"<ROLE>","permission":"DELETE","permissionType":"allow"}]}'
+```
+
+A Database Admin role needs only the first command. For a Database User role, replace `[^/]+` after `/database/` in the second command with the role's database id to keep the favorite mark to that database, as the template does. A grant takes effect within about a minute. To create a new role from a template instead, use `vamscli role create` and `vamscli role constraint template import`, or `tools/permissionsSetup/apply_template.py` (see its README); both write the current constraints. The web app, the CLI and the MCP server explain this when the API answers `403` to a favorite remove or list.
+
+Older web apps and CLIs: a browser tab opened before the update and a VAMS CLI older than this release send no `downloadContext`, so their preview, thumbnail and viewer fetches count as downloads until the page is reloaded and the CLI is updated.
+
 ### v2.8.0 and later: NVIDIA FoundationFlow scene-flow pipeline
 
 The NVIDIA FoundationFlow pipeline (`app.pipelines.useNvidiaFoundationFlow`, in its own nested stack) is new and off by default, so an update needs no action. When you turn it on, its image build reaches `github.com` (the `nvidia-isaac/FoundationFlow` clone), `download.pytorch.org` and `snapshot.ubuntu.com`, and its jobs download the checkpoint from Hugging Face; a deployment whose network allows only named hosts adds them first (see [Prerequisites](prerequisites.md)). See [NVIDIA FoundationFlow](../pipelines/nvidia-foundationflow.md).
