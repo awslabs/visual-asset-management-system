@@ -1598,6 +1598,8 @@ With the add-on on, the deployment creates:
 
 The add-on's file and asset subscribers are on from the first deploy, so a default deployment catalogs without another setting. Nothing is catalogued until an asset carries the Data Catalog capability: a database that exists before the update allows no capability until an administrator adds it, so the update starts no catalog run on its own.
 
+**Updating a 2.8 line that already has catalogs.** The `file_index` table gains a last column, `topic_stats` (per-topic statistics of ROS 2, MCAP and ROS 1 bags). The deploy adds the column to the AWS Glue table in place. No migration step and no rebuild is needed: a partition written before the update has no such column and a query that selects it returns null for those rows, and the next catalog run that commits for an asset rewrites its `file_index` with the column. Statistics appear for a bag after that asset is reprocessed. The catalog code also changed, so a file that earlier failed for a limit (`fileTooLargeForLambda` or `extractLimitExceeded`) or with a time-out is tried once again by the next run that plans it; files that were catalogued successfully are not extracted again.
+
 The add-on is off by default in the AWS GovCloud (US) and AWS European Sovereign Cloud templates. Both partitions are checked by synthesizing the templates only. Where `app.govCloud.enabled` is `true`, the cap of five on the asset subscriber's concurrent invocations is not applied, because the partitions' Lambda event source mapping documentation does not confirm a scaling setting on an Amazon SQS mapping.
 
 ### v2.7.0 to v2.7.1

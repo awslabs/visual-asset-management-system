@@ -10,6 +10,12 @@
  * documentation/docusaurus-site/src/components/ConfigBuilder/addon/assetDataCatalog.ts.
  */
 import type { Config } from "../config";
+import type { ConfigAssetDataCatalogRos2 } from "./assetDataCatalogRos2Config";
+import {
+    applyAssetDataCatalogRos2Defaults,
+    assetDataCatalogRos2VpcRequiringFeatures,
+    validateAssetDataCatalogRos2Config,
+} from "./assetDataCatalogRos2Config";
 
 // ============================================================================================
 // Constants that shape the deployment
@@ -22,7 +28,7 @@ import type { Config } from "../config";
  * is not listed: it is false when absent, so a configuration with no block deploys none of the add-on.
  * The shipped `config.json` and every template set it to false; an operator turns the add-on on.
  */
-const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled"> = {
+const ASSET_DATA_CATALOG_DEFAULTS: Omit<ConfigAssetDataCatalog, "enabled" | "ros2"> = {
     launcher: { maxConcurrency: 5, batchingWindowSeconds: 60 },
     catalog: {
         distributedMapMaxConcurrency: 10,
@@ -99,6 +105,8 @@ export interface ConfigAssetDataCatalog {
         maxAssetsPerDatabaseQuery: number;
         maxBytesScannedPerUserPerHour: number;
     };
+    /** ROS 2 sub-switches and their caps (`assetDataCatalogRos2Config.ts`). */
+    ros2: ConfigAssetDataCatalogRos2;
 }
 
 /** Fills in the add-on block: absent objects and keys take their defaults, a given value is kept. */
@@ -122,14 +130,18 @@ export function applyAssetDataCatalogDefaults(config: Config): void {
         }
         (block as unknown as Record<string, unknown>)[group] = filled;
     }
+    applyAssetDataCatalogRos2Defaults(block);
 }
 
 /** The enabled add-on features that require a VPC, named as getConfig() reports them. */
 export function assetDataCatalogVpcRequiringFeatures(config: Config): string[] {
     const block = config.app.addons.useAssetDataCatalog;
-    return block.enabled && block.catalog.useFargateExtractor
-        ? ["addons.useAssetDataCatalog.catalog.useFargateExtractor"]
-        : [];
+    return [
+        ...(block.enabled && block.catalog.useFargateExtractor
+            ? ["addons.useAssetDataCatalog.catalog.useFargateExtractor"]
+            : []),
+        ...assetDataCatalogRos2VpcRequiringFeatures(config),
+    ];
 }
 
 /** Throws unless `value` is an integer in `[min, max]`. */
@@ -161,6 +173,8 @@ export function validateAssetDataCatalogConfig(config: Config): void {
                 `(a JSON boolean). Received: ${JSON.stringify(block.enabled)}`
         );
     }
+    // Before the early return: a compute sub-switch that is on under an add-on that is off is refused.
+    validateAssetDataCatalogRos2Config(config);
     if (!block.enabled) return;
     if (!ASSET_DATA_CATALOG_PARTITIONS.includes(config.env.partition)) {
         throw new Error(

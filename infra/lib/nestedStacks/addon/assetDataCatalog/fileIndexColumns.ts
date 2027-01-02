@@ -28,6 +28,7 @@ export const FILE_INDEX_COLUMNS: { name: string; type: string }[] = [
     { name: "message_count", type: "bigint" },
     { name: "schema_hash", type: "string" },
     { name: "cataloged_at", type: "timestamp" },
+    { name: "topic_stats", type: "string" },
 ];
 
 /** The partition keys of `file_index`: hashes of the database id and the asset id. */

@@ -162,6 +162,7 @@ describe("the add-on switches reach the listing Lambdas", () => {
                 ADDON_APP_FEATURES.EDH_AMI_RECIPES,
                 ADDON_APP_FEATURES.MIRIS_ADDON,
                 ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ADDON,
+                ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_HEALTH_STATS,
                 ...COMMERCIAL_CORE,
             ].join(",")
         );

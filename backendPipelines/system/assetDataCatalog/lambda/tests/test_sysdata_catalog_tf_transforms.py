@@ -424,6 +424,18 @@ def test_the_schema_takes_a_derived_container_table_with_one_topic():
         schema.parse_catalog_schema(json.dumps(without_topics).encode())
 
 
+def test_a_cut_message_is_counted_in_the_topic_health_statistics(world):
+    limit = load_local("catalogTransforms").TRANSFORMS_PER_MESSAGE_LIMIT
+    items = [transform("odom", "f%d" % i, i) for i in range(limit + 1)]
+    recording = [("/tf", TF_TYPE, [(1_000, tf_cdr(items)), (2_000, tf_cdr(items[:2]))]),
+                 ("/imu", "sensor_msgs/msg/Imu", [(1_500, imu_cdr(1))])]
+    _, result, _ = run(world, "/bag/cut_stats.mcap", mcap_of(recording))
+    stats = json.loads(result["fileIndexRow"]["topic_stats"])
+    by_topic = {entry["topic"]: entry for entry in stats["topics"]}
+    assert by_topic["/tf"]["transforms_truncated_count"] == 1
+    assert "transforms_truncated_count" not in by_topic["/imu"]
+
+
 def test_non_finite_numbers_are_null_and_the_stamp_is_bounded_to_64_bits():
     module = load_local("catalogTransforms")
     nan, inf = float("nan"), float("inf")

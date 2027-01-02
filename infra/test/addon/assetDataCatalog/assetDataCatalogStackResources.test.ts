@@ -126,6 +126,7 @@ describe("the Glue database and file_index", () => {
             "message_count",
             "schema_hash",
             "cataloged_at",
+            "topic_stats",
         ]);
         const types = new Set(columns.map((c) => c.Type));
         expect(types).toContain("bigint");

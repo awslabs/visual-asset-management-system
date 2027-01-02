@@ -130,3 +130,10 @@ export const REPROCESS_DENIED_MESSAGE = `You do not have permission to reprocess
 export const DATABASE_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.database}.`;
 export const NOT_DISTRIBUTABLE_MESSAGE = `${Synonyms.Asset} not distributable: a query returns file content, so it is turned off for this ${Synonyms.asset}.`;
 export const ASSET_QUERY_DENIED_MESSAGE = `You do not have permission to query this ${Synonyms.asset}.`;
+
+/** Whether this deployment publishes the ROS 2 bag health statistics switch (read from the cached config). */
+export function isRos2HealthStatsFeatureEnabled(): boolean {
+    return normalizeFeaturesEnabled(appCache.getItem("config")?.featuresEnabled).includes(
+        addonFeaturesEnabled.ASSET_DATA_CATALOG_ROS2_HEALTH_STATS
+    );
+}

@@ -34,6 +34,7 @@ import {
     type DataCatalogSchemaTable,
 } from "./api/assetDataCatalogAPIService";
 import DataCatalogPanel from "./DataCatalogPanel";
+import TopicHealthPanel from "./TopicHealthPanel";
 import RefreshFailedLine from "./RefreshFailedLine";
 import { getCachedAssetStatus, setCachedAssetStatus } from "./dataCatalogStatusCache";
 import {
@@ -45,6 +46,7 @@ import {
     REPROCESS_OUTCOME_UNKNOWN_MESSAGE,
     UNKNOWN_FAILURE_REASON_TEXT,
     databasePageHref,
+    isRos2HealthStatsFeatureEnabled,
     nextPollDelayMs,
     noTableNoLiveFilesText,
     noTableRootFilesText,
@@ -53,7 +55,7 @@ import {
 
 const FILE_INDEX = "file_index";
 
-type CatalogView = "overview" | "tables" | "query";
+type CatalogView = "overview" | "tables" | "query" | "topics";
 
 const ALREADY_BUILDING_REASON = `A reprocess is already running for this ${Synonyms.asset}.`;
 
@@ -112,6 +114,9 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
     const [pickedView, setPickedView] = useState<CatalogView | null>(null);
     // Set once Tables or Query was shown: the panel (and its schema read) mounts only then.
     const panelOpened = useRef(false);
+    // Set once Topics was shown: its one read starts then, not with the tab.
+    const topicsOpened = useRef(false);
+    const topicsOffered = isRos2HealthStatsFeatureEnabled();
 
     useEffect(() => {
         mounted.current = true;
@@ -314,7 +319,8 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
         status.catalogStatus === "ready" && dataTables.length > 0 ? "query" : "overview";
     const requested = pickedView ?? defaultView;
     const view: CatalogView = !queryable ? "overview" : requested;
-    if (view !== "overview") panelOpened.current = true;
+    if (view === "topics") topicsOpened.current = true;
+    else if (view !== "overview") panelOpened.current = true;
 
     const statusLine = (
         <SpaceBetween direction="horizontal" size="xs" alignItems="center">
@@ -474,6 +480,9 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                                 { id: "overview", text: "Overview" },
                                 { id: "tables", text: "Tables", disabled: !queryable },
                                 { id: "query", text: "Query", disabled: !queryable },
+                                ...(topicsOffered
+                                    ? [{ id: "topics", text: "Topics", disabled: !queryable }]
+                                    : []),
                             ]}
                         />
                         {view !== "overview" && statusLine}
@@ -485,8 +494,13 @@ const DataCatalogTab: React.FC<AssetTabProps> = ({
                     )}
                     {view === "overview" && overview}
                     {/* Once opened the panel stays mounted (hidden while the catalog is not ready), so a reprocess does not drop the query form and results. */}
+                    {topicsOpened.current && (
+                        <div hidden={view !== "topics"}>
+                            <TopicHealthPanel databaseId={databaseId} assetId={assetId} />
+                        </div>
+                    )}
                     {panelOpened.current && (
-                        <div hidden={view === "overview"}>
+                        <div hidden={view === "overview" || view === "topics"}>
                             <DataCatalogPanel
                                 scope={{
                                     kind: "asset",
