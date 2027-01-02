@@ -75,8 +75,11 @@ RUN printf 'deb [signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] %s no
 # Install additional dependencies into Isaac Lab's own environment: every package at the version and hash
 # in requirements.lock, the hashed uv export of the uv.lock beside it (its header holds the command). The
 # uv project's constraint-dependencies are the base image's frozen package set (base-constraints.txt), so
-# the lock leaves every package the base ships at the base's version; regenerate base-constraints.txt
-# whenever ISAAC_LAB_DIGEST moves, then copy it into pyproject.toml, then run `uv lock` and the export.
+# the lock leaves every package the base ships at the base's version, except the security moves that
+# tests/test_requirements_lock_base_constraints.py names (BASE_IMAGE_SECURITY_MOVES: certifi, whose CA bundle
+# botocore reads for the job's AWS calls), which this install replaces in the base's environment; regenerate
+# base-constraints.txt whenever ISAAC_LAB_DIGEST moves, then copy it into pyproject.toml with those moves
+# applied (drop a move the new base already ships), then run `uv lock` and the export.
 # boto3 is not in the base image; MoviePy 1.x with imageio-ffmpeg is what Isaac Lab's --video recording
 # needs (MoviePy 2.x fails to import there). MoviePy 1.0.3 publishes no wheel, so it is the one package
 # built from its source archive (--no-binary moviepy); its hash is still checked. --no-build-isolation builds it

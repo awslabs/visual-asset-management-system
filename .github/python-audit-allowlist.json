@@ -1,13 +1,6 @@
 {
     "entries": [
         {
-            "id": "PYSEC-2026-4320",
-            "package": "certifi",
-            "projects": ["backendPipelines/simulation/isaacLabTraining/container"],
-            "reason": "certifi 2026.7.22 is the version the digest-pinned Isaac Lab base image ships (backendPipelines/simulation/isaacLabTraining/container/base-constraints.txt). The image's lock must leave every base-image package at the base's version so a build never changes a package NVIDIA ships, so the fix (2026.10.18) cannot be taken here. The fix arrives with the next base image digest, when base-constraints.txt is regenerated.",
-            "reviewBy": "2027-02-28"
-        },
-        {
             "id": "PYSEC-2026-215",
             "package": "idna",
             "projects": ["backendPipelines/simulation/isaacLabTraining/container"],
