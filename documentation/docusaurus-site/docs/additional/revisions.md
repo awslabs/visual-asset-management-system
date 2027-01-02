@@ -62,6 +62,8 @@ This page tracks the version history of the Visual Asset Management System (VAMS
 
 **Other changes:**
 
+-   **Dependency security update: docutils in the SYSTEM GenAI metadata Blender image** — `docutils` 0.23.2 replaces the 0.22.4 that Blender 5.2.5 bundles in its own Python and resolves two security advisories (GHSA-c3cf-rq9c-2hg9, GHSA-v94f-35v7-v735). Nothing that Blender or the pipeline runs imports it. (issue #3099)
+
 **Known issues:**
 
 -   The Image to 3D SAM 3D image, off by default, installs `bleach` 6.4.0, which `nbconvert` pulls in through upstream's `jupyter` pin. It has an advisory about CPU exhaustion in `bleach.linkify` with `parse_email=True` (GHSA-g75f-g53v-794x) that no `bleach` release fixes yet. No VAMS code imports `bleach`, and `nbconvert` uses only `bleach.clean`, so the image does not run the affected function. The CI dependency audit accepts the advisory, and the image moves to a fixed `bleach` release once one is published; the advisory is re-checked by 2027-02-28. (issue #1909)
