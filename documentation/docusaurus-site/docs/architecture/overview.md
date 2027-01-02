@@ -140,6 +140,7 @@ graph TD
     APIBuilder["ApiBuilder<br/>(Primary API Route Wiring)"]
     APIBuilder2["ApiBuilder2<br/>(Secondary API Route Wiring)"]
     APIBuilder3["ApiBuilder3<br/>(Audit Log Search and run-time<br/>bucket registration, when enabled)"]
+    APIBuilder4["ApiBuilder4<br/>(New API route families)"]
     Search["SearchBuilder<br/>(OpenSearch, vector indexing, /search/nlp)"]
     Pipelines["PipelineBuilder<br/>(Processing Pipelines)"]
     Addons["AddonBuilder<br/>(Garnet Framework, Physna Sync,<br/>EDH Workstations, Miris Spatial Streaming)"]
@@ -163,6 +164,8 @@ graph TD
     Names --> APIBuilder2
     Storage --> APIBuilder3
     Names --> APIBuilder3
+    Storage --> APIBuilder4
+    Names --> APIBuilder4
     APIBuilder --> APIBuilder2
     Storage --> Search
     Names --> Search
@@ -181,6 +184,7 @@ graph TD
     APIBuilder --> API
     APIBuilder2 --> API
     APIBuilder3 --> API
+    APIBuilder4 --> API
     Search --> API
     Addons --> API
     Custom --> API

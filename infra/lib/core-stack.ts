@@ -12,6 +12,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import { ApiBuilderNestedStack } from "./nestedStacks/apiLambda/apiBuilder-nestedStack";
 import { ApiBuilder2NestedStack } from "./nestedStacks/apiLambda/apiBuilder2-nestedStack";
 import { ApiBuilder3NestedStack } from "./nestedStacks/apiLambda/apiBuilder3-nestedStack";
+import { ApiBuilder4NestedStack } from "./nestedStacks/apiLambda/apiBuilder4-nestedStack";
 import { StorageResourcesBuilderNestedStack } from "./nestedStacks/storage/storageBuilder-nestedStack";
 import { AuthBuilderNestedStack } from "./nestedStacks/auth/authBuilder-nestedStack";
 import { RouteRegistry } from "./nestedStacks/apiLambda/apiRouteRegistry";
@@ -289,7 +290,7 @@ export class CoreVAMSStack extends cdk.Stack {
             //Deploy Backend API framework - secondary stack (nested stack).
             //Holds API domains moved out of ApiBuilder to keep both stacks clear of the
             //per-template CloudFormation ceilings (500 resources, 1 MB template body).
-            //Add new API endpoints here. See "API Stack Ceilings" in infra/CLAUDE.md.
+            //New route families go in ApiBuilder4. See "Where new API routes go" in infra/CLAUDE.md.
             const apiBuilder2NestedStack = new ApiBuilder2NestedStack(this, "ApiBuilder2", {
                 config: props.config,
                 registry: apiRouteRegistry,
@@ -339,6 +340,20 @@ export class CoreVAMSStack extends cdk.Stack {
             if (runtimeBucketsEnabled) {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.RUNTIMEBUCKETS);
             }
+
+            //Deploy Backend API framework - fourth stack (nested stack), always built. Holds no Lambda
+            //today; new API route families are built here (see "Where new API routes go" in
+            //infra/CLAUDE.md). It needs only the storage tables and the resource-name parameters.
+            const apiBuilder4NestedStack = new ApiBuilder4NestedStack(this, "ApiBuilder4", {
+                config: props.config,
+                registry: apiRouteRegistry,
+                storageResources: storageResourcesNestedStack.storageResources,
+                lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
+                vpc: this.vpc,
+                subnets: this.subnetsIsolated,
+            });
+            apiBuilder4NestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilder4NestedStack.addStackDependency(resourceNamesNestedStack);
 
             //Deploy OpenSearch Serverless (nested stack)
             const searchBuilderNestedStack = new SearchBuilderNestedStack(
@@ -523,6 +538,7 @@ export class CoreVAMSStack extends cdk.Stack {
             if (apiBuilder3NestedStack) {
                 apiNestedStack.addStackDependency(apiBuilder3NestedStack);
             }
+            apiNestedStack.addStackDependency(apiBuilder4NestedStack);
             apiNestedStack.addStackDependency(searchBuilderNestedStack);
             apiNestedStack.addStackDependency(addonBuilderNestedStack);
             apiNestedStack.addStackDependency(customBuilderNestedStack);

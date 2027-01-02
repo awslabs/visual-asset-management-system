@@ -32,6 +32,7 @@ graph TD
     Api["ApiBuilder"]
     Api2["ApiBuilder2"]
     Api3["ApiBuilder3"]
+    Api4["ApiBuilder4"]
     Search["SearchBuilder"]
     Pipeline["PipelineBuilder"]
     Addon["AddonBuilder"]
@@ -54,6 +55,8 @@ graph TD
     Names --> Api2
     Storage --> Api3
     Names --> Api3
+    Storage --> Api4
+    Names --> Api4
     Api --> Api2
     Storage --> Search
     Names --> Search
@@ -67,6 +70,7 @@ graph TD
     Api --> Rest
     Api2 --> Rest
     Api3 --> Rest
+    Api4 --> Rest
     Search --> Rest
     Addon --> Rest
     Storage --> Web
@@ -86,6 +90,7 @@ graph TD
 | ApiBuilder              | `nestedStacks/apiLambda/apiBuilder-nestedStack.ts`               | Primary API routes and Lambda wiring                                                                                                                                                                           |
 | ApiBuilder2             | `nestedStacks/apiLambda/apiBuilder2-nestedStack.ts`              | Secondary API routes and Lambda wiring                                                                                                                                                                         |
 | ApiBuilder3             | `nestedStacks/apiLambda/apiBuilder3-nestedStack.ts`              | Third API stack: audit log search and the run-time bucket registration routes (own template size budget; built when `app.auditLogging.search.enabled` or `app.assetBuckets.runtimeRegistration.enabled` is on) |
+| ApiBuilder4             | `nestedStacks/apiLambda/apiBuilder4-nestedStack.ts`              | Fourth API stack: the home of new API route families (built in every deployment; one placeholder resource until the first function lands)                                                                      |
 | RestApi                 | `nestedStacks/apiLambda/api-nestedStack.ts`                      | Amazon API Gateway REST API and Lambda authorizer, built from the route registry                                                                                                                               |
 | StaticWeb               | `nestedStacks/staticWebApp/staticWebBuilder-nestedStack.ts`      | Amazon S3 + Amazon CloudFront or ALB hosting                                                                                                                                                                   |
 | PipelineBuilder         | `nestedStacks/pipelines/pipelineBuilder-nestedStack.ts`          | Processing pipeline orchestrator                                                                                                                                                                               |
@@ -174,7 +179,7 @@ Missing `setupSecurityAndLoggingEnvironmentAndPermissions` breaks authorization 
 
 ## API Route Wiring
 
-Routes are wired with the `attachFunctionToApi` helper (`lib/nestedStacks/apiLambda/apiRouteRegistry.ts`) from the nested stack that builds the route's Lambda function. Add new core routes in `apiBuilder2-nestedStack.ts` (a template size guard, `infra/test/api/nestedTemplateSizeGuard.test.ts`, fails when an API stack nears the 1,000,000 byte CloudFormation limit, and then new functions go in `apiBuilder3-nestedStack.ts`); use `apiBuilder-nestedStack.ts` only when the function must share a function instance defined there.
+Routes are wired with the `attachFunctionToApi` helper (`lib/nestedStacks/apiLambda/apiRouteRegistry.ts`) from the nested stack that builds the route's Lambda function. Build a new route family in `apiBuilder4Routes.ts`, which the ApiBuilder4 stack calls, and register its routes with `attachRoutes`; a new route of an existing family goes in the stack that already builds its Lambda (a template size guard, `infra/test/api/nestedTemplateSizeGuard.test.ts`, fails when an API stack nears the 1,000,000 byte CloudFormation limit); use `apiBuilder-nestedStack.ts` only when the function must share a function instance defined there.
 
 ### Attaching a Function to Amazon API Gateway
 
@@ -433,7 +438,7 @@ Features are tracked in the `enabledFeatures` array on `CoreVAMSStack` and persi
 1. Create the builder function in `lib/lambdaBuilder/{domain}Functions.ts`
 2. Follow the standard pattern with all four security calls
 3. Grant Amazon DynamoDB table permissions (`grantReadData` or `grantReadWriteData`)
-4. Wire to Amazon API Gateway using `attachFunctionToApi()`, in `apiBuilder2-nestedStack.ts` for a new core route
+4. Wire to Amazon API Gateway: a new core route family is built in `apiBuilder4Routes.ts` and registered with `attachRoutes()`; a route of an existing family uses `attachFunctionToApi()` in the stack that builds its Lambda
 
 ### Adding a New Amazon DynamoDB Table
 

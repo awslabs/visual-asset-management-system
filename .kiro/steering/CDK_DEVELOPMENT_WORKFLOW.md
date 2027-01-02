@@ -88,6 +88,7 @@ CoreVAMSStack (root)
   |     |    and the compliance routes + trigger / workflow-callback Lambdas)
   |     |                                                    -> storage, resourceNames, ApiBuilder
   |     +-- ApiBuilder3 (audit log search and run-time bucket registration with its validation Lambda and canary role, each behind its switch; own template body budget; only when app.auditLogging.search.enabled or app.assetBuckets.runtimeRegistration.enabled) -> storage, resourceNames
+  |     +-- ApiBuilder4 (home of new API route families; always built; placeholder resource only) -> storage, resourceNames
   |     +-- SearchBuilder (OpenSearch, vector indexing, POST /search/nlp)  -> storage, resourceNames, ApiBuilder2,
   |     |                                                                    PipelineBuilder (when the system-workflow reindexer exists)
   |     |    (its system-workflow launcher invokes the ApiBuilder2 executeWorkflow Lambda by name; its vector
@@ -101,7 +102,7 @@ CoreVAMSStack (root)
   |     +-- CustomBuilder (fork extension point)             -> storage, resourceNames
   |     +-- RestApi (ApiNestedStack: API Gateway + authorizer)
   |     |                                                    -> storage, AuthBuilder, ApiBuilder,
-  |     |                                                       ApiBuilder2, ApiBuilder3, SearchBuilder, AddonBuilder,
+  |     |                                                       ApiBuilder2, ApiBuilder3, ApiBuilder4, SearchBuilder, AddonBuilder,
   |     |                                                       CustomBuilder
   |     +-- StaticWeb (CloudFront or ALB hosting)            -> storage, RestApi, AuthBuilder
   |
