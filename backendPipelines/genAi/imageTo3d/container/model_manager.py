@@ -32,6 +32,11 @@ logging.basicConfig(level=logging.INFO)
 # Model checkpoint file extensions that mark a populated HF cache
 WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pth", ".pt", ".ckpt")
 
+# HuggingFace keeps each cached file once under ``blobs`` and links it from ``snapshots``, and ``aws s3 sync``
+# follows the links. Leaving ``blobs`` out stores a file once, at its snapshot path. The include, which wins as
+# the later filter, keeps a repository's own ``blobs`` folder inside a snapshot.
+S3_SYNC_FILTERS = ("--exclude", "*/blobs/*", "--include", "*/snapshots/*")
+
 # Filesystem types that mean the model cache is genuinely shared between instances. The EFS mount
 # helper and a plain NFS mount both present as nfs4; a bind mount of local disk presents as the
 # instance's own filesystem, which is what this exists to tell apart.
@@ -456,7 +461,7 @@ def _restore_from_s3(hf_home: str, s3_bucket: str, s3_prefix: str) -> bool:
     try:
         logger.info(f"Restoring HF cache from S3: {s3_path} -> {hf_home}")
         result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            ["aws", "s3", "sync", s3_path, str(hf_path), "--quiet"],
+            ["aws", "s3", "sync", s3_path, str(hf_path), "--quiet", *S3_SYNC_FILTERS],
             capture_output=True, text=True, timeout=3600
         )  # nosemgrep: dangerous-subprocess-use-audit
         if result.returncode == 0:
@@ -536,7 +541,7 @@ def backup_cache_to_s3(hf_home: str, s3_bucket: str, s3_prefix: str, required_fi
     try:
         logger.info(f"Backing the HF cache up to S3: {hf_home} -> {s3_path}")
         result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            ["aws", "s3", "sync", str(hf_path), s3_path, "--quiet"],
+            ["aws", "s3", "sync", str(hf_path), s3_path, "--quiet", *S3_SYNC_FILTERS],
             capture_output=True, text=True, timeout=3600
         )  # nosemgrep: dangerous-subprocess-use-audit
         if result.returncode == 0:

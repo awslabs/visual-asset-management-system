@@ -27,6 +27,11 @@ S3_HF_CACHE_PREFIX = "gr00t-n1-7/hf_cache"
 # as a download starts, so its presence proves nothing.
 WEIGHT_EXTENSIONS = (".safetensors", ".bin", ".pth", ".ckpt")
 
+# HuggingFace keeps each cached file once under ``blobs`` and links it from ``snapshots``, and ``aws s3 sync``
+# follows the links. Leaving ``blobs`` out stores a file once, at its snapshot path. The include, which wins as
+# the later filter, keeps a repository's own ``blobs`` folder inside a snapshot.
+S3_SYNC_FILTERS = ("--exclude", "*/blobs/*", "--include", "*/snapshots/*")
+
 # Filesystem types that mean the cache is genuinely shared between instances.
 NETWORK_FILESYSTEMS = ("nfs", "nfs4", "efs")
 
@@ -167,7 +172,7 @@ def _restore_from_s3(hf_home: str, s3_bucket: str) -> bool:
     try:
         logger.info(f"Restoring HF cache from S3: {s3_path} -> {hf_home}")
         result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            ["aws", "s3", "sync", s3_path, str(hf_path), "--quiet"],
+            ["aws", "s3", "sync", s3_path, str(hf_path), "--quiet", *S3_SYNC_FILTERS],
             capture_output=True, text=True, timeout=3600
         )  # nosemgrep: dangerous-subprocess-use-audit
 
@@ -256,7 +261,7 @@ def backup_cache_to_s3(hf_home: str, s3_bucket: str, repos=()) -> None:
     try:
         logger.info(f"Backing up HF cache to S3: {hf_home} -> {s3_path}")
         result = subprocess.run(  # nosemgrep: dangerous-subprocess-use-audit
-            ["aws", "s3", "sync", str(hf_path), s3_path, "--quiet"],
+            ["aws", "s3", "sync", str(hf_path), s3_path, "--quiet", *S3_SYNC_FILTERS],
             capture_output=True, text=True, timeout=3600
         )  # nosemgrep: dangerous-subprocess-use-audit
 

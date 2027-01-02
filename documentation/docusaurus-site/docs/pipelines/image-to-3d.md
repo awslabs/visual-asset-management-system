@@ -162,9 +162,9 @@ When `useCodeBuild: false`, the images are built locally during `cdk deploy` and
 
 ## Model weights
 
-Model weights are never baked into the container image. Each model has its own cache directory on a shared Amazon EFS file system mounted at `/mnt/efs/imageto3d-models`, with the HuggingFace cache for a model under `hf_cache/<modelKey>`. The same layout is mirrored into the model cache Amazon S3 bucket under the `imageTo3d/hf_cache/<modelKey>` prefix. When `modelCacheGeneration` is above `0`, both paths gain a `gN/` segment: `hf_cache/gN/<modelKey>` and `imageTo3d/hf_cache/gN/<modelKey>`.
+Model weights are never baked into the container image. Each model has its own cache directory on a shared Amazon EFS file system mounted at `/mnt/efs/imageto3d-models`, with the HuggingFace cache for a model under `hf_cache/<modelKey>`. The same layout is mirrored into the model cache Amazon S3 bucket under the `imageTo3d/hf_cache/<modelKey>` prefix, without HuggingFace's `blobs/` folders, whose files it holds under `snapshots/`. When `modelCacheGeneration` is above `0`, both paths gain a `gN/` segment: `hf_cache/gN/<modelKey>` and `imageTo3d/hf_cache/gN/<modelKey>`.
 
-Every HuggingFace repository the pipeline loads, including the ones the model libraries load on their own, is read at a fixed commit listed in the container (`hfguard/hf_pins.py`). A download of a repository with no listed commit, or of any other revision, is refused, and the job fails with an error that names the repository. The cache is checked for that commit, so a cache written before a commit changed is topped up with the files that differ rather than used as it is.
+Every HuggingFace repository the pipeline loads, including the ones the model libraries load on their own, is read at a fixed commit listed in the container (`hfguard/hf_pins.py`). A download of a repository with no listed commit, or of any other revision, is refused, and the job fails with an error that names the repository. The cache is checked for that commit, so a cache written before a commit changed is topped up with the files that differ rather than used as it is. A cache restored from the Amazon S3 backup has no `blobs/` to reuse, so after a commit change all files of that repository are downloaded again.
 
 On startup the container resolves weights in this order:
 
