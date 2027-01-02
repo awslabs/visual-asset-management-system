@@ -16,6 +16,10 @@ dependencies = [
     "protobuf==7.36.2",
     "zstandard==0.26.0",
     "lz4==4.4.5",
+    # Camera topics to an image set (catalogCamera*.py): image decode and encode, and pixel conversion. Imported only
+    # by the camera extractor, never by the catalog's own functions.
+    "pillow==13.0.0",
+    "numpy==2.5.5",
 ]
 
 # The image installs the committed, hashed requirements.txt with pip, which is exported from uv.lock;

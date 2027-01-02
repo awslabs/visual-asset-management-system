@@ -78,7 +78,7 @@ The add-on has no provisioned compute. Idle cost is storage: the catalog Parquet
 
 Every file and asset event of the deployment reaches the two add-on subscriber queues, whether or not any database allows the capability, because the subscriptions carry no filter; each event costs one short Lambda invocation that returns when no asset holds the capability. The restricted-partition validation decides whether the queue mappings can carry `ScalingConfig` there.
 
-Catalog writes launch no GenAI metadata run. The GenAI pipeline, its asset summary and their workflows and triggers exclude `/.vams-catalog/schema.json` and `/.vams-catalog/tables/*`. Other source files of a catalogued asset keep their ordinary GenAI run when that pipeline is enabled, which is a cost of that pipeline.
+Catalog writes launch no GenAI metadata run. The GenAI pipeline, its asset summary and their workflows and triggers exclude `/.vams-catalog/schema.json`, `/.vams-catalog/tables/*` and `/.vams-catalog/ros2/*`. Other source files of a catalogued asset keep their ordinary GenAI run when that pipeline is enabled, which is a cost of that pipeline.
 
 ## Audit
 

@@ -9,7 +9,8 @@ backend one over the Pydantic model.
 
 A ``.vams-catalog/`` folder is a data catalog folder when ``schema.json`` is valid, whoever wrote it. The check passes
 when the folder holds no object, or when ``schema.json`` is valid and every other object is under
-``.vams-catalog/tables/``.
+``.vams-catalog/tables/``. ``.vams-catalog/ros2/`` (the outputs of the ROS 2 batch jobs, which the catalog never reads) is
+allowed beside them either way, so a job run does not stop the next catalog build.
 
 The listing uses the ``/`` delimiter, so it counts the direct children of ``.vams-catalog/`` and never walks
 ``.vams-catalog/tables/``, which may hold any number of table files. Anything that is not ``schema.json``, the folder
@@ -34,6 +35,8 @@ CATALOG_FOLDER_CONFLICT_REASON = "catalogFolderConflict"
 CATALOG_FOLDER = ".vams-catalog/"
 SCHEMA_NAME = "schema.json"
 TABLES_FOLDER = "tables/"
+# The ROS 2 batch jobs' output folder (``.vams-catalog/ros2/<run>/``): the add-on's own, never read as a table.
+ROS2_FOLDER = "ros2/"
 # The one file the catalog writes under tables/ besides its schema's own tables: the file index part of a run,
 # ``tables/file_index/{runKey}/part-all-00000.parquet`` (``fileIndex.FILE_INDEX_PART``, a 12 hex digit run key).
 # It is the catalog's own leftover, never a user's content, so it does not make a conflict when schema.json is
@@ -142,7 +145,7 @@ def _collect_foreign(pages, first_page, prefix: str, first: str) -> PreflightRes
         children = [(item["Key"][len(prefix):], False) for item in page.get("Contents", [])]
         children += [(item["Prefix"][len(prefix):], True) for item in page.get("CommonPrefixes", [])]
         for relative, is_folder in children:
-            if relative == "" or relative == SCHEMA_NAME or (is_folder and relative == TABLES_FOLDER):
+            if relative == "" or relative == SCHEMA_NAME or (is_folder and relative in (TABLES_FOLDER, ROS2_FOLDER)):
                 continue
             if not seen_first and relative == first:
                 seen_first = True
@@ -172,10 +175,11 @@ def run_preflight(s3, bucket: str, asset_root: str,
             else:
                 return _collect_foreign(pages, page, prefix, relative)
         for item in page.get("CommonPrefixes", []):
-            if item["Prefix"][len(prefix):] == TABLES_FOLDER:
+            child = item["Prefix"][len(prefix):]
+            if child == TABLES_FOLDER:
                 tables_present = True
-            else:
-                return _collect_foreign(pages, page, prefix, item["Prefix"][len(prefix):])
+            elif child != ROS2_FOLDER:
+                return _collect_foreign(pages, page, prefix, child)
     if schema_present:
         return _OK if _schema_is_valid(s3, bucket, prefix + SCHEMA_NAME, schema_is_valid) else _conflict(SCHEMA_NAME)
     if not tables_present:

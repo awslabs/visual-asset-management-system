@@ -119,6 +119,17 @@ def test_a_foreign_folder_is_a_conflict():
     assert run([PREFIX + "tablesX/a.parquet"], reads=False)[0].reason == "catalogFolderConflict"
 
 
+def test_the_ros2_job_folder_is_not_a_conflict_with_or_without_a_schema():
+    """The ROS 2 batch jobs write under .vams-catalog/ros2/<run>/: a job before or after a build must not stop the build."""
+    ros2 = PREFIX + "ros2/run-1/cam-0011aabb/frame_0000000000000000001_000000.png"
+    assert run([SCHEMA_KEY, ros2, TABLES + "x/a.parquet"])[0].ok
+    assert run([ros2])[0].ok
+    assert run([PREFIX, ros2], table_keys=None)[0].ok
+    # a similarly named folder, or a file named ros2, is still foreign
+    assert run([SCHEMA_KEY, PREFIX + "ros2x/a"], reads=False)[0].reason == "catalogFolderConflict"
+    assert run([SCHEMA_KEY, PREFIX + "ros2"], reads=False)[0].reason == "catalogFolderConflict"
+
+
 def test_table_files_without_a_schema_are_a_conflict():
     result, _ = run([TABLES + "x/a.parquet"], table_keys=[TABLES, TABLES + "x/a.parquet"])
     assert result.reason == "catalogFolderConflict"

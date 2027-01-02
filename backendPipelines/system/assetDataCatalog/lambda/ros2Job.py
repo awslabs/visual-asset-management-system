@@ -15,7 +15,10 @@ Contract (the submitter and the handlers rely on it):
       {"kind": "camera", "run": "r-1", "databaseId": "db", "assetId": "a1",
        "source": {"bucket": "b", "key": "base/a1/bag.mcap", "versionId": "v"},
        "outputBucket": "b", "outputPrefix": "base/a1/.vams-catalog/ros2/r-1/",
-       "caps": {"maxFramesPerRun": 100}}
+       "caps": {"maxFramesPerRun": 100}, "params": {...}}
+
+  ``params`` is the kind's own options; the handler validates them (``ros2PointCloud``: ``topics`` and
+  ``intervalSeconds``).
 
   ``source.key`` must lie in the same asset folder as ``outputPrefix``, whose last three segments are
   ``catalog``, ``ros2`` and the run id. ``source.versionId`` is required: a read names the version it was planned
@@ -27,9 +30,11 @@ Contract (the submitter and the handlers rely on it):
 * The deployment's caps and the kinds that are on come from ``CATALOG_ROS2_*`` variables
   (``infra/config/addon/assetDataCatalogRos2Config.ts``, ``ROS2_JOB_ENVIRONMENT``). A kind with no variables is
   off and is refused with ``kindNotEnabled``.
-* A handler is ``handler(ctx) -> dict`` (stats), registered with ``register(kind)``. ``ctx.deadline.check()`` must
-  be called between units of work; ``ctx.put_output(name, body)`` is the only way to write; ``ctx.open_source()``
-  is the only way to read the source. A cap that is hit raises ``CapExceeded`` and the job records ``capped``.
+* A handler is ``handler(ctx) -> dict`` (stats), registered with ``register(kind)`` in a module listed in
+  ``HANDLER_MODULES``. ``ctx.deadline.check()`` must be called between units of work; ``ctx.put_output(name, body)``
+  and ``ctx.put_output_file(name, path)`` are the only ways to write; ``ctx.open_source()`` and
+  ``ctx.download_source(directory)`` (whole version, at most ``SOURCE_DOWNLOAD_LIMIT``) are the only ways to read
+  the source. A cap that is hit raises ``CapExceeded`` and the job records ``capped``.
 * No payload byte, topic name or file name is logged: logs carry the kind, the run id and a reason code.
 """
 
@@ -37,7 +42,9 @@ import importlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -72,12 +79,16 @@ CAP_ENVIRONMENT: Dict[str, Dict[str, str]] = {
 }
 
 # The modules that register a kind's handler, imported once at start. A kind whose module is absent has no handler.
-HANDLER_MODULES: Tuple[str, ...] = ()
+HANDLER_MODULES: Tuple[str, ...] = ("ros2Camera",)
 
 RUN_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
 OUTPUT_NAME = re.compile(r"^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+){0,3}\Z")
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_OUTPUTS = 200_000
+# The largest source a job downloads whole: Fargate's ephemeral storage (200 GiB) less room for the output and the
+# decompressed copy a handler may make. A larger bag is the range reader's work, not a whole download.
+SOURCE_DOWNLOAD_LIMIT = 100 * 1024 ** 3
+DOWNLOAD_CHUNK = 8 * 1024 * 1024
 
 
 class JobRefused(Exception):
@@ -156,6 +167,7 @@ class JobRequest:
     output_bucket: str
     output_prefix: str
     requested_caps: Any
+    params: Any = None
 
 
 def _text(value: Any, limit: int = 1024) -> str:
@@ -202,7 +214,7 @@ def parse_request(document: Any) -> JobRequest:
         kind=kind, run=run, database_id=_text(document.get("databaseId"), 256),
         asset_id=_text(document.get("assetId"), 256), source_bucket=_text(source.get("bucket"), 256),
         source_key=source_key, source_version=version, output_bucket=_text(document.get("outputBucket"), 256),
-        output_prefix=output_prefix, requested_caps=document.get("caps"))
+        output_prefix=output_prefix, requested_caps=document.get("caps"), params=document.get("params"))
 
 
 class JobContext:
@@ -232,17 +244,64 @@ class JobContext:
             args["Range"] = f"bytes={int(start)}-{'' if end is None else int(end)}"
         return self.client.get_object(**args)["Body"]
 
+    def download_source(self, directory: str, limit: int = SOURCE_DOWNLOAD_LIMIT) -> Tuple[str, int]:
+        """Downloads the source version into ``directory`` and returns ``(path, size)``. A source above ``limit`` is
+        refused (``sourceTooLarge``) before the first byte is read, and the stream is cut at ``limit`` whatever the
+        head request said. The file name is fixed, never taken from the key."""
+        size = self.source_size()
+        if size > limit:
+            raise JobRefused("sourceTooLarge")
+        path = os.path.join(directory, "source")
+        written = 0
+        body = self.open_source()
+        try:
+            with open(path, "wb") as handle:
+                while True:
+                    self.deadline.check()
+                    chunk = body.read(DOWNLOAD_CHUNK)
+                    if not chunk:
+                        break
+                    written += len(chunk)
+                    if written > min(size, limit):
+                        raise JobRefused("sourceChanged")
+                    handle.write(chunk)
+        finally:
+            body.close()
+        if written != size:
+            raise JobRefused("sourceChanged")
+        return path, size
+
+    def put_output_file(self, name: str, path: str) -> str:
+        """Writes the file at ``path`` under the run's output folder (multipart for a large one), with the same
+        name rules and byte cap as ``put_output``."""
+        self.deadline.check()
+        self._check_output_name(name)
+        size = os.path.getsize(path)
+        self._count_output(size)
+        key = self.request.output_prefix + name
+        self.client.upload_file(path, self.request.output_bucket, key, ExtraArgs={"ACL": "bucket-owner-full-control"})
+        self.bytes_written += size
+        self.outputs.append({"key": key, "bytes": size})
+        return key
+
+    @staticmethod
+    def _check_output_name(name: str) -> None:
+        if not isinstance(name, str) or not OUTPUT_NAME.match(name) or any(p in (".", "..") for p in name.split("/")):
+            raise JobRefused("outputNameInvalid")
+
+    def _count_output(self, size: int) -> None:
+        if len(self.outputs) >= MAX_OUTPUTS:
+            raise CapExceeded("maxOutputs")
+        cap = self.caps.get("maxBytesPerRun")
+        if cap is not None and self.bytes_written + size > cap:
+            raise CapExceeded("maxBytesPerRun")
+
     def put_output(self, name: str, body: bytes) -> str:
         """Writes one object under the run's output folder and counts it against the byte cap. ``name`` is one to
         four ``/``-separated segments of letters, digits, ``.``, ``_`` and ``-``, none of them ``.`` or ``..``."""
         self.deadline.check()
-        if not isinstance(name, str) or not OUTPUT_NAME.match(name) or any(p in (".", "..") for p in name.split("/")):
-            raise JobRefused("outputNameInvalid")
-        if len(self.outputs) >= MAX_OUTPUTS:
-            raise CapExceeded("maxOutputs")
-        cap = self.caps.get("maxBytesPerRun")
-        if cap is not None and self.bytes_written + len(body) > cap:
-            raise CapExceeded("maxBytesPerRun")
+        self._check_output_name(name)
+        self._count_output(len(body))
         key = self.request.output_prefix + name
         self.client.put_object(Bucket=self.request.output_bucket, Key=key, Body=body,
                                ACL="bucket-owner-full-control")
@@ -304,6 +363,16 @@ def _aux_location(uri: str) -> Tuple[str, str]:
     if not bucket or bucket != os.environ.get("ASSET_AUXILIARY_BUCKET_NAME") or not key.startswith("pipelines/"):
         raise ValueError("the job's object is not under the auxiliary bucket")
     return bucket, key
+
+
+def scratch_directory() -> str:
+    """A private work directory under ``CATALOG_WORK_ROOT`` (default ``/tmp``); the caller removes it."""
+    root = os.environ.get("CATALOG_WORK_ROOT") or tempfile.gettempdir()
+    return tempfile.mkdtemp(prefix="ros2job-", dir=root)
+
+
+def remove_directory(path: str) -> None:
+    shutil.rmtree(path, ignore_errors=True)
 
 
 def load_handlers() -> None:

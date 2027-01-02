@@ -20,7 +20,12 @@
         },
         "inputFileFilters": {
             "allow": ["*"],
-            "exclude": ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"]
+            "exclude": [
+                "*.previewFile.*",
+                "/.vams-catalog/schema.json",
+                "/.vams-catalog/tables/*",
+                "/.vams-catalog/ros2/*"
+            ]
         },
         "concurrencyRestriction": "perInputFileVersion",
         "outputTarget": {
@@ -37,7 +42,8 @@
                 "exclude": [
                     "*.previewFile.*",
                     "/.vams-catalog/schema.json",
-                    "/.vams-catalog/tables/*"
+                    "/.vams-catalog/tables/*",
+                    "/.vams-catalog/ros2/*"
                 ]
             },
             "defaultTemplateIds": {
