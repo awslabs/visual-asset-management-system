@@ -1303,6 +1303,7 @@ def _scoped_athena(grants: Optional[_Grants], query_id: str, deadline: _Deadline
         logger.info("A scoped query session was created", extra={
             "queryId": query_id, "rung": rung, "policyChars": len(policy),
             "assumeMs": round((time.perf_counter() - started) * 1000, 1)})
+        creds.emit_rung_metric(rung)
         return gated(boto3.client("athena", config=_athena_start_config, **session))
     except creds.ScopedCredentialsUnavailable as error:
         logger.warning("The scoped query session could not be created", extra={"queryId": query_id,

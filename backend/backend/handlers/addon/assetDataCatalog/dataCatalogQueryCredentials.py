@@ -40,6 +40,7 @@ Grant text never holds an IAM wildcard or variable it did not put there: a root,
 """
 
 import json
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -261,3 +262,23 @@ def coarse_catalog_grants(buckets: Iterable[str], table: Optional[str] = None) -
     """``<bucket>/*/.vams-catalog/*`` (``file_index``) or ``<bucket>/*/.vams-catalog/tables/<table>/*`` (a union), per bucket."""
     suffix = "*/.vams-catalog/" if table is None else f"*/.vams-catalog/tables/{table}/"
     return [S3Grant(bucket, suffix, coarse=True) for bucket in sorted(set(buckets))]
+
+
+METRIC_NAMESPACE = "VAMS/AssetDataCatalog"
+
+
+def emit_rung_metric(rung: str, deployment: Optional[str] = None) -> None:
+    """One embedded-metric line counting a scoped query session by the rung it used (dimensions Deployment and
+    Rung), so an operator can see the share of queries that ran on a per-bucket wildcard rung. Best-effort:
+    never raises."""
+    import sys
+    try:
+        from common.vamsObjectTags import metric_deployment
+        sys.stdout.write(json.dumps({
+            "_aws": {"Timestamp": int(time.time() * 1000), "CloudWatchMetrics": [{
+                "Namespace": METRIC_NAMESPACE, "Dimensions": [["Deployment", "Rung"]],
+                "Metrics": [{"Name": "ScopedQuerySessions", "Unit": "Count"}]}]},
+            "Deployment": deployment if deployment is not None else metric_deployment(),
+            "Rung": str(rung)[:32], "ScopedQuerySessions": 1}) + "\n")
+    except Exception:  # nosec B110 - a metric line is best-effort
+        pass

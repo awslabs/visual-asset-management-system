@@ -491,3 +491,11 @@ def test_an_asset_root_with_a_wildcard_fails_closed(world, root):
     response = world.run(a4({"table": "imu", "select": [{"kind": "column", "ref": {"column": "i"}}]}))
     assert response["statusCode"] == UNAVAILABLE_STATUS
     assert world.sts.calls == [] and world.athena.started == []
+
+
+def test_the_rung_is_counted_as_an_embedded_metric(capsys):
+    creds.emit_rung_metric("coarse", deployment="dep")
+    line = json.loads(capsys.readouterr().out.strip())
+    metric = line["_aws"]["CloudWatchMetrics"][0]
+    assert metric["Namespace"] == "VAMS/AssetDataCatalog" and metric["Dimensions"] == [["Deployment", "Rung"]]
+    assert line["Rung"] == "coarse" and line["Deployment"] == "dep" and line["ScopedQuerySessions"] == 1
