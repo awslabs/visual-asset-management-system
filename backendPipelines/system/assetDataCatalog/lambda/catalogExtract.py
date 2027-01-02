@@ -969,6 +969,10 @@ def _decompress(compression: str, data: bytes, uncompressed: int) -> bytes:
             out = data
         elif compression == "zstd":
             import zstandard
+            # max_output_size bounds the output only for a frame that does not declare its size; a frame that
+            # declares a huge one would make the library allocate it first, so the declared size is checked.
+            if zstandard.frame_content_size(data) > BAG_CHUNK_BYTES_LIMIT:
+                raise _Skip(REASON_UNREADABLE)
             out = zstandard.ZstdDecompressor().decompress(data, max_output_size=BAG_CHUNK_BYTES_LIMIT + 1)
         elif compression == "lz4":
             import lz4.frame

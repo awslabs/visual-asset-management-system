@@ -1550,6 +1550,20 @@ def _page_filter(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> re
     return run
 
 
+def _aggregate_scope_unchanged(record: Dict[str, Any], claims_and_roles: Dict[str, Any]) -> bool:
+    """Whether the caller's scope over the database now is the scope the stored aggregate was computed from."""
+    stored = record.get("scopeDigest")
+    if not isinstance(stored, str) or not stored:
+        return False
+    try:
+        current = build_database_scope(
+            claims_and_roles, record["databaseId"], "aggregate", max_assets=MAX_ASSETS_PER_DATABASE_QUERY,
+            catalog_table=catalog_state_table, asset_table_name=_ASSET_TABLE_NAME, dynamodb=dynamodb)
+    except (DataCatalogScopeForbidden, DataCatalogScopeTooLarge):
+        return False
+    return current.scope_digest == stored
+
+
 def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], query_id: str, deadline: _Deadline,
                      *, resolve: bool) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]],
                                                 Optional[Dict[str, Any]], Optional[APIGatewayProxyResponseV2]]:
@@ -1570,6 +1584,12 @@ def _finished_record(event: Dict[str, Any], claims_and_roles: Dict[str, Any], qu
             if not asset_row:
                 return None, None, None, _query_not_found(event)
             registration = _bucket_details_of(asset_row)
+    elif record.get("mode") == "aggregate" and not _aggregate_scope_unchanged(record, claims_and_roles):
+        # An aggregate over a database carries no asset column, so no page filter can check the assets behind it.
+        # Its scope is computed again for this caller on every read and must equal the one it was computed from;
+        # an asset archived, quarantined or no longer readable since the start ends the read (generic 403), and
+        # the caller runs the query again.
+        return None, None, None, authorization_error(event=event)
     observed = _observe(record, None, deadline)
     if observed.get("status") != STATUS_SUCCEEDED:
         raise DataCatalogQueryBodyError(results.RESULTS_NOT_READY_MESSAGE)
