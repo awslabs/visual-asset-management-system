@@ -30,14 +30,20 @@ const WEBGPU = process.env.E2E_WEBGPU === "1";
 /** Titles of the viewers.spec.ts SuperSplat Editor render cases. */
 const SUPERSPLAT_CASES = /SuperSplat Editor \(PlayCanvas\) renders /;
 
+// Playwright empties its output folder at the start of a run, so two runs at once must not share
+// one. Give each run its own with E2E_OUTPUT_DIR (and E2E_REPORT_DIR for the HTML report).
+const OUTPUT_DIR = process.env.E2E_OUTPUT_DIR || "test-results";
+const REPORT_DIR = process.env.E2E_REPORT_DIR || "e2e/.report";
+
 export default defineConfig({
     testDir: "./e2e",
+    outputDir: OUTPUT_DIR,
     fullyParallel: false,
     forbidOnly: !!process.env.CI,
     // One retry absorbs transient SPA load slowness against the live remote app.
     retries: 1,
     workers: 1,
-    reporter: [["list"], ["html", { open: "never", outputFolder: "e2e/.report" }]],
+    reporter: [["list"], ["html", { open: "never", outputFolder: REPORT_DIR }]],
     timeout: 90_000,
     expect: { timeout: 15_000 },
     use: {

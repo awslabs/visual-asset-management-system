@@ -55,7 +55,7 @@ The tabbed container sits below the details pane and contains five tabs: File Ma
 
 ### Metadata Section
 
-The metadata section at the bottom of the page displays and allows editing of all key-value metadata pairs. See [Metadata Management](metadata-management.md) for details.
+The metadata section at the bottom of the page displays and allows editing of all key-value metadata pairs. It belongs to the **File Manager** tab: it shows only while that tab is open and is hidden on every other tab (a link that opens another tab, such as `?tab=comments`, never shows it). Unsaved metadata edits are kept when you switch tabs and come back. See [Metadata Management](metadata-management.md) for details.
 
 ---
 

@@ -30,6 +30,13 @@ list no add-on extends stays empty.
   to both log redactors (the structured logger and the free-text redactor of returned log text),
   append-only. A key matches ``^[A-Za-z][A-Za-z0-9_-]{1,63}$`` and does not repeat a core or custom
   key in any letter case.
+* ``ADDON_SYSTEM_OWNED_FOLDERS`` / ``ADDON_SYSTEM_OWNED_USER_PATHS`` -- folder names an add-on writes its
+  own data under inside an asset, reserved at any depth on every deployment (``common/systemFolders.py``
+  merges them, with its own rules), and the exact asset-relative paths under them a user may still upload
+  (``/<folder>/<name>``).
+
+The module also holds add-on system-pipeline ids as plain constants, which ``constants.py`` does not
+merge.
 
 This file is pure data: the backend test harness loads it by path.
 """
@@ -95,3 +102,20 @@ ADDON_LOG_SENSITIVE_KEYS: List[str] = [
     "session_local_admin_password",
     "broker_session_id",
 ]
+
+# Folder names an add-on owns inside an asset, and the user-writable paths under them (common/systemFolders.py).
+ADDON_SYSTEM_OWNED_FOLDERS: List[str] = [
+    # Asset Data Catalog (handlers/addon/assetDataCatalog/): each asset's catalog (schema, tables,
+    # ROS 2 job outputs) is written under this folder. Reserved on every deployment.
+    ".vams-catalog",
+]
+
+ADDON_SYSTEM_OWNED_USER_PATHS: List[str] = [
+    # Asset Data Catalog: the schema a user declares for the asset's catalog.
+    "/.vams-catalog/schema.json",
+]
+
+# Asset Data Catalog system pipeline; infra/common/addonSystemPipelines.ts declares the same ids.
+SYSTEM_ASSET_DATA_CATALOG_CATALOG_PIPELINE_ID = "system-asset-data-catalog"
+SYSTEM_ASSET_DATA_CATALOG_CATALOG_WORKFLOW_ID = "system-asset-data-catalog"
+SYSTEM_ASSET_DATA_CATALOG_CATALOG_TEMPLATE_ID = "system-asset-data-catalog-default"
