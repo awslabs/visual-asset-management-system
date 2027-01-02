@@ -541,6 +541,9 @@ export const ZIP_DOWNLOADS_DEFAULTS = {
     useCodeBuild: false,
 };
 
+/** The longest a queued run may wait (7 days), so a fairness group row outlives every run that waits on it. */
+export const EXECUTION_QUEUE_MAX_WAIT_HOURS = 168;
+
 // The folder layouts of new assets under an asset bucket registration's baseAssetsPrefix (#1979). A
 // registration the deployment creates gets its entry's assetLayout, or ASSET_LAYOUT_DEFAULT when the
 // entry sets none; a registration row that exists keeps its stored layout, and a row without one (every
@@ -2070,9 +2073,6 @@ export type ExecutionQueueConfig = {
  * boolean, the two caps are whole numbers of 0 or more (0 is unlimited), maxQueued and maxQueueWaitHours are whole
  * numbers of 1 or more, fairness is one of EXECUTION_QUEUE_FAIRNESS_MODES, and no other key is accepted.
  */
-/** The longest a queued run may wait (7 days), so a fairness group row outlives every run that waits on it. */
-export const EXECUTION_QUEUE_MAX_WAIT_HOURS = 168;
-
 export function resolveExecutionQueueConfig(config: { app: any }): void {
     const block = (config.app.workflows?.executionQueue ?? {}) as Record<string, unknown>;
     for (const key of Object.keys(block)) {
