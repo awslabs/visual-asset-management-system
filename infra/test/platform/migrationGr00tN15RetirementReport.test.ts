@@ -215,7 +215,17 @@ describe("the v2.7 to v2.8 migration README", () => {
         ]) {
             expect([action, readme.includes(action)]).toEqual([action, true]);
         }
-        expect(readme).not.toMatch(/dynamodb:(PutItem|UpdateItem|DeleteItem|BatchWriteItem)/);
+        // The report is read-only: neither its section nor its IAM row names a write action. The
+        // usage metrics tools (#3103) in the same README do write, under their own section and rows.
+        const reportSection = readme.split(/^## /m).find((s) => s.startsWith("GR00T N1.5")) ?? "";
+        const reportRow =
+            readme.split("\n").find((l) => l.startsWith("| `gr00t_n1_5_retirement_report.py`")) ??
+            "";
+        expect(reportSection.length).toBeGreaterThan(0);
+        expect(reportRow.length).toBeGreaterThan(0);
+        for (const text of [reportSection, reportRow]) {
+            expect(text).not.toMatch(/dynamodb:(PutItem|UpdateItem|DeleteItem|BatchWriteItem)/);
+        }
     });
 
     it("is indexed from the migration overview", () => {

@@ -60,6 +60,7 @@ export const AssetPreviewModal: React.FC<AssetPreviewModalProps> = ({
                 try {
                     // Only a file is named; an asset preview is the one the asset stores
                     const response = await downloadAsset({
+                        downloadContext: "preview",
                         databaseId,
                         assetId,
                         ...(downloadType === "assetFile" ? { key: previewKey } : {}),

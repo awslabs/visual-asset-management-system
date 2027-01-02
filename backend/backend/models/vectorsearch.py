@@ -12,6 +12,7 @@ OpenAPI document and the web/CLI/MCP clients. Vector-specific values live under 
 from typing import Any, Dict, List, Literal, Optional
 
 from aws_lambda_powertools.utilities.parser import BaseModel, Field, root_validator, validator
+from pydantic import StrictBool, conint
 
 from common.validators import validate
 from common.vectorsearch.fileClassIntent import FILE_CLASSES
@@ -44,6 +45,10 @@ ENTITY_TYPE_MESSAGE = "exactly one of these values is accepted: " + ", ".join(EN
 MAX_SIZE = 100
 DEFAULT_SIZE = 25
 VECTOR_INDEX_LABEL = "vams-vectors"
+MAX_USAGE_COUNT = 2 ** 53
+LAST_UPLOAD_ASSET_ONLY_MESSAGE = "lastUploadFrom and lastUploadTo apply to assets only: send entityTypes [\"asset\"]"
+USAGE_RANGE_MESSAGE = "the lower bound must not exceed the upper bound"
+ISO_DATE_MESSAGE = "must be an ISO 8601 date or date-time, for example 2026-12-31"
 
 
 def _normalise_list(values: List[str], strip_dot: bool = False) -> List[str]:
@@ -75,6 +80,15 @@ class NlpSearchRequestModel(BaseModel):
     geoSearch: Optional[GeoSearchModel] = None
     tags: Optional[List[str]] = Field(None, max_items=MAX_SEARCH_TAGS)
     enrich: bool = True
+    # Usage metrics (#3103), all optional and off by default; answered from the usage metrics and favorites
+    # tables, never the index (common/searchUsage.py). Same names and meaning as POST /search where one exists.
+    favoritesOnly: StrictBool = False
+    includeMetrics: StrictBool = False
+    totalDownloadsMin: Optional[conint(strict=True, ge=0, le=MAX_USAGE_COUNT)] = None
+    totalDownloadsMax: Optional[conint(strict=True, ge=0, le=MAX_USAGE_COUNT)] = None
+    # Last Upload Date filter, assets only (entityTypes ["asset"]); ISO 8601 date or date-time, inclusive.
+    lastUploadFrom: Optional[str] = Field(None, max_length=40)
+    lastUploadTo: Optional[str] = Field(None, max_length=40)
 
     class Config:
         extra = "ignore"
@@ -96,6 +110,31 @@ class NlpSearchRequestModel(BaseModel):
         if len(value) != 1 or value[0] not in ENTITY_TYPES:
             raise ValueError(ENTITY_TYPE_MESSAGE)
         return value
+
+    @validator("lastUploadFrom", "lastUploadTo")
+    def _iso_date(cls, value):
+        if value is None:
+            return value
+        from common.searchUsage import date_bound
+        try:
+            date_bound(value)
+        except ValueError:
+            raise ValueError(ISO_DATE_MESSAGE)
+        return value.strip()
+
+    @root_validator(skip_on_failure=True)
+    def _usage_filters(cls, values):
+        low, high = values.get("totalDownloadsMin"), values.get("totalDownloadsMax")
+        if low is not None and high is not None and low > high:
+            raise ValueError(USAGE_RANGE_MESSAGE)
+        if values.get("lastUploadFrom") or values.get("lastUploadTo"):
+            if values.get("entityTypes") != ["asset"]:
+                raise ValueError(LAST_UPLOAD_ASSET_ONLY_MESSAGE)
+            from common.searchUsage import date_bound
+            if values.get("lastUploadFrom") and values.get("lastUploadTo") and \
+                    date_bound(values["lastUploadFrom"]) > date_bound(values["lastUploadTo"], end_of_day=True):
+                raise ValueError(USAGE_RANGE_MESSAGE)
+        return values
 
     @validator("fileClasses")
     def _normalise_classes(cls, value):

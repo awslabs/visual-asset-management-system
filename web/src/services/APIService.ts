@@ -18,6 +18,11 @@ import {
 import { default as vamsConfig } from "../config";
 import { ensureApiStage } from "../utils/apiEndpoint";
 import type { NlpSearchRequest, NlpSearchResponse } from "../components/search/types";
+import { DownloadContext, downloadContextBody } from "./downloadContext";
+import {
+    FAVORITES_OFF_MESSAGE,
+    FAVORITES_OFF_RESPONSE_MESSAGE,
+} from "../common/constants/usageMetricsLabels";
 
 // Components tell a blocked request from a permission denial through the service layer.
 export { isRequestBlocked };
@@ -224,9 +229,31 @@ export const fetchAllowedApiRoutes = async (scope?: { databaseId?: string; asset
  * @param {string} [params.versionId] - Optional version ID
  * @param {string} [params.assetVersionId] - Optional asset version ID
  * @param {string} [params.downloadType="assetFile"] - Download type: "assetFile" (default) or "assetPreview"
+ * @param {string} params.downloadContext - Required: "standard" (a user download action), "viewer" or "preview"
+ * @param {boolean} [params.isResume=false] - A link renewal for a download under way; not counted again. Sent only when true
  * @returns {Promise<boolean|{message}|any>} `[true, url]` on success; `[false, message, status?]` on
  *   failure, where `status` is the HTTP status when the request itself was rejected (e.g. 403, 410).
  */
+export interface DownloadAssetParams {
+    databaseId: string;
+    assetId: string;
+    key?: string;
+    versionId?: string;
+    assetVersionId?: any;
+    downloadType?: "assetFile" | "assetPreview";
+    signal?: AbortSignal;
+    /**
+     * Why the file is read (usage metrics). Required: name `standard` only for a real user download
+     * action, `viewer` for a viewer's file reads, `preview` for thumbnails and previews.
+     */
+    downloadContext: DownloadContext;
+    /**
+     * The request renews a link for a download already under way (a resumed or retried download of
+     * the same file): the API then does not count it again. Sent only when true; the default is false.
+     */
+    isResume?: boolean;
+}
+
 export const downloadAsset = async ({
     databaseId,
     assetId,
@@ -235,11 +262,17 @@ export const downloadAsset = async ({
     assetVersionId = undefined,
     downloadType = "assetFile",
     signal = undefined,
-}: any) => {
+    downloadContext,
+    isResume = false,
+}: DownloadAssetParams) => {
     try {
         // Build request body with new model structure
         // Only include one version parameter — assetVersionId takes priority over versionId
-        const body: any = { downloadType: downloadType };
+        const body: any = {
+            downloadType: downloadType,
+            ...downloadContextBody(downloadContext),
+            ...(isResume ? { isResume: true } : {}),
+        };
         // An asset preview names no file: the API serves the preview the asset record stores
         if (downloadType !== "assetPreview") {
             body.key = key;
@@ -426,9 +459,19 @@ export const createUpdateElements = async ({ pluralName, config }: any) => {
  * Returns array of all databases the current user can access, or false if error.
  * @returns {Promise<boolean|{message}|any>}
  */
-export const fetchAllDatabases = async () => {
+export const fetchAllDatabases = async (
+    options: { includeMetrics?: boolean } = {}
+): Promise<any> => {
+    // includeMetrics adds each database's usage counters (`metrics`, null when unreadable). It is
+    // sent only when asked, so every other caller's request is unchanged.
+    const metricsQuery: Record<string, string> = options?.includeMetrics
+        ? { includeMetrics: "true" }
+        : {};
     try {
-        let response = await apiClient.get("database", {});
+        let response = await apiClient.get(
+            "database",
+            options?.includeMetrics ? { queryStringParameters: metricsQuery } : {}
+        );
 
         // If response is directly an array, return it
         if (Array.isArray(response)) {
@@ -438,7 +481,7 @@ export const fetchAllDatabases = async () => {
         // If response has Items property, process it
         let items: any[] = [];
         const init: { queryStringParameters: Record<string, any> } = {
-            queryStringParameters: { startingToken: null },
+            queryStringParameters: { startingToken: null, ...metricsQuery },
         };
 
         if (response && response.Items) {
@@ -1200,12 +1243,38 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
     }
 };
 
+/** The two optional query parameters of the asset lists (#3103); absent unless asked for. */
+function usageListParams(favoritesOnly: boolean, includeMetrics: boolean): Record<string, string> {
+    return {
+        ...(favoritesOnly ? { favoritesOnly: "true" } : {}),
+        ...(includeMetrics ? { includeMetrics: "true" } : {}),
+    };
+}
+
+/** A failed asset list as its message; a 404 of a favorites-only list is the switch being off. */
+function usageListFailure(error: any, favoritesOnly: boolean, fallback: string): string {
+    // Only the switch-off answer (404 with the body "Not found") means favorites are off; any other 404
+    // (an unknown database, a missing route) is an ordinary failed load.
+    if (
+        favoritesOnly &&
+        error?.status === 404 &&
+        error?.body?.message === FAVORITES_OFF_RESPONSE_MESSAGE
+    ) {
+        return FAVORITES_OFF_MESSAGE;
+    }
+    return requestFailureMessage(error, fallback);
+}
+
 /**
  * Returns array of all assets the current user can access for a given database, or the error
  * message string if the request fails.
  * @param {Object} params - Parameters object
  * @param {string} params.databaseId - Database ID
  * @param {boolean} params.showArchived - Whether to include archived assets (optional)
+ * @param {boolean} params.favoritesOnly - Only the caller's own favorites (optional, #3103). A page can be
+ *   short or empty while a NextToken is present, so every page is followed until none is left. A 404
+ *   (usage metrics off) is returned as FAVORITES_OFF_MESSAGE.
+ * @param {boolean} params.includeMetrics - Add metrics, isFavorite and favCount to each asset (optional, #3103)
  * @param {number} params.maxItems - Maximum items to retrieve per request (optional, default 1000, max 1000)
  * @param {number} params.pageSize - Page size for pagination (optional, default 1000)
  * @param {string} params.startingToken - Pagination token (optional)
@@ -1214,6 +1283,8 @@ export const deleteComment = async ({ databaseId, assetId, commentId }: any) => 
 export const fetchDatabaseAssets = async ({
     databaseId,
     showArchived = false,
+    favoritesOnly = false,
+    includeMetrics = false,
     maxItems = 1000,
     pageSize = 1000,
     startingToken = null,
@@ -1227,6 +1298,7 @@ export const fetchDatabaseAssets = async ({
             showArchived: showArchived.toString(),
             maxItems: maxItems.toString(),
             pageSize: pageSize.toString(),
+            ...usageListParams(favoritesOnly, includeMetrics),
         };
 
         if (startingToken) {
@@ -1277,12 +1349,14 @@ export const fetchDatabaseAssets = async ({
         console.log("Error fetching database assets:", error);
         // The error message string, so ListPage shows the refusal (a 403 "Not Authorized")
         // instead of an empty list.
-        return requestFailureMessage(error, "Failed to load assets.");
+        return usageListFailure(error, favoritesOnly, "Failed to load assets.");
     }
 };
 
 /**
  * Returns array of all assets the current user can access for all databases, or empty array if error.
+ * With favoritesOnly or includeMetrics (#3103) a failure returns the error message string instead,
+ * so the list says it did not load rather than showing no favorites.
  * @param {Object} params - Parameters object (optional)
  * @param {boolean} params.showArchived - Whether to include archived assets (optional)
  * @param {number} params.maxItems - Maximum items to retrieve per request (optional, default 1000, max 1000)
@@ -1292,15 +1366,18 @@ export const fetchDatabaseAssets = async ({
  */
 export const fetchAllAssets = async ({
     showArchived = false,
+    favoritesOnly = false,
+    includeMetrics = false,
     maxItems = 1000,
     pageSize = 1000,
     startingToken = null,
-}: any = {}) => {
+}: any = {}): Promise<any> => {
     try {
         const queryParams: Record<string, any> = {
             showArchived: showArchived.toString(),
             maxItems: maxItems.toString(),
             pageSize: pageSize.toString(),
+            ...usageListParams(favoritesOnly, includeMetrics),
         };
 
         if (startingToken) {
@@ -1349,6 +1426,9 @@ export const fetchAllAssets = async ({
         return [];
     } catch (error: any) {
         console.log("Error fetching all assets:", error);
+        if (favoritesOnly || includeMetrics) {
+            return usageListFailure(error, favoritesOnly, "Failed to load assets.");
+        }
         return [];
     }
 };
@@ -2468,6 +2548,7 @@ export const fetchAssetS3FilesPage = async ({
     assetVersionId = null,
     prefix = null,
     showArchived = false,
+    includeMetrics = false,
 }: any) => {
     try {
         if (!databaseId || !assetId) {
@@ -2505,6 +2586,11 @@ export const fetchAssetS3FilesPage = async ({
         // An archived asset is only found when asked for; a live asset's listing is unchanged.
         if (showArchived) {
             queryParams.showArchived = "true";
+        }
+
+        // Each file's usage counters (one batched read per page); sent only when asked for.
+        if (includeMetrics) {
+            queryParams.includeMetrics = "true";
         }
 
         const response = await apiClient.get(`database/${databaseId}/assets/${assetId}/listFiles`, {
@@ -2577,6 +2663,7 @@ export async function* fetchAssetS3FilesStreaming({
     pageSize,
     assetVersionId = null,
     showArchived = false,
+    includeMetrics = false,
 }: {
     databaseId: string;
     assetId: string;
@@ -2585,6 +2672,7 @@ export async function* fetchAssetS3FilesStreaming({
     pageSize?: any;
     assetVersionId?: string | null | undefined;
     showArchived?: boolean;
+    includeMetrics?: boolean;
 }) {
     let nextToken = null;
     let pageNumber = 0;
@@ -2600,6 +2688,7 @@ export async function* fetchAssetS3FilesStreaming({
             pageSize,
             assetVersionId,
             showArchived,
+            includeMetrics,
         });
 
         if (!result.success) {
@@ -3688,7 +3777,8 @@ export const searchAssets = async (body: any) => {
         return [true, response];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        // The status lets the caller tell a favorites-only search refused with 404 (usage metrics off).
+        return [false, error?.message, error?.status];
     }
 };
 
@@ -3717,7 +3807,7 @@ export const fetchSearchMappings = async () => {
 
 export const searchNlp = async (
     body: NlpSearchRequest
-): Promise<[boolean, NlpSearchResponse | string]> => {
+): Promise<[boolean, NlpSearchResponse | string, number?]> => {
     try {
         const response = await apiClient.post("search/nlp", {
             "Content-type": "application/json",
@@ -3726,7 +3816,8 @@ export const searchNlp = async (
         return [true, response as NlpSearchResponse];
     } catch (error: any) {
         console.log(error);
-        return [false, error?.message];
+        // The status lets the caller tell a favorites-only search refused with 404 (usage metrics off).
+        return [false, error?.message, error?.status];
     }
 };
 

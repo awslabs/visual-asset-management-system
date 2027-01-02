@@ -25,6 +25,9 @@ from common.validators import (
     NEW_ASSET_ID_MAX_UTF8_BYTES, new_asset_id_fits_byte_bound, new_asset_id_regex, object_name_regex, validate,
 )
 from common.eventLogSummary import event_log_summary
+from common.usageMetrics import EXTERNAL_WRITE_ACTOR, record_upload
+from common.usageMetricsLifecycle import buffer_revive, flush_revives
+from models.usageMetrics import parse_event_time
 from common.s3MetadataKeys import (
     VAMS_CHANGE_SOURCE_METADATA_KEY,
     VAMS_CHANGE_SOURCE_RELOCATION_VALUES,
@@ -3592,10 +3595,27 @@ def process_s3_record(record: Dict, binding_out: Optional[Dict] = None,
             logger.info(f"Folder marker detected: {object_key}, processing but skipping indexing")
             return True, False, f"Processed folder marker {object_key}"
 
+        # Usage metrics: a file written at a path whose usage row was flagged archived (the file was
+        # archived and written again) shows again. Every write path ends in this event, so the clear is
+        # collected here for each created object and sent in batches at the end of the invocation (best effort, never raises, a no-op with the switch off).
+        if isinstance(database_id_to_use, str) and not database_id_to_use.endswith("#deleted"):
+            try:
+                written_at = parse_event_time(record.get("eventTime")) if record.get("eventTime") else None
+            except Exception:
+                written_at = None
+            buffer_revive(database_id_to_use, owner_asset_id, relative_path, written_at)
+
         if not _written_by_vams(object_metadata):
             _log_sync("fileSync", "created", database_id=database_id_to_use, asset_id=owner_asset_id,
                       file_path=relative_path,
                       bytes=(record.get('s3', {}).get('object') or {}).get('size'))
+            # Usage metrics: a file written straight into the bucket is an upload by whoever wrote it.
+            # Objects VAMS stamped are counted by the action that wrote them. When the object's metadata
+            # could not be read its origin is unknown, so it is not counted (a VAMS write would count twice).
+            if object_metadata is not None:
+                record_upload(database_id_to_use, owner_asset_id, EXTERNAL_WRITE_ACTOR)
+            else:
+                logger.warning("Usage metric upload not counted: the object's metadata could not be read")
         return True, True, f"Successfully processed {object_key}"
     except RecordRedrive:
         raise
@@ -4016,6 +4036,9 @@ def lambda_handler_created(event, context):
         failures = failures + all_batch_item_failures(event)
 
     _report_dropped("lambda_handler_created")
+    # Usage metrics: send the revives collected for the created files, 10 per SendMessageBatch call (best
+    # effort, never raises, and nothing was collected with the switch off).
+    flush_revives()
     return with_batch_item_failures({}, event, merge_failures(failures, redrive_failures(event, redrives)))
 
 

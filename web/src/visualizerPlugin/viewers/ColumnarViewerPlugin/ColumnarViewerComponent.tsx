@@ -208,6 +208,7 @@ const ColumnarViewerComponent: React.FC<ViewerPluginProps> = ({
                 });
 
                 const response = await downloadAsset({
+                    downloadContext: "viewer",
                     assetId: assetId,
                     databaseId: databaseId,
                     key: assetKey,

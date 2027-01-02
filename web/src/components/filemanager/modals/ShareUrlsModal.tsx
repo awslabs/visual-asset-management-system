@@ -16,6 +16,7 @@ import {
 import { TableProps } from "@cloudscape-design/components/table";
 import CopyToClipboard from "@cloudscape-design/components/copy-to-clipboard";
 import { appCache } from "../../../services/appCache";
+import { buildFileStreamUrl } from "../../../services/downloadContext";
 import { generatePresignedUrls } from "../../../services/FileOperationsService";
 import { getDualValidAccessToken } from "../../../utils/authTokenUtils";
 import { FileTree } from "../types/FileManagerTypes";
@@ -205,18 +206,14 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
             }
 
             const urlItems: UrlItem[] = filesToShare.map((file) => {
-                // Encode each path segment individually to preserve slashes
-                const pathSegments = file.key.split("/");
-                const encodedFileKey = pathSegments
-                    .map((segment) => encodeURIComponent(segment))
-                    .join("/");
-
-                let streamUrl = `${apiBase}database/${databaseId}/assets/${encodeURIComponent(
-                    assetId
-                )}/download/stream/${encodedFileKey}`;
-                if (assetVersionId) {
-                    streamUrl += `?assetVersionId=${encodeURIComponent(assetVersionId)}`;
-                }
+                const streamUrl = buildFileStreamUrl({
+                    apiBase,
+                    databaseId,
+                    assetId,
+                    fileKey: file.key,
+                    assetVersionId,
+                    downloadContext: "viewer",
+                });
 
                 return {
                     fileName: file.name,
@@ -266,6 +263,7 @@ export const ShareUrlsModal: React.FC<ShareUrlsModalProps> = ({
             const [success, response] = await generatePresignedUrls({
                 databaseId,
                 assetId,
+                downloadContext: "standard",
                 assetVersionId,
                 files: filesToShare,
             });

@@ -371,3 +371,34 @@ describe("a key with an empty segment after the asset's folder", () => {
         expect(getRootByPath(merged, "/cloud.las")?.versionId).toBe("v-root");
     });
 });
+
+/** Usage counters (#3103): they ride on the detailed listing pages and must survive a later basic page. */
+describe("usage metrics on file nodes", () => {
+    const METRICS = { dl: { count: 3 }, dlViewer: { count: 1 } };
+
+    it("carries metrics onto a root-level and a nested file node", () => {
+        const tree = addFiles(
+            [fileKey("/a.glb", { metrics: METRICS }), fileKey("/out/b.glb", { metrics: METRICS })],
+            rootTree()
+        );
+        expect(getRootByPath(tree, "/a.glb")).toMatchObject({ metrics: METRICS });
+        expect(getRootByPath(tree, "/out/b.glb")).toMatchObject({ metrics: METRICS });
+    });
+
+    it("keeps the metrics when a page without them updates the node", () => {
+        const tree = addFiles([fileKey("/a.glb", { metrics: METRICS })], rootTree());
+        const merged = mergeFiles([fileKey("/a.glb", { versionId: "v2" })], tree);
+        expect(getRootByPath(merged, "/a.glb")).toMatchObject({ metrics: METRICS });
+    });
+
+    it("takes newer metrics, and an explicit null for unreadable ones", () => {
+        const tree = addFiles([fileKey("/a.glb", { metrics: METRICS })], rootTree());
+        const newer = { dl: { count: 4 } };
+        expect(
+            getRootByPath(mergeFiles([fileKey("/a.glb", { metrics: newer })], tree), "/a.glb")
+        ).toMatchObject({ metrics: newer });
+        expect(
+            getRootByPath(mergeFiles([fileKey("/a.glb", { metrics: null })], tree), "/a.glb")
+        ).toMatchObject({ metrics: null });
+    });
+});

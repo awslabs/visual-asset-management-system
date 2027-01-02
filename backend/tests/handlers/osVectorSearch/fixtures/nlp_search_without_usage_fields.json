@@ -1,0 +1,224 @@
+{
+    "asset": {
+        "body": {
+            "_shards": {
+                "failed": 0,
+                "skipped": 0,
+                "successful": 1,
+                "total": 1
+            },
+            "aggregationTotal": 2,
+            "aggregations": {
+                "list_tags": {
+                    "buckets": [],
+                    "doc_count_error_upper_bound": 0,
+                    "sum_other_doc_count": 0
+                },
+                "str_assettype": {
+                    "buckets": [
+                        {
+                            "doc_count": 2,
+                            "key": "x"
+                        }
+                    ],
+                    "doc_count_error_upper_bound": 0,
+                    "sum_other_doc_count": 0
+                },
+                "str_databaseid": {
+                    "buckets": [
+                        {
+                            "doc_count": 2,
+                            "key": "db1"
+                        }
+                    ],
+                    "doc_count_error_upper_bound": 0,
+                    "sum_other_doc_count": 0
+                }
+            },
+            "hits": {
+                "hits": [
+                    {
+                        "_id": "db1#a1",
+                        "_index": "vams-vectors",
+                        "_index_type": "asset",
+                        "_score": 0.9,
+                        "_source": {
+                            "bool_archived": false,
+                            "list_tags": [],
+                            "str_assetid": "a1",
+                            "str_assetname": "a1",
+                            "str_assettype": "x",
+                            "str_databaseid": "db1",
+                            "str_rectype": "asset"
+                        },
+                        "_vector": {
+                            "bestSegment": null,
+                            "distance": 0.1,
+                            "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                            "fileClass": "mesh",
+                            "indexedAt": "2026-09-13T00:00:00Z",
+                            "segmentHits": 0,
+                            "sourceModalities": ["file-identity"]
+                        }
+                    },
+                    {
+                        "_id": "db1#a2",
+                        "_index": "vams-vectors",
+                        "_index_type": "asset",
+                        "_score": 0.8,
+                        "_source": {
+                            "bool_archived": false,
+                            "list_tags": [],
+                            "str_assetid": "a2",
+                            "str_assetname": "a2",
+                            "str_assettype": "x",
+                            "str_databaseid": "db1",
+                            "str_rectype": "asset"
+                        },
+                        "_vector": {
+                            "bestSegment": null,
+                            "distance": 0.2,
+                            "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                            "fileClass": "mesh",
+                            "indexedAt": "2026-09-13T00:00:00Z",
+                            "segmentHits": 0,
+                            "sourceModalities": ["file-identity"]
+                        }
+                    }
+                ],
+                "max_score": 0.9,
+                "total": {
+                    "relation": "gte",
+                    "value": 2
+                }
+            },
+            "nlp": {
+                "candidatesEvaluated": 2,
+                "classIntent": [],
+                "databasesSearched": 1,
+                "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                "itemsCollapsed": 0,
+                "query": "x",
+                "truncated": false
+            },
+            "timed_out": false,
+            "warnings": []
+        },
+        "statusCode": 200
+    },
+    "file": {
+        "body": {
+            "_shards": {
+                "failed": 0,
+                "skipped": 0,
+                "successful": 1,
+                "total": 1
+            },
+            "aggregationTotal": 2,
+            "aggregations": {
+                "list_tags": {
+                    "buckets": [],
+                    "doc_count_error_upper_bound": 0,
+                    "sum_other_doc_count": 0
+                },
+                "str_databaseid": {
+                    "buckets": [
+                        {
+                            "doc_count": 2,
+                            "key": "db1"
+                        }
+                    ],
+                    "doc_count_error_upper_bound": 0,
+                    "sum_other_doc_count": 0
+                },
+                "str_fileext": {
+                    "buckets": [
+                        {
+                            "doc_count": 2,
+                            "key": "glb"
+                        }
+                    ],
+                    "doc_count_error_upper_bound": 0,
+                    "sum_other_doc_count": 0
+                }
+            },
+            "hits": {
+                "hits": [
+                    {
+                        "_id": "db1#a1#/x.glb#v1",
+                        "_index": "vams-vectors",
+                        "_index_type": "file",
+                        "_score": 0.9,
+                        "_source": {
+                            "bool_archived": false,
+                            "list_tags": [],
+                            "num_filesize": 10,
+                            "str_assetid": "a1",
+                            "str_assetname": "a1",
+                            "str_assettype": "x",
+                            "str_databaseid": "db1",
+                            "str_fileext": "glb",
+                            "str_key": "/x.glb",
+                            "str_rectype": "file",
+                            "str_s3_version_id": "v1"
+                        },
+                        "_vector": {
+                            "bestSegment": null,
+                            "distance": 0.1,
+                            "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                            "fileClass": "mesh",
+                            "indexedAt": "2026-09-13T00:00:00Z",
+                            "segmentHits": 0,
+                            "sourceModalities": ["file-identity"]
+                        }
+                    },
+                    {
+                        "_id": "db1#a2#/y.glb#v1",
+                        "_index": "vams-vectors",
+                        "_index_type": "file",
+                        "_score": 0.8,
+                        "_source": {
+                            "bool_archived": false,
+                            "list_tags": [],
+                            "num_filesize": 10,
+                            "str_assetid": "a2",
+                            "str_assetname": "a2",
+                            "str_assettype": "x",
+                            "str_databaseid": "db1",
+                            "str_fileext": "glb",
+                            "str_key": "/y.glb",
+                            "str_rectype": "file",
+                            "str_s3_version_id": "v1"
+                        },
+                        "_vector": {
+                            "bestSegment": null,
+                            "distance": 0.2,
+                            "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                            "fileClass": "mesh",
+                            "indexedAt": "2026-09-13T00:00:00Z",
+                            "segmentHits": 0,
+                            "sourceModalities": ["file-identity"]
+                        }
+                    }
+                ],
+                "max_score": 0.9,
+                "total": {
+                    "relation": "gte",
+                    "value": 2
+                }
+            },
+            "nlp": {
+                "candidatesEvaluated": 2,
+                "classIntent": [],
+                "databasesSearched": 1,
+                "embeddingModelId": "amazon.titan-embed-text-v2:0",
+                "itemsCollapsed": 0,
+                "query": "x",
+                "truncated": false
+            },
+            "timed_out": false,
+            "warnings": []
+        },
+        "statusCode": 200
+    }
+}

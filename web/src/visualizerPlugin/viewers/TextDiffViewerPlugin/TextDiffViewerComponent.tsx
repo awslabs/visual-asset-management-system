@@ -219,8 +219,9 @@ const classifyFailure = (error: unknown): SideError => {
 /** Download one entry's text under ITS OWN database/asset (never a shared pair). */
 const fetchSideText = async (file: FileInfo, signal: AbortSignal): Promise<string> => {
     const response = await downloadAsset({
-        assetId: file.assetId,
-        databaseId: file.databaseId,
+        downloadContext: "viewer",
+        assetId: file.assetId as string,
+        databaseId: file.databaseId as string,
         key: file.key || "",
         versionId: file.versionId,
         downloadType: "assetFile",

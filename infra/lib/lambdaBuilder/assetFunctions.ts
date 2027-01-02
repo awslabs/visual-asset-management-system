@@ -55,6 +55,12 @@ import {
     setupSecurityAndLoggingEnvironmentAndPermissions,
 } from "../helper/security";
 import { stateMachineLogs } from "../helper/stateMachineLogging";
+import {
+    grantUsageMetricsFileRowWrite,
+    grantUsageMetricsProducer,
+    grantUsageMetricsRead,
+} from "./usageMetricsFunctions";
+import { grantAssetListUsage } from "./favoritesFunctions";
 
 export function buildCreateAssetFunction(
     scope: Construct,
@@ -219,6 +225,8 @@ export function buildAssetService(
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    // favoritesOnly and includeMetrics on the asset list routes (#3103): read-only.
+    grantAssetListUsage(fun, storageResources, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
@@ -337,6 +345,10 @@ export function buildAssetFiles(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsRead(fun, storageResources);
+    grantUsageMetricsFileRowWrite(fun, storageResources);
+    // A folder-wide archive or delete hands the rest of its file rows to the usage metrics queue.
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -396,6 +408,7 @@ export function buildUploadFileFunction(
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 
@@ -497,6 +510,7 @@ export function buildDownloadAssetFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -603,6 +617,7 @@ export function buildStreamAssetFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
@@ -653,6 +668,7 @@ export function buildSqsUploadFileLargeFunction(
     suppressCdkNagLambda(fun);
 
     suppressCdkNagErrorsByGrantReadWrite(scope);
+    grantUsageMetricsProducer(fun, storageResources, config);
     return fun;
 }
 
@@ -793,6 +809,7 @@ export function buildAssetExportService(
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     grantPagingTokenSecretRead(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
     suppressCdkNagErrorsByGrantReadWrite(scope);
 
@@ -1313,6 +1330,7 @@ export function buildLargeObjectCopyEngine(
 
     const stateMachine = buildCopyStateMachine(scope, fun, storage, config);
     buildCopyStatusChangeRule(scope, fun, config, reconcileDlq);
+    grantUsageMetricsProducer(fun, storage, config);
     return { stateMachine, engineFunction: fun };
 }
 
@@ -2071,6 +2089,7 @@ export function buildZipDownloadServiceFunction(
     kmsKeyLambdaPermissionAddToResourcePolicy(fun, storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fun, storageResources);
     globalLambdaEnvironmentsAndPermissions(fun, config);
+    grantUsageMetricsProducer(fun, storageResources, config);
     suppressCdkNagLambda(fun);
     // Scoped to this function (not the stack): applied to the stack, it would restamp the suppression
     // metadata on every construct the stack already holds, changing their templates.

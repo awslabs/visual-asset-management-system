@@ -99,7 +99,6 @@ describe("DatabaseListDefinition", () => {
     });
 
     it.each([
-        ["bucketName", "vams-dev-assetbucket-0123456789abcdef"],
         ["baseAssetsPrefix", "assets/a-very-long-prefix-without-spaces/"],
         ["restrictFileUploadsToExtensions", ".glb,.gltf,.obj,.fbx,.usdz"],
     ])("lets a long %s value break anywhere", (id, value) => {
@@ -255,6 +254,78 @@ describe("the Databases list's Asset Location (#3309)", () => {
                 ])
             );
         });
+    });
+});
+
+/*
+ * A bucket name broken at any character gave the column a one-character narrowest width, so the
+ * table squeezed it and a 60-character name stacked in eight-character lines at 1280 px (#3103).
+ * It now breaks after its separators, and only a segment longer than 16 characters may break
+ * anywhere, so the column is never narrower than the name's longest short segment.
+ */
+describe("the Bucket Name cell breaks at the name's separators (#3103)", () => {
+    const render_ = (value: any) => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "bucketName"
+        ).CellWrapper;
+        return render(<Cell item={{ bucketName: value }}>{value}</Cell>);
+    };
+
+    it("offers a break after each separator and keeps short segments whole", () => {
+        const name = "vams-core-sandbox-us-east-1-sto-assetbucket1d025086-ppdvbqbcfkqh";
+        const { container } = render_(name);
+        const wrapper = screen.getByTestId("break-at-separators");
+        expect(wrapper).toHaveStyle({ overflowWrap: "break-word" });
+        expect(wrapper.textContent).toBe(name);
+        expect(container.querySelectorAll("wbr")).toHaveLength(name.split("-").length - 1);
+        // Only the 20-character segment may break anywhere.
+        const anywhere = Array.from(wrapper.querySelectorAll("span"));
+        expect(anywhere.map((s) => s.textContent)).toEqual(["assetbucket1d025086-"]);
+        expect(anywhere[0]).toHaveStyle({ overflowWrap: "anywhere" });
+    });
+
+    it("lets a segment longer than 16 characters break anywhere", () => {
+        const long = "a".repeat(20);
+        render_(`bucket.${long}`);
+        expect(screen.getByText(long)).toHaveStyle({ overflowWrap: "anywhere" });
+    });
+
+    it("breaks a description at spaces and separators, never inside a file name", () => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "description"
+        ).CellWrapper;
+        const text = "Compare-mode e2e smoke fixtures (seed_compare_smoke.py)";
+        const { container } = render(<Cell item={{ description: text }}>{text}</Cell>);
+        const wrapper = screen.getByTestId("break-at-separators");
+        expect(wrapper.textContent).toBe(text);
+        expect(wrapper).toHaveStyle({ overflowWrap: "break-word" });
+        // A break is offered after "seed_" and "compare_", so the file name never splits mid-word.
+        expect(container.innerHTML).toContain("(seed_<wbr>compare_<wbr>smoke.<wbr>py)");
+        expect(wrapper.querySelectorAll("span")).toHaveLength(0);
+    });
+
+    it("keeps a short database name on one line and breaks a long one at its separators", () => {
+        const definition: any = createDatabaseListDefinition();
+        const Cell = definition.columnDefinitions.find(
+            (c: any) => c.id === "databaseId"
+        ).CellWrapper;
+        const short = render(<Cell item={{ databaseId: "demo-training" }}>demo-training</Cell>);
+        expect(screen.getByTestId("kept-whole")).toHaveStyle({ whiteSpace: "nowrap" });
+        expect(screen.getByTestId("kept-whole")).toHaveTextContent("demo-training");
+        short.unmount();
+        const long = "plant-north-maintenance-archive-2026";
+        const { container } = render(<Cell item={{ databaseId: long }}>{long}</Cell>);
+        expect(screen.queryByTestId("kept-whole")).toBeNull();
+        expect(screen.getByTestId("break-at-separators").textContent).toBe(long);
+        expect(container.querySelectorAll("wbr")).toHaveLength(4);
+    });
+
+    it("keeps break-anywhere for a highlighted (non-text) value", () => {
+        const { container } = render_(<strong>vams-bucket</strong>);
+        expect(screen.queryByTestId("break-at-separators")).toBeNull();
+        expect(container.querySelector("span")).toHaveStyle({ overflowWrap: "anywhere" });
     });
 });
 

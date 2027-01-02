@@ -12,7 +12,12 @@ import Box from "@cloudscape-design/components/box";
 import Input from "@cloudscape-design/components/input";
 import { SearchFilters } from "../types";
 import { fetchAllDatabases, fetchTags } from "../../../services/APIService";
+import Toggle from "@cloudscape-design/components/toggle";
 import Synonyms from "../../../synonyms";
+import {
+    FAVORITES_ONLY_FIELD_LABEL,
+    FAVORITES_ONLY_LABEL,
+} from "../../../common/constants/usageMetricsLabels";
 import { selectedValues as filterValues } from "../hooks/searchRequestBuilders";
 import { lockedDatabasePlaceholder } from "./lockedDatabase";
 
@@ -79,6 +84,8 @@ interface BasicFiltersPanelProps {
     recordType: "asset" | "file";
     /** Show each count as a minimum ("100+"): a natural-language answer whose count is one. */
     countsAreMinimums?: boolean;
+    /** Usage metrics and favorites are available (#3103): offers the Favorites only filter. */
+    usageAvailable?: boolean;
 }
 
 const BasicFiltersPanel: React.FC<BasicFiltersPanelProps> = ({
@@ -89,6 +96,7 @@ const BasicFiltersPanel: React.FC<BasicFiltersPanelProps> = ({
     databaseLocked = false,
     recordType,
     countsAreMinimums = false,
+    usageAvailable = false,
 }) => {
     const facetCount = (value: number) => `${value}${countsAreMinimums ? "+" : ""}`;
     const [databases, setDatabases] = useState<any[]>([]);
@@ -411,6 +419,22 @@ const BasicFiltersPanel: React.FC<BasicFiltersPanelProps> = ({
                         filteringAriaLabel="Filter tags"
                     />
                 </FormField>
+
+                {/* Favorites only: the caller's own favorites, decided by the API (#3103) */}
+                {usageAvailable && (
+                    <FormField label={FAVORITES_ONLY_FIELD_LABEL}>
+                        <Toggle
+                            onChange={({ detail }) =>
+                                onFilterChange("favoritesOnly", detail.checked ? true : null)
+                            }
+                            checked={filters.favoritesOnly === true}
+                            readOnly={loading}
+                            data-testid="search-favorites-only"
+                        >
+                            {FAVORITES_ONLY_LABEL}
+                        </Toggle>
+                    </FormField>
+                )}
             </SpaceBetween>
         </ExpandableSection>
     );

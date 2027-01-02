@@ -48,6 +48,7 @@ const ImageViewerComponent: React.FC<ViewerPluginProps> = ({
 
             try {
                 const response = await downloadAsset({
+                    downloadContext: "viewer",
                     assetId: assetId,
                     databaseId: databaseId,
                     key: assetKey || "",

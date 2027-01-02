@@ -78,7 +78,7 @@ describe("ShareUrlsModal", () => {
 
         const expected = `https://api.example.test/database/db1/assets/${encodeURIComponent(
             ASSET
-        )}/download/stream//sub/x.glb`;
+        )}/download/stream//sub/x.glb?downloadContext=viewer`;
         expect((await screen.findAllByText(expected)).length).toBeGreaterThan(0);
         expect(document.body.textContent).not.toContain(`stream/${ASSET}/sub/x.glb`);
     });

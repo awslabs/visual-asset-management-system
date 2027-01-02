@@ -92,7 +92,7 @@ describe("searchNlp", () => {
         "Search is busy right now. Try again in a moment.",
     ])("hands a 503's message to the page unchanged: %s", async (message) => {
         mockPost.mockRejectedValue(new ApiError(message, 503, { message }));
-        expect(await searchNlp({ query: "anything" })).toEqual([false, message]);
+        expect(await searchNlp({ query: "anything" })).toEqual([false, message, 503]);
     });
 });
 
@@ -104,6 +104,7 @@ describe("searchAssets", () => {
     it("hands a 503's message to the page unchanged", async () => {
         const message = "Search is temporarily unavailable. Try again in a moment.";
         mockPost.mockRejectedValue(new ApiError(message, 503, { message }));
-        expect(await searchAssets({ query: "anything" })).toEqual([false, message]);
+        // The status rides along so the page can tell a favorites-only 404 from a failed search.
+        expect(await searchAssets({ query: "anything" })).toEqual([false, message, 503]);
     });
 });

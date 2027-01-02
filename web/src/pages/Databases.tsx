@@ -6,6 +6,10 @@
 import React, { useState, useMemo, useEffect, useCallback } from "react";
 import { appCache } from "../services/appCache";
 import { fetchAllDatabases } from "../services/APIService";
+import {
+    usageMetricsEnabled,
+    withDatabaseUsageFields,
+} from "../components/usageMetrics/usageMetricsView";
 import CreateDatabase from "../components/createupdate/CreateDatabase";
 import { createDatabaseListDefinition } from "../components/list/list-definitions/DatabaseListDefinition";
 import ListPage from "./ListPage";
@@ -75,6 +79,13 @@ export default function Databases() {
     );
 
     const config = appCache.getItem("config");
+    // Usage columns and their request exist only with the USAGEMETRICS switch on; with it off the
+    // list asks for nothing extra and shows no usage column.
+    const usageOn = usageMetricsEnabled(config);
+    const fetchDatabases = useCallback(async () => {
+        const result = await fetchAllDatabases({ includeMetrics: true });
+        return Array.isArray(result) ? withDatabaseUsageFields(result) : result;
+    }, []);
     const useMapView = config?.featuresEnabled?.includes(featuresEnabled.LOCATIONSERVICES);
     const mapStyleUrl = config?.locationServiceApiUrl;
     const noOpenSearch = config?.featuresEnabled?.includes(featuresEnabled.NOOPENSEARCH);
@@ -120,9 +131,10 @@ export default function Databases() {
                 showMetadata: showMetadataFor,
                 nameLinkTarget: nameLinkTargetFor,
                 items: databaseRows,
+                showUsageMetrics: usageOn,
             }),
         // eslint-disable-next-line react-hooks/exhaustive-deps
-        [showMapThumbnails, useMapView, mapStyleUrl, rowDecisions]
+        [showMapThumbnails, useMapView, mapStyleUrl, rowDecisions, usageOn]
     );
 
     const mapThumbnailToggle =
@@ -145,8 +157,8 @@ export default function Databases() {
                 listDefinition={listDefinition}
                 CreateNewElement={CreateDatabase || undefined}
                 createDisabledReason={createDisabledReason}
-                fetchAllElements={fetchAllDatabases}
-                fetchElements={fetchAllDatabases}
+                fetchAllElements={usageOn ? fetchDatabases : fetchAllDatabases}
+                fetchElements={usageOn ? fetchDatabases : fetchAllDatabases}
                 editEnabled={canEditAny ? canEditRow : false}
                 hideDeleteButton={!canDeleteAny}
                 deleteEnabled={canDeleteRow}

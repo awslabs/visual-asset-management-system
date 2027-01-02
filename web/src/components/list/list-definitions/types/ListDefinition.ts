@@ -21,6 +21,8 @@ interface ListDefinitionType {
     deleteFunction: any;
     wrapLines?: boolean;
     hiddenColumns?: string[];
+    emptyTitle?: string;
+    emptySubtitle?: string;
 }
 
 interface ListDefinitionConstructor {
@@ -43,6 +45,8 @@ const ListDefinition = function (this: any, props: any) {
         createAction,
         wrapLines,
         hiddenColumns,
+        emptyTitle,
+        emptySubtitle,
     } = props;
     this.columnDefinitions = columnDefinitions;
     this.visibleColumns = visibleColumns;
@@ -58,6 +62,9 @@ const ListDefinition = function (this: any, props: any) {
     // Columns of visibleColumns that start hidden. Setting it gives the table a column
     // preferences control, where the user can show them again.
     if (Array.isArray(hiddenColumns)) this.hiddenColumns = hiddenColumns;
+    // Replaces the empty table's words (the asset list's Favorites only view).
+    if (emptyTitle) this.emptyTitle = emptyTitle;
+    if (emptySubtitle) this.emptySubtitle = emptySubtitle;
     if (props.deleteFunction !== null && props.deleteFunction !== undefined) {
         this.deleteFunction = props.deleteFunction;
     } else {

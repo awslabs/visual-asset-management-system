@@ -59,6 +59,8 @@ export default function TableList(props: any) {
         deleteFunction,
         wrapLines = false,
         hiddenColumns: defaultHiddenColumns,
+        emptyTitle,
+        emptySubtitle,
     } = listDefinition;
     // A row's value in a column: the column's own `value` for a column computed from the row, else
     // the row's field of the column's id. The cell, the text filter and the sorting all read it.
@@ -146,8 +148,8 @@ export default function TableList(props: any) {
                     />
                 ) : (
                     <EmptyState
-                        title={`No ${pluralName}`}
-                        subtitle={`No ${pluralName} to display.`}
+                        title={emptyTitle || `No ${pluralName}`}
+                        subtitle={emptySubtitle || `No ${pluralName} to display.`}
                     />
                 ),
                 noMatch: (

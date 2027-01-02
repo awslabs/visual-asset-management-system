@@ -1,4 +1,7 @@
 import React, { useContext, useState, useEffect, useRef, useMemo } from "react";
+import { FileUsageDetails } from "../../usageMetrics/FileUsage";
+import { AssetRootUsageRow } from "../../usageMetrics/AssetRootUsageRow";
+import { usageMetricsEnabled } from "../../usageMetrics/usageMetricsView";
 import {
     Alert,
     Box,
@@ -1669,10 +1672,13 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                             </Alert>
                         )}
 
+                        {/* A gap below the notice, so it does not abut the Name row. */}
                         {assetArchived && !selectedItem.isPermanentlyDeleted && (
-                            <Alert type="info" statusIconAriaLabel="Info">
-                                {ARCHIVED_TRANSFER_REASON}
-                            </Alert>
+                            <Box margin={{ bottom: "s" }}>
+                                <Alert type="info" statusIconAriaLabel="Info">
+                                    {ARCHIVED_TRANSFER_REASON}
+                                </Alert>
+                            </Box>
                         )}
 
                         {selectedItem.isPermanentlyDeleted && (
@@ -1806,6 +1812,31 @@ export function FileDetailsPanel({}: FileInfoPanelProps) {
                                 </div>
                             </div>
                         )}
+
+                        {/* Asset-level usage on the asset's root node: one icon with a popover,
+                            like a file's row. Absent with the switch off or for an archived asset. */}
+                        {selectedItem.relativePath === "/" && usageMetricsEnabled() && (
+                            <AssetRootUsageRow
+                                databaseId={databaseId || ""}
+                                assetId={assetId || ""}
+                            />
+                        )}
+
+                        {/* Usage counters: shown only with the USAGEMETRICS switch on and a file
+                            the API returned counters for (none for a folder or an archived asset). */}
+                        {!isFolder &&
+                            usageMetricsEnabled() &&
+                            selectedItem.metrics !== undefined && (
+                                <div className="file-info-item">
+                                    <div className="file-info-label">Usage:</div>
+                                    <div className="file-info-value">
+                                        <FileUsageDetails
+                                            metrics={selectedItem.metrics}
+                                            fileName={selectedItem.displayName}
+                                        />
+                                    </div>
+                                </div>
+                            )}
 
                         {selectedItem.dateCreatedCurrentVersion && (
                             <div className="file-info-item">

@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 from typing import Dict, List, Optional, Literal, Union, Any
-from pydantic import Field
+from pydantic import StrictBool, Field
 from aws_lambda_powertools.utilities.parser import BaseModel, root_validator, validator
 from common.validators import validate
 from common.searchTerms import count_search_terms, validate_term_count
@@ -356,6 +356,11 @@ class SearchRequestModel(BaseModel, extra='ignore'):
 
     # Geospatial filter against the geo_MD_location field
     geoSearch: Optional[GeoSearchModel] = None
+
+    # Usage metrics (#3103): only the caller's own favorites, and `isFavorite` on each asset hit. Both answer
+    # per common/searchUsage.py; a non-boolean value is a 400.
+    favoritesOnly: StrictBool = False
+    includeMetrics: StrictBool = False
 
     # Pagination (using from/size for compatibility)
     from_: Optional[int] = Field(None, alias="from", ge=0, le=10000)

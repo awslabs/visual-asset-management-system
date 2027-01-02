@@ -430,6 +430,7 @@ Output includes total count, list of enabled feature names, and last updated tim
 | `ZIPDOWNLOADS`                  | Download as Zip (`vamscli zip-download` commands)                                 |
 | `AUDITLOGSEARCH`                | Audit Log Search (`vamscli audit` commands)                                       |
 | `RUNTIMEBUCKETS`                | Asset buckets registered at run time (`/buckets/register`, `/buckets/{bucketId}`) |
+| `USAGEMETRICS`                  | Usage metrics and favorites                                                       |
 
 An enabled add-on adds feature switches of its own, which `vamscli features list` also shows and which are listed on the add-on's pages. See [Add-ons Overview](../../developer/addons-overview.md).
 

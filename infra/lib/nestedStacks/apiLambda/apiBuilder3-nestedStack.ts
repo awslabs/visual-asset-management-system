@@ -6,10 +6,17 @@
 import { Construct } from "constructs";
 import { NestedStack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
+import * as apigateway from "aws-cdk-lib/aws-apigatewayv2";
 import { LayerVersion } from "aws-cdk-lib/aws-lambda";
 import { NagSuppressions } from "cdk-nag";
 import { storageResources } from "../storage/storageBuilder-nestedStack";
 import { buildAuditLogService, AUDIT_LOG_ROUTES } from "../../lambdaBuilder/auditFunctions";
+import { buildUsageMetricsServiceFunction } from "../../lambdaBuilder/usageMetricsFunctions";
+import {
+    buildFavoritesServiceFunction,
+    buildFavoritesCleanupFunction,
+    FAVORITES_ROUTES,
+} from "../../lambdaBuilder/favoritesFunctions";
 import {
     buildBucketService,
     buildBucketValidationFunction,
@@ -28,9 +35,9 @@ export interface ApiBuilder3NestedStackProps {
     lambdaCommonBaseLayer: LayerVersion;
     vpc: ec2.IVpc;
     subnets: ec2.ISubnet[];
-    // Which services this stack builds: audit log search (app.auditLogging.search.enabled) and the
-    // run-time bucket registration routes (app.assetBuckets.runtimeRegistration.enabled). The core
-    // stack builds the stack only when at least one is on.
+    // Which optional services this stack builds: audit log search (app.auditLogging.search.enabled)
+    // and the run-time bucket registration routes (app.assetBuckets.runtimeRegistration.enabled).
+    // The stack itself is always built, because it holds the usage metrics read service.
     auditSearchEnabled: boolean;
     runtimeBucketsEnabled: boolean;
 }
@@ -38,9 +45,10 @@ export interface ApiBuilder3NestedStackProps {
 /**
  * ApiBuilder3NestedStack
  *
- * Third backend API nested stack. It holds the audit log search service and its five `/audit`
- * routes, and the run-time bucket registration service and its `/buckets/register` and
- * `/buckets/{bucketId}` routes, each only when its switch is on. With `useGlobalVpc.useForAllLambdas` on, every function carries a VpcConfig block and a
+ * Third backend API nested stack, always built. It holds the usage metrics read service and its two
+ * `/metrics` routes, and, each only when its switch is on, the audit log search service and its five
+ * `/audit` routes and the run-time bucket registration service and its `/buckets/register` and
+ * `/buckets/{bucketId}` routes. With `useGlobalVpc.useForAllLambdas` on, every function carries a VpcConfig block and a
  * security group, so a template body grows fast, and CloudFormation refuses a change set for a body
  * over 1,000,000 bytes ("Template may not exceed 1000000 bytes"). Resource count is not the
  * constraint; the body is, and only a new template adds body budget. This stack holds the audit
@@ -49,7 +57,7 @@ export interface ApiBuilder3NestedStackProps {
  * `test/api/nestedTemplateSizeGuard.test.ts` fails the build when a template nears the limit in the
  * shipped cells, so the next stack to fill up is caught before a deploy.
  *
- * The audit service deploys when `app.auditLogging.search.enabled` is true (the default) and access is
+ * The audit service (not the stack) deploys when `app.auditLogging.search.enabled` is true (the default) and access is
  * decided by authorization (Tier 1 route, Tier 2 per log group). Its handle table lives in the
  * storage stack. Building the function here moves no logical id of any other function, so no other
  * function is re-keyed or replaced because of it.
@@ -63,6 +71,52 @@ export class ApiBuilder3NestedStack extends NestedStack {
         super(parent, name);
 
         const { config, registry, storageResources, lambdaCommonBaseLayer, vpc, subnets } = props;
+
+        // Usage metrics read API (#3103): the counters of one asset and of its files. Read only. Built
+        // here and not in ApiBuilder2 to keep that template's worst-case cell under the budget.
+        const usageMetricsService = buildUsageMetricsServiceFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
+        attachFunctionToApi(this, usageMetricsService, {
+            routePath: "/database/{databaseId}/assets/{assetId}/metrics",
+            method: apigateway.HttpMethod.GET,
+            registry: registry,
+        });
+        attachFunctionToApi(this, usageMetricsService, {
+            routePath: "/database/{databaseId}/assets/{assetId}/metrics/files",
+            method: apigateway.HttpMethod.GET,
+            registry: registry,
+        });
+
+        // Favorites (#3103): the favorites API and the cleanup consumer of a permanently deleted asset.
+        const favoritesService = buildFavoritesServiceFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
+        for (const route of FAVORITES_ROUTES) {
+            attachFunctionToApi(this, favoritesService, {
+                routePath: route.routePath,
+                method: route.method,
+                registry: registry,
+            });
+        }
+        buildFavoritesCleanupFunction(
+            this,
+            lambdaCommonBaseLayer,
+            storageResources,
+            config,
+            vpc,
+            subnets
+        );
 
         if (props.auditSearchEnabled) {
             const auditLogService = buildAuditLogService(

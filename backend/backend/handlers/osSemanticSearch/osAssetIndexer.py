@@ -18,6 +18,8 @@ from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
+from common.usageMetricsIndex import read_document_fields
+from common.usageMetricsRegistry import ENTITY_ASSET
 from common.assetLocations import normalize_base_prefix
 from common.assetProvenance import PROVENANCE_ONLY_FLAG
 from common.constants import STANDARD_JSON_RESPONSE
@@ -607,6 +609,11 @@ def build_asset_document(request: AssetIndexRequest, asset_details: Dict[str, An
     geo_shape = build_geo_location(asset_metadata, f"{normalized_database_id}/{request.assetId}")
     if geo_shape is not None:
         doc.geo_MD_location = geo_shape
+
+    # Usage counters (#3103): a full document carries the current ones, so an edit or a reindex does not wipe
+    # them until the next counter change. Never the last actor (D5).
+    for name, value in read_document_fields(ENTITY_ASSET, normalized_database_id, request.assetId).items():
+        setattr(doc, name, value)
 
     return doc
 

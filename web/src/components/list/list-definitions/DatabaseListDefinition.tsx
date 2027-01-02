@@ -3,12 +3,24 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import CompactCount from "../../usageMetrics/CompactCount";
 import React from "react";
 import ListDefinition from "./types/ListDefinition";
 import { Link, StatusIndicator } from "@cloudscape-design/components";
 import Box from "@cloudscape-design/components/box";
 import ColumnDefinition from "./types/ColumnDefinition";
 import Synonyms from "../../../synonyms";
+import { SpokenValue } from "../../usageMetrics/ScreenReaderText";
+import {
+    USAGE_COLUMN_LABELS,
+    USAGE_LABELS,
+    USAGE_TEXT,
+} from "../../../common/constants/usageMetricsLabels";
+import {
+    EM_DASH,
+    USAGE_UNAVAILABLE_LABEL,
+    formatMetricDate,
+} from "../../usageMetrics/usageMetricsView";
 import { PathValue } from "../../../features/buckets/components/BucketTable";
 import { resolveAssetLocation } from "../../../features/buckets/bucketRegistrations";
 
@@ -27,6 +39,9 @@ import { resolveAssetLocation } from "../../../features/buckets/bucketRegistrati
  *   name links to: the database's assets (the default), its compliance page, or no link; a
  *   function decides it per row
  * @param {Array} options.items - The rows, read when showMetadata is a function
+ * @param {boolean} options.showUsageMetrics - Add the usage columns (downloads, uploads, favorites
+ *   shown by default; viewer downloads and the last-activity dates offered in the column
+ *   preferences). A row without `metrics` shows a dash, never zero.
  */
 // Bucket names, prefixes and extension lists are long single tokens; wrapping alone cannot break
 // them, so the table would still be wider than a laptop-width page.
@@ -38,6 +53,83 @@ const BreakAnywhere = (props: any) => (
 const assetLocationOf = (item: any): string | null =>
     resolveAssetLocation(item?.baseAssetsPrefix, item?.bucketLayout, item?.databaseId);
 
+// A database name up to this length stays on one line; a longer one breaks at its separators.
+const NAME_KEPT_WHOLE = 20;
+
+// Segments up to this length stay whole; a longer one may break anywhere, so no single value can
+// make the column wider than this many characters.
+const MAX_UNBROKEN_SEGMENT = 16;
+
+/**
+ * A long value breaks after its separators (`-`, `.`, `_`) and spaces instead of at any character. With
+ * `overflowWrap: anywhere` on the whole name the column's narrowest width is one character, so the
+ * table gave it the least room and a 60-character name stacked up in eight-character lines. Here the
+ * narrowest width is the longest segment (bounded by MAX_UNBROKEN_SEGMENT), and the name wraps at
+ * its separators. Used for the bucket name and the description (where a file name such as
+ * `seed_compare_smoke.py` broke mid-word). Anything other than plain text keeps break-anywhere.
+ */
+export const BreakAtSeparators = ({
+    children,
+    keepWholeUpTo = 0,
+}: {
+    children?: React.ReactNode;
+    /** A value of at most this many characters never wraps (a short name such as demo-training). */
+    keepWholeUpTo?: number;
+}) => {
+    if (typeof children !== "string") return <BreakAnywhere>{children}</BreakAnywhere>;
+    if (children.length <= keepWholeUpTo) {
+        return (
+            <span style={{ whiteSpace: "nowrap" }} data-testid="kept-whole">
+                {children}
+            </span>
+        );
+    }
+    const parts = children.split(/(?<=[-._\s])/);
+    return (
+        <span style={{ overflowWrap: "break-word" }} data-testid="break-at-separators">
+            {parts.map((part, index) => (
+                <React.Fragment key={index}>
+                    {part.length > MAX_UNBROKEN_SEGMENT ? (
+                        <span style={{ overflowWrap: "anywhere" }}>{part}</span>
+                    ) : (
+                        part
+                    )}
+                    {index < parts.length - 1 && <wbr />}
+                </React.Fragment>
+            ))}
+        </span>
+    );
+};
+
+const USAGE_COLUMN_IDS = [
+    "usageDownloads",
+    "usageUploads",
+    "usageFavorites",
+    "usageViewerDownloads",
+    "usageLastDownload",
+    "usageLastViewed",
+    "usageLastUpload",
+];
+// Only Downloads is on by default; the rest are in the column preferences.
+const USAGE_HIDDEN_COLUMN_IDS = USAGE_COLUMN_IDS.slice(1);
+
+/** A usage count; a row whose metrics could not be read shows a dash, never zero. */
+const UsageCount = ({ value }: { value: number | null | undefined }) =>
+    value === null || value === undefined ? (
+        <SpokenValue visible={EM_DASH} spoken={USAGE_UNAVAILABLE_LABEL} />
+    ) : (
+        <CompactCount value={value} />
+    );
+
+const UsageDate = ({ value, item }: { value: string | null | undefined; item: any }) =>
+    item?.metrics === null || item?.metrics === undefined ? (
+        <SpokenValue visible={EM_DASH} spoken={USAGE_UNAVAILABLE_LABEL} />
+    ) : value ? (
+        <>{formatMetricDate(value)}</>
+    ) : (
+        <SpokenValue visible={EM_DASH} spoken={USAGE_TEXT.noneRecorded} />
+    );
+
 export const createDatabaseListDefinition = (options: any = {}) => {
     const {
         onMetadataClick,
@@ -48,6 +140,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         showMetadata = true,
         nameLinkTarget = "assets",
         items = [],
+        showUsageMetrics = false,
     } = options;
     const perRow = (value: any, item: any) => (typeof value === "function" ? value(item) : value);
     const showMetadataColumn =
@@ -62,19 +155,29 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             cellWrapper: (props: any) => {
                 const { item } = props;
                 const linkTarget = perRow(nameLinkTarget, item);
+                // A name of up to NAME_KEPT_WHOLE characters (demo-training) stays on one line; a
+                // longer one breaks only at its separators, never mid-word.
                 let name;
                 if (linkTarget === "compliance") {
                     name = (
                         <Link href={`#/databases/${item.databaseId}/compliance`}>
-                            {props.children}
+                            <BreakAtSeparators keepWholeUpTo={NAME_KEPT_WHOLE}>
+                                {props.children}
+                            </BreakAtSeparators>
                         </Link>
                     );
                 } else if (linkTarget === "none") {
-                    name = <>{props.children}</>;
+                    name = (
+                        <BreakAtSeparators keepWholeUpTo={NAME_KEPT_WHOLE}>
+                            {props.children}
+                        </BreakAtSeparators>
+                    );
                 } else {
                     name = (
                         <Link href={`#/databases/${item.databaseId}/assets/`}>
-                            {props.children}
+                            <BreakAtSeparators keepWholeUpTo={NAME_KEPT_WHOLE}>
+                                {props.children}
+                            </BreakAtSeparators>
                         </Link>
                     );
                 }
@@ -103,11 +206,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         new ColumnDefinition({
             id: "description",
             header: "Description",
-            cellWrapper: (props: any) => (
-                <span style={{ whiteSpace: "normal", wordBreak: "break-word" }}>
-                    {props.children}
-                </span>
-            ),
+            cellWrapper: (props: any) => <BreakAtSeparators>{props.children}</BreakAtSeparators>,
             sortingField: "description",
         }),
         new ColumnDefinition({
@@ -138,6 +237,38 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             sortingField: undefined,
         }),
     ];
+
+    if (showUsageMetrics) {
+        const countColumn = (id: string, header: string) =>
+            new ColumnDefinition({
+                id,
+                header,
+                cellWrapper: (props: any) => <UsageCount value={props.item?.[id]} />,
+                sortingField: id,
+            });
+        const dateColumn = (id: string, header: string) =>
+            new ColumnDefinition({
+                id,
+                header,
+                cellWrapper: (props: any) => (
+                    <UsageDate value={props.item?.[id]} item={props.item} />
+                ),
+                sortingField: id,
+            });
+        // After the asset count, before the metadata link.
+        columnDefinitions.splice(
+            3,
+            0,
+            countColumn("usageDownloads", USAGE_COLUMN_LABELS.downloads),
+            countColumn("usageUploads", USAGE_COLUMN_LABELS.uploads),
+            countColumn("usageFavorites", USAGE_COLUMN_LABELS.favorites),
+            countColumn("usageViewerDownloads", USAGE_COLUMN_LABELS.viewerDownloads),
+            dateColumn("usageLastDownload", USAGE_LABELS.lastDownload),
+            // The last time a viewer pulled one of the database's files.
+            dateColumn("usageLastViewed", USAGE_LABELS.lastViewed),
+            dateColumn("usageLastUpload", USAGE_LABELS.lastUpload)
+        );
+    }
 
     // Add map thumbnail column when enabled
     if (showMapThumbnails && MapThumbnailComponent && mapStyleUrl) {
@@ -191,15 +322,15 @@ export const createDatabaseListDefinition = (options: any = {}) => {
             header: "Bucket Name",
             // A registration removed from the configuration is marked from the API's bucketStatus
             cellWrapper: (props: any) => (
-                <BreakAnywhere>
-                    {props.children}
+                <>
+                    <BreakAtSeparators>{props.children}</BreakAtSeparators>
                     {props.item?.bucketStatus === "disconnected" && (
                         <>
                             {" "}
                             <StatusIndicator type="warning">Disconnected</StatusIndicator>
                         </>
                     )}
-                </BreakAnywhere>
+                </>
             ),
             sortingField: "bucketName",
         }),
@@ -240,6 +371,7 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         "databaseId",
         "description",
         "assetCount",
+        ...(showUsageMetrics ? USAGE_COLUMN_IDS : []),
         ...(showMetadataColumn ? ["metadata"] : []),
         "restrictMetadataOutsideSchemas",
         "restrictFileUploadsToExtensions",
@@ -267,12 +399,15 @@ export const createDatabaseListDefinition = (options: any = {}) => {
         // tokens break); nine are about 150 px too wide there. Six start shown: the bucket name and the
         // resolved asset location say where a database's files live; the prefix and the layout the
         // location is made of, and the two upload restrictions (settings of the database's edit form),
-        // start hidden. The column preferences show them.
+        // start hidden. With the usage columns on, the usage columns past the first one and the
+        // Metadata link column start hidden as well, so the default view is still six columns. The
+        // column preferences show every hidden column.
         hiddenColumns: [
             "restrictMetadataOutsideSchemas",
             "restrictFileUploadsToExtensions",
             "baseAssetsPrefix",
             "bucketLayout",
+            ...(showUsageMetrics ? [...USAGE_HIDDEN_COLUMN_IDS, "metadata"] : []),
         ],
     });
 };

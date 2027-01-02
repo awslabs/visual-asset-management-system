@@ -51,6 +51,8 @@ import {
 } from "./utils/nlpWarnings";
 import { NLP_QUERY_MAX_LENGTH, nlpQueryLength } from "./hooks/searchRequestBuilders";
 import Synonyms from "../../synonyms";
+import { usageMetricsEnabled } from "../usageMetrics/usageMetricsView";
+import { searchUsageAvailable, withoutUnavailableUsageColumns } from "./utils/searchUsage";
 
 /**
  * Columns shown when OpenSearch is off: the fields every natural-language hit carries without
@@ -171,6 +173,14 @@ const ModernSearchContainer: React.FC<
 
     // Local state
     const [recordType, setRecordType] = useState<"asset" | "file">("asset");
+    // Usage metrics and favorites follow the deployment's switch. A favorites-only search the API
+    // answers with 404 says the switch is off there, and every usage control is then dropped.
+    const [favoritesUnavailable, setFavoritesUnavailable] = useState(false);
+    const usageAvailable = searchUsageAvailable({
+        usageOn: usageMetricsEnabled(config) && !favoritesUnavailable,
+        useNoOpenSearch,
+        searchMode,
+    });
     const [metadataSearchMode, setMetadataSearchMode] = useState<string>("both");
     const [metadataOperator, setMetadataOperator] = useState<string>("OR");
     const [currentView, setCurrentView] = useState<"table" | "card" | "map">(() => {
@@ -283,12 +293,33 @@ const ModernSearchContainer: React.FC<
             if (nlpQueryLength(searchQuery.query) > NLP_QUERY_MAX_LENGTH) {
                 return null;
             }
-            const result = await searchAPI.executeNlpSearch(searchQuery, {
+            const nlpOptions = {
                 databaseId,
                 metadataSearchMode,
                 metadataOperator,
                 includeOpenSearchConstraints: !useNoOpenSearch,
-            });
+            };
+            let result;
+            try {
+                result = await searchAPI.executeNlpSearch(searchQuery, {
+                    ...nlpOptions,
+                    usage: usageAvailable,
+                });
+            } catch (error: any) {
+                // As keyword search: 404 to a favorites-only search is the usage switch being off.
+                if (
+                    !(error?.status === 404 && usageAvailable && searchQuery.filters.favoritesOnly)
+                ) {
+                    throw error;
+                }
+                setFavoritesUnavailable(true);
+                searchState.removeFilter("favoritesOnly");
+                const { favoritesOnly: _dropped, ...otherFilters } = searchQuery.filters;
+                result = await searchAPI.executeNlpSearch(
+                    { ...searchQuery, filters: otherFilters },
+                    { ...nlpOptions, usage: false }
+                );
+            }
             if (!isLatestSearch(searchNumber)) return null;
             setNlpResult(result);
             setAnsweredMode("nlp");
@@ -299,13 +330,33 @@ const ModernSearchContainer: React.FC<
             // The announcement reads the count the badge and the table header show.
             return withNlpResultTotal(result);
         }
-        const result = await searchAPI.executeSearch(
-            searchQuery,
-            databaseId,
-            metadataSearchMode,
-            metadataOperator,
-            { requireLocation: mapScoped }
-        );
+        let result: SearchResponse;
+        try {
+            result = await searchAPI.executeSearch(
+                searchQuery,
+                databaseId,
+                metadataSearchMode,
+                metadataOperator,
+                { requireLocation: mapScoped, usage: usageAvailable }
+            );
+        } catch (error: any) {
+            // 404 to a favorites-only search is the usage switch being off (a 500 is a failed
+            // favorites read and is reported as a failed search, never as no results). The controls
+            // go and the search runs again without the filter.
+            if (!(error?.status === 404 && usageAvailable && searchQuery.filters.favoritesOnly)) {
+                throw error;
+            }
+            setFavoritesUnavailable(true);
+            searchState.removeFilter("favoritesOnly");
+            const { favoritesOnly: _dropped, ...otherFilters } = searchQuery.filters;
+            result = await searchAPI.executeSearch(
+                { ...searchQuery, filters: otherFilters },
+                databaseId,
+                metadataSearchMode,
+                metadataOperator,
+                { requireLocation: mapScoped, usage: false }
+            );
+        }
         if (!isLatestSearch(searchNumber)) return null;
         setNlpResult(null);
         setAnsweredMode("keyword");
@@ -661,8 +712,10 @@ const ModernSearchContainer: React.FC<
         if (useNoOpenSearch) {
             return recordType === "asset" ? REDUCED_ASSET_COLUMNS : REDUCED_FILE_COLUMNS;
         }
-        const preferred =
-            recordType === "asset" ? preferences.assetTableColumns : preferences.fileTableColumns;
+        const preferred = withoutUnavailableUsageColumns(
+            recordType === "asset" ? preferences.assetTableColumns : preferences.fileTableColumns,
+            usageAvailable
+        );
         if (searchMode === "nlp" && !preferred.includes("relevance")) {
             return ["relevance", ...preferred];
         }
@@ -671,6 +724,7 @@ const ModernSearchContainer: React.FC<
         useNoOpenSearch,
         recordType,
         searchMode,
+        usageAvailable,
         preferences.assetTableColumns,
         preferences.fileTableColumns,
     ]);
@@ -767,6 +821,7 @@ const ModernSearchContainer: React.FC<
         showPreviewThumbnails: preferences.showThumbnails,
         showMapThumbnails: preferences.showMapThumbnails,
         useMapView: useMapView,
+        usageAvailable,
         // Natural-language mode without its own answer (no query yet, or only a keyword listing
         // from before a switch): the table explains what to type rather than reporting no matches.
         nlpIdle: searchMode === "nlp" && answeredMode !== "nlp",
@@ -921,6 +976,7 @@ const ModernSearchContainer: React.FC<
                         preferences={preferences}
                         onPreferencesChange={handlePreferencesChange}
                         loading={searchState.loading}
+                        usageAvailable={usageAvailable}
                         // The file-type facet reflects the whole natural-language result set, not one page
                         searchResult={
                             searchMode === "nlp" && nlpResult ? nlpResult : displayedResult

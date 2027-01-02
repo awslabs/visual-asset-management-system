@@ -1,0 +1,60 @@
+{
+    "/assets": {
+        "body": {
+            "Items": [
+                {
+                    "archivedAt": null,
+                    "archivedBy": null,
+                    "archivedReason": null,
+                    "assetId": "a-asset",
+                    "assetLocation": {
+                        "Key": "a-asset/"
+                    },
+                    "assetName": "a-asset",
+                    "assetType": null,
+                    "bucketId": "bucket-a",
+                    "bucketName": "b",
+                    "bucketStatus": "active",
+                    "currentVersion": null,
+                    "databaseId": "db1",
+                    "description": "d",
+                    "isDistributable": true,
+                    "previewLocation": null,
+                    "status": "active",
+                    "tags": []
+                }
+            ],
+            "NextToken": "tok"
+        },
+        "statusCode": 200
+    },
+    "/database/db1/assets": {
+        "body": {
+            "Items": [
+                {
+                    "archivedAt": null,
+                    "archivedBy": null,
+                    "archivedReason": null,
+                    "assetId": "a-asset",
+                    "assetLocation": {
+                        "Key": "a-asset/"
+                    },
+                    "assetName": "a-asset",
+                    "assetType": null,
+                    "bucketId": "bucket-a",
+                    "bucketName": "b",
+                    "bucketStatus": "active",
+                    "currentVersion": null,
+                    "databaseId": "db1",
+                    "description": "d",
+                    "isDistributable": true,
+                    "previewLocation": null,
+                    "status": "active",
+                    "tags": []
+                }
+            ],
+            "NextToken": "tok"
+        },
+        "statusCode": 200
+    }
+}

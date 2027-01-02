@@ -46,6 +46,10 @@ from common.indexing.metadataRecords import (
     METADATA_INDEX_NAME, METADATA_KEY_ATTRIBUTE, asset_metadata_key, file_metadata_key, metadata_from_records,
 )
 from common.resourceNames import ResourceKeys, get_table_name
+from common.searchUsage import (
+    FavoritesUnavailable, UsageUnavailable, attach_usage_to_hits, filter_hits_by_usage,
+)
+from common.usageMetrics import usage_metrics_enabled
 from common.searchTerms import request_fields_sent, validate_query_clauses
 from common.vectorsearch import fileClassIntent
 from common.vectorsearch.embeddings import EmbeddingModelError, embed_text
@@ -953,6 +957,9 @@ def handle_nlp_search(event, claims_and_roles, api_deadline: Optional[float] = N
     started = time.monotonic()
     request = _parse_request(event)
     warnings: List[Dict[str, str]] = []
+    # Favorites live behind the usage metrics switch, as on POST /search: off answers 404, before any work.
+    if request.favoritesOnly and not usage_metrics_enabled():
+        return general_error(status_code=404, body={"message": "Not found"}, event=event)
     ignored = request.opensearch_only_fields()
     if opensearch_disabled and ignored:
         warnings.append(_warning("opensearch:fields_ignored", f"OpenSearch is not enabled; ignored: {', '.join(ignored)}"))
@@ -1013,7 +1020,24 @@ def handle_nlp_search(event, claims_and_roles, api_deadline: Optional[float] = N
         elif opensearch_disabled and request.enrich:
             file_hits = _metadata_location_step(request, file_hits, warnings)
     result = _asset_hits(file_hits) if request.entityTypes == ["asset"] else file_hits
+    usage_on = usage_metrics_enabled()
+    entity = request.entityTypes[0]
+    user_id = claims_and_roles["tokens"][0]
+    filtered_by_usage = request.favoritesOnly or request.totalDownloadsMin is not None \
+        or request.totalDownloadsMax is not None or request.lastUploadFrom or request.lastUploadTo
+    if filtered_by_usage:
+        # Applied to the whole ranked answer (after the Tier 2 checks above), so the total and the facets
+        # count what the filter keeps. With the switch off no counter exists: a counter filter keeps nothing
+        # that has no activity (a lower bound above zero or an upload bound), as an index without the field.
+        result = filter_hits_by_usage(
+            result, entity, user_id, favorites_only=request.favoritesOnly,
+            downloads_min=request.totalDownloadsMin, downloads_max=request.totalDownloadsMax,
+            upload_from=request.lastUploadFrom, upload_to=request.lastUploadTo) if usage_on else \
+            ([] if (request.favoritesOnly or request.lastUploadFrom or request.lastUploadTo
+                    or (request.totalDownloadsMin or 0) > 0) else result)
     page = result[: request.size]
+    if request.includeMetrics and usage_on:
+        attach_usage_to_hits(page, entity, user_id)
     body = _envelope(
         page, len(result), request, plan.databases_searched, candidates,
         items_collapsed, class_intent, truncated, warnings, started,
@@ -1063,6 +1087,10 @@ def lambda_handler(event, context: LambdaContext) -> APIGatewayProxyResponseV2:
             logger.warning(f"Search dependency throttled the request: {code}")
             return service_unavailable(body={"message": SEARCH_BUSY_MESSAGE}, event=event)
         logger.exception("Internal error")
+        return internal_error(event=event)
+    except (FavoritesUnavailable, UsageUnavailable) as e:
+        # A favorites or counter read a filter needs failed: an error, never an empty or unfiltered answer.
+        logger.error(f"Usage read failed for a natural-language search ({type(e).__name__})")
         return internal_error(event=event)
     except EmbeddingModelError as e:
         logger.exception(f"Query embedding failed: {e.code}")

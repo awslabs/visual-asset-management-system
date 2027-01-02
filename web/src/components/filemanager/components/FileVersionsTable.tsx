@@ -263,6 +263,7 @@ export const FileVersionsTable: React.FC<FileVersionsTableProps> = ({
     const handleDownloadVersion = async (versionId: string) => {
         try {
             const response = await downloadAsset({
+                downloadContext: "standard",
                 databaseId,
                 assetId,
                 key: filePath,

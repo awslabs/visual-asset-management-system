@@ -30,6 +30,8 @@ export interface SearchFilters {
     };
     includeMetadataInKeywordSearch?: boolean;
     showResultExplanation?: boolean;
+    /** Keep only the caller's own favorite assets and their files (`POST /search` `favoritesOnly`, #3103). */
+    favoritesOnly?: boolean;
     includeSegments?: boolean; // `Search inside files` (NLP mode); false only when cleared
     bool_has_asset_children?: {
         value: boolean;
@@ -43,6 +45,16 @@ export interface SearchFilters {
     date_lastmodified_filter?: {
         operator: ">" | "<" | "=" | "between";
         value: string | string[]; // ISO date string(s)
+    } | null;
+    /** Total Downloads range (assets and files); `>` reads "at least", `<` "at most" (#3103). */
+    usage_downloads_filter?: {
+        operator: ">" | "<" | "=" | "between";
+        value: number | number[] | "";
+    } | null;
+    /** Last Upload Date range (assets only); ISO dates (#3103). */
+    usage_lastupload_filter?: {
+        operator: ">" | "<" | "=" | "between";
+        value: string | string[];
     } | null;
     num_filesize_filter?: {
         operator: ">" | "<" | "=" | "between";
@@ -211,6 +223,13 @@ export interface NlpSearchRequest {
     geoSearch?: GeoSearchFilter;
     tags?: string[];
     enrich?: boolean;
+    /** Usage (#3103): answered by the API from the favorites and usage tables. */
+    favoritesOnly?: boolean;
+    includeMetrics?: boolean;
+    totalDownloadsMin?: number;
+    totalDownloadsMax?: number;
+    lastUploadFrom?: string;
+    lastUploadTo?: string;
 }
 
 export interface NlpSearchSummary {
@@ -488,6 +507,64 @@ export const FIELD_MAPPINGS: FieldMapping = {
         filterable: true,
         searchable: false,
     },
+    // Usage metrics and favorites (#3103): shown only when the deployment's usage switch is on and the
+    // keyword search runs on OpenSearch. Counts come from the search index and can lag by about a minute.
+    um_star: {
+        label: "Favorite",
+        type: "boolean",
+        sortable: false,
+        filterable: false,
+        searchable: false,
+    },
+    num_um_dl_count: {
+        label: "Total Downloads",
+        type: "number",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
+    num_um_ul_count: {
+        label: "Total Uploads",
+        type: "number",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
+    num_um_fav_count: {
+        label: "Total Favorites",
+        type: "number",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
+    num_um_wf_count: {
+        label: "Total Workflow Runs",
+        type: "number",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
+    num_um_dlviewer_count: {
+        label: "Total Viewer downloads",
+        type: "number",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
+    date_um_dl_last: {
+        label: "Last download",
+        type: "date",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
+    date_um_ul_last: {
+        label: "Last Upload",
+        type: "date",
+        sortable: true,
+        filterable: true,
+        searchable: false,
+    },
     // Natural-language search only: the hit's `_score` (1 - cosine distance) shown as a percentage
     relevance: {
         label: "Relevance",
@@ -563,23 +640,28 @@ export function getPageCount(totalResults: number, pageSize: number): number {
 
 export const DEFAULT_PREFERENCES: SearchPreferences = {
     viewMode: "table",
+    // The star and Total Downloads (#3103) are hidden by the table itself where usage is not available.
     assetTableColumns: [
         "str_assetname",
+        "um_star",
         "str_databaseid",
         "str_assettype",
         "str_description",
         "str_asset_version_id",
         "list_tags",
+        "num_um_dl_count",
         "metadata",
     ],
     fileTableColumns: [
         "str_key",
         "str_assetname",
+        "um_star",
         "str_databaseid",
         "str_fileext",
         "num_filesize",
         "date_lastmodified",
         "list_tags",
+        "num_um_dl_count",
         "metadata",
     ],
     cardSize: "medium",

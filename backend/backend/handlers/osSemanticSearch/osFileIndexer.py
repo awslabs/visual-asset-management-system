@@ -18,6 +18,8 @@ from botocore.exceptions import ClientError
 from botocore.config import Config
 from aws_lambda_powertools.utilities.typing import LambdaContext
 from aws_lambda_powertools.utilities.parser import parse, ValidationError
+from common.usageMetricsIndex import read_document_fields
+from common.usageMetricsRegistry import ENTITY_FILE
 from common.constants import STANDARD_JSON_RESPONSE
 from common.batchItemFailures import failed_records_log_line
 from common.eventLogSummary import event_log_summary, exception_log_summary
@@ -1052,6 +1054,11 @@ def build_file_document(request: FileIndexRequest, asset_details: Dict[str, Any]
     geo_shape = build_geo_location(file_metadata, request.assetId) or build_geo_location(file_attributes, request.assetId)
     if geo_shape is not None:
         doc.geo_MD_location = geo_shape
+
+    # Usage counters (#3103): one read of the file's counter row, so a reindex keeps them. Never the last actor.
+    for name, value in read_document_fields(ENTITY_FILE, request.databaseId, request.assetId,
+                                            request.filePath).items():
+        setattr(doc, name, value)
 
     return doc
 

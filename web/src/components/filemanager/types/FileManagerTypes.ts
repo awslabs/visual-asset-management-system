@@ -1,5 +1,7 @@
 // Types and interfaces for the File Manager components
 
+import type { MetricsById } from "../../../services/UsageMetricsService";
+
 export interface FileKey {
     fileName: string;
     key: string;
@@ -19,6 +21,8 @@ export interface FileKey {
     changeWorkflowId?: string;
     changeWorkflowExecutionId?: string;
     relocatedBy?: string;
+    /** Usage counters (includeMetrics); null when the API could not read them. */
+    metrics?: MetricsById | null;
 }
 
 export interface FileTree {
@@ -43,6 +47,7 @@ export interface FileTree {
     changeWorkflowId?: string;
     changeWorkflowExecutionId?: string;
     relocatedBy?: string;
+    metrics?: MetricsById | null;
 }
 
 export type LoadingPhase =

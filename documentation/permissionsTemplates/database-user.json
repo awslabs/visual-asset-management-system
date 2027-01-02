@@ -696,6 +696,33 @@
             ]
         },
         {
+            "name": "{{ROLE_NAME}}-api-routes-favorites",
+            "description": "Allow listing the caller's own favorite assets; the list is outside the /database prefix, so it needs its own route. Each listed asset is still checked for read access",
+            "objectType": "api",
+            "criteriaAnd": [
+                { "field": "route__path", "operator": "equals", "value": "/favorites" }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [{ "action": "GET", "type": "allow" }]
+        },
+        {
+            "name": "{{ROLE_NAME}}-api-routes-favorite",
+            "description": "Allow marking an asset as favorite and removing the mark in the {{DATABASE_ID}} database. A favorite is the caller's own preference and changes no asset data; the route also needs read access to the asset. The pattern matches that one route only",
+            "objectType": "api",
+            "criteriaAnd": [
+                {
+                    "field": "route__path",
+                    "operator": "equals",
+                    "value": "/database/{{DATABASE_ID}}/assets/[^/]+/favorite"
+                }
+            ],
+            "criteriaOr": [],
+            "groupPermissions": [
+                { "action": "PUT", "type": "allow" },
+                { "action": "DELETE", "type": "allow" }
+            ]
+        },
+        {
             "name": "{{ROLE_NAME}}-api-routes-zip-downloads-list",
             "description": "Allow listing the caller's own Download as Zip jobs across assets (My Download Queue)",
             "objectType": "api",
