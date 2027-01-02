@@ -124,6 +124,16 @@ class ImageEditBroker(threading.Thread):
         return path
 
     @staticmethod
+    def _within_pixel_cap(image):
+        """Refuse an opened image over the pixel cap from its header, before it is converted or resized."""
+        from preprocess import MAX_TOTAL_PIXELS
+
+        width, height = image.size
+        if width * height > MAX_TOTAL_PIXELS:
+            raise ValueError(f"image is {width}x{height}; it may hold at most {MAX_TOTAL_PIXELS} pixels")
+        return image
+
+    @staticmethod
     def _encode(image, size=None):
         from PIL import Image
 
@@ -156,8 +166,8 @@ class ImageEditBroker(threading.Thread):
         output = self.inside(request.get("output") or f"textures/{operation}.png", must_exist=False)
         prompt = str(request.get("prompt", "")).strip()
 
-        image = Image.open(self.inside(request.get("image"), must_exist=True),
-                           formats=INPUT_IMAGE_FORMATS).convert("RGB")
+        image = self._within_pixel_cap(Image.open(self.inside(request.get("image"), must_exist=True),
+                                                  formats=INPUT_IMAGE_FORMATS)).convert("RGB")
         original_size = image.size
         working_size = self._fit(original_size)
         body = {"output_format": "png"}
@@ -169,8 +179,8 @@ class ImageEditBroker(threading.Thread):
         # Inpaint and erase send the mask to the model; any other operation may still carry one to keep by.
         mask = None
         if operation in ("inpaint", "erase") or request.get("mask"):
-            mask = Image.open(self.inside(request.get("mask"), must_exist=True),
-                              formats=INPUT_IMAGE_FORMATS).convert("L")
+            mask = self._within_pixel_cap(Image.open(self.inside(request.get("mask"), must_exist=True),
+                                                     formats=INPUT_IMAGE_FORMATS)).convert("L")
             if mask.size != original_size:
                 mask = mask.resize(original_size, Image.LANCZOS)
 
@@ -192,8 +202,8 @@ class ImageEditBroker(threading.Thread):
             body.update({"image": self._encode(image, working_size), "prompt": prompt,
                          "search_prompt": str(request.get("search_prompt", "")).strip()})
         elif operation == "style_transfer":
-            style = Image.open(self.inside(request.get("style"), must_exist=True),
-                               formats=INPUT_IMAGE_FORMATS).convert("RGB")
+            style = self._within_pixel_cap(Image.open(self.inside(request.get("style"), must_exist=True),
+                                                      formats=INPUT_IMAGE_FORMATS)).convert("RGB")
             body.update({"init_image": self._encode(image, working_size),
                          "style_image": self._encode(style, self._fit(style.size)), "prompt": prompt})
             for key in ("style_strength", "composition_fidelity", "change_strength"):
