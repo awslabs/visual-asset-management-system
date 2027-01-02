@@ -6,7 +6,7 @@ This page provides a comprehensive tour of the VAMS web interface, covering each
 
 ## Navigation Structure
 
-The VAMS interface uses a persistent side navigation panel on the left and a top navigation bar. The side panel groups shared pages into six sections: **Home**, **Manage**, **Orchestrate & Automate**, **Admin - Data**, **Admin - Compliance**, and **Admin - Auth**. Your own pages, such as **API Key Management**, are in the profile menu in the top bar (see [Profile menu](#profile-menu)). Pages in both places are filtered based on your role permissions -- you will only see navigation items you are authorized to access. For the Compliance pages, see [Compliance](compliance.md). Add-ons a deployment enables can add navigation sections and pages of their own; see [Add-ons Overview](../developer/addons-overview.md).
+The VAMS interface uses a persistent side navigation panel on the left and a top navigation bar. The side panel groups shared pages into six sections: **Home**, **Manage**, **Orchestrate & Automate**, **Admin - Data**, **Admin - Compliance**, and **Admin - Auth**. Your own pages, such as **Jobs** and **API Key Management**, are in the profile menu in the top bar (see [Profile menu](#profile-menu)). Pages in both places are filtered based on your role permissions -- you will only see navigation items you are authorized to access. For the Compliance pages, see [Compliance](compliance.md). Add-ons a deployment enables can add navigation sections and pages of their own; see [Add-ons Overview](../developer/addons-overview.md).
 
 :::info
 If the navigation panel shows **No Access**, your account does not have any web route permissions assigned. Contact your administrator to request the necessary role assignments.
@@ -232,6 +232,8 @@ A **Skipped** row records file-upload trigger launches that the workflow's concu
 ## My Download Queue Page
 
 When the deployment enables Download as Zip, the **My Download Queue** page (`#/zipdownloads`), opened from the profile menu in the top bar, lists your download jobs across every asset, newest first, with each job's asset, archive name, request ID, status, progress, and expiry. Archive jobs are the only kind of download job today. The search box finds jobs by asset ID, asset name, request ID, or archive name among the jobs loaded, and the refresh button beside it reloads the list. A job that has succeeded can be downloaded; a queued or running job can be cancelled; a finished job can be deleted. The page lists only your own jobs. See [Download as Zip and the Download Queue](zip-downloads.md).
+
+The **Jobs** page (`#/jobs`), also in the profile menu, lists the long-running operations you started, with filters by kind and status, a detail page for each job and a confirmed cancel for open jobs. The asset page has a matching **Jobs** tab. See [Jobs](jobs.md).
 
 ---
 

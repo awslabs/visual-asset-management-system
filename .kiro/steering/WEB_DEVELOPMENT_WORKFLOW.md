@@ -682,6 +682,15 @@ if (config?.featuresEnabled?.includes("LOCATIONSERVICES")) {
 }
 ```
 
+**Jobs** (`/jobs`, core, no feature switch): the page `#/jobs`, the detail page `#/jobs/:jobId` and the asset tab `jobs` share
+`components/jobs/JobsTable.tsx` and `jobs.ts`. Every control follows a server decision: the list needs `can("GET", "/jobs")`,
+**Show all users** needs `can("GET", "/jobs/all-users")`, and cancel needs the row's `capabilities.canCancel === true`, an open
+job and `can("POST", "/jobs/{jobId}/cancel")`; never derive a permission from a role, owner or kind. Kind names come from the kind id
+(`jobKindLabel`), the kind filter from `GET /jobs/kinds`, polling is 5 s only while a job is open and the tab is visible, and a state
+change is announced in a polite live region. A job is asset-, database- or deployment-level (`jobScopeOf`); the database view is
+`JobsTable databaseId=...` (`#/databases/:databaseId/jobs`). The detail page's per-output **Download** uses
+`POST /jobs/{jobId}/outputs/{outputId}/url` and is greyed from the route listing. A role needs the `/jobs` web route (in the four shipped templates). See `web/CLAUDE.md` "Jobs".
+
 **Download as Zip** is gated twice: the `ZIPDOWNLOADS` feature switch decides whether the controls exist at all,
 and `useAllowedRoutes().can()` on the zip routes (a server decision) decides whether the user sees them. The
 file manager's **Export** menu offers **Download as Zip** for file, folder, root and mixed selections (hidden for

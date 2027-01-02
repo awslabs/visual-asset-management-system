@@ -13,6 +13,7 @@ import {
     isZipDownloadsEnabled,
     ZIP_DOWNLOADS_TAB_ID,
 } from "../zipDownloads/zipDownloads";
+import { JOBS_TAB_ID, JOBS_TAB_LABEL } from "../jobs/jobs";
 
 // Lazy load the tab components
 const FileManagerTab = React.lazy(() => import("./tabs/FileManagerTab"));
@@ -22,6 +23,7 @@ const CommentsTab = React.lazy(() => import("./tabs/CommentsTab"));
 const VersionsTab = React.lazy(() => import("./tabs/VersionsTab"));
 const ZipDownloadsTab = React.lazy(() => import("./tabs/ZipDownloadsTab"));
 const ComplianceTab = React.lazy(() => import("./tabs/ComplianceTab"));
+const JobsTab = React.lazy(() => import("./tabs/JobsTab"));
 
 export { ZIP_DOWNLOADS_TAB_ID };
 
@@ -33,6 +35,7 @@ const BASE_TAB_IDS = [
     "comments",
     "versions",
     "compliance",
+    JOBS_TAB_ID,
 ];
 
 interface TabbedContainerProps {
@@ -189,6 +192,21 @@ export const TabbedContainer: React.FC<TabbedContainerProps> = ({
                                             databaseId={databaseId}
                                             assetId={assetId}
                                             isActive={activeTabId === "compliance"}
+                                        />
+                                    </Suspense>
+                                ),
+                            },
+                            // Jobs (the core job framework): before the Download Queue, which stays the last tab; served in every deployment; the tab
+                            // says when the role's route listing does not allow listing jobs
+                            {
+                                id: JOBS_TAB_ID,
+                                label: JOBS_TAB_LABEL,
+                                content: (
+                                    <Suspense fallback={<LoadingSpinner text="Loading Jobs..." />}>
+                                        <JobsTab
+                                            databaseId={databaseId}
+                                            assetId={assetId}
+                                            isActive={activeTabId === JOBS_TAB_ID}
                                         />
                                     </Suspense>
                                 ),

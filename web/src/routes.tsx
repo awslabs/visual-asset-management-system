@@ -51,6 +51,9 @@ const ViewFile = lazyWithRetry(() => import("./components/single/ViewFile"));
 const AssetIngestion = lazyWithRetry(() => import("./components/single/AssetIngestion"));
 const AssetDownloadsPage = lazyWithRetry(() => import("./pages/AssetDownload"));
 const ZipDownloadsPage = lazyWithRetry(() => import("./pages/ZipDownloadsPage"));
+const JobsPage = lazyWithRetry(() => import("./pages/JobsPage"));
+const DatabaseJobsPage = lazyWithRetry(() => import("./pages/DatabaseJobsPage"));
+const JobDetailPage = lazyWithRetry(() => import("./pages/JobDetailPage"));
 const ComplianceSchemas = lazyWithRetry(() => import("./pages/ComplianceSchemas"));
 const ComplianceQuarantine = lazyWithRetry(() => import("./pages/ComplianceQuarantine"));
 const ComplianceCascades = lazyWithRetry(() => import("./pages/ComplianceCascades"));
@@ -155,6 +158,10 @@ const coreRouteTable: RouteOption[] = [
     // Download as Zip: the caller's own zip downloads across assets (the page states when the
     // deployment has the feature off)
     { path: "/zipdownloads", Page: ZipDownloadsPage, active: "#/zipdownloads/" },
+    // Jobs (core job framework): the caller's own jobs, and one job's detail
+    { path: "/jobs", Page: JobsPage, active: "#/jobs/" },
+    { path: "/jobs/:jobId", Page: JobDetailPage, active: "#/jobs/" },
+    { path: "/databases/:databaseId/jobs", Page: DatabaseJobsPage, active: "#/databases/" },
     {
         path: "/databases/:databaseId/workflows/:workflowId/triggers",
         Page: WorkflowTriggersPage,
