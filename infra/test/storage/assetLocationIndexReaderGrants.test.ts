@@ -53,6 +53,10 @@ function indexReaders(): Set<string> {
 
 const addonsOn = (c: any) => {
     enableAssetDataCatalog(c);
+    // The ROS 2 job launcher reads the location index and exists only while a compute sub-switch is on, which needs the global VPC.
+    c.app.useGlobalVpc.enabled = true;
+    c.app.addons.useAssetDataCatalog.ros2.conversion.enabled = true;
+    c.app.addons.useAssetDataCatalog.catalog.useFargateExtractor = true;
     c.app.addons.usePhysnaSync.enabled = true;
     c.app.addons.usePhysnaSync.tenantId = "11111111-2222-3333-4444-555555555555";
     c.app.addons.useGarnetFramework.enabled = true;

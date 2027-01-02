@@ -991,6 +991,7 @@ describe("ROS 2 sub-switches", () => {
         ]);
         expect(assetDataCatalogRos2FeatureSwitches(cfg)).toEqual([
             ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_CAMERA,
+            ADDON_APP_FEATURES.ASSET_DATA_CATALOG_ROS2_JOBS,
         ]);
         block(cfg).enabled = false;
         expect(assetDataCatalogRos2VpcRequiringFeatures(cfg)).toEqual([]);

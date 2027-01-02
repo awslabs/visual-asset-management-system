@@ -133,15 +133,18 @@ describe("a compute sub-switch on", () => {
         expect(actions.slice(-2)).toEqual(["EXIT", "EXIT"]);
     });
 
-    test("adds one job role of its own and shares only the task execution role", () => {
+    test("adds the job's own role and the launcher function's role, and shares only the task execution role", () => {
+        // Two roles appear with a compute sub-switch on: the ROS 2 job's own job role (F0) and the ROS 2 job
+        // launcher's Lambda role (#3195, pinned by assetDataCatalogRos2Launcher.test.ts).
         const roles = (r: SynthResult) =>
             r
                 .ofType("AWS::IAM::Role")
                 .map((x) => x.logicalId)
                 .sort();
         const added = roles(camera).filter((id) => !roles(flagOnly).includes(id));
-        expect(added).toHaveLength(1);
-        expect(added[0]).toMatch(/Ros2JobRole/);
+        expect(added).toHaveLength(2);
+        expect(added.filter((id) => /Ros2JobRole/.test(id))).toHaveLength(1);
+        expect(added.filter((id) => /dataCatalogRos2Jobs/.test(id))).toHaveLength(1);
         const ros2Role = ros2Jobs[0].properties.ContainerProperties.JobRoleArn;
         const extractorRole = extractJobs[0].properties.ContainerProperties.JobRoleArn;
         expect(JSON.stringify(ros2Role)).toMatch(/Ros2JobRole/);
