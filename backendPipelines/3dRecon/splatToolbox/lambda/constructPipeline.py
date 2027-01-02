@@ -71,6 +71,30 @@ def bucket_regions(event) -> dict:
     return regions
 
 
+def output_viewer_data(event):
+    """The stage's ``outputViewerData`` block: where the workflow's output step lands this run's files (the
+    output asset's database, id and location in its bucket, and the run's output path extension), the
+    auxiliary bucket and viewer subfolder their viewer data goes to, and the run's workflow execution, from
+    the fields vamsExecute resolved from the manifest. The container writes the camera file of each splat
+    output into that output's viewer data and records the asset and execution in it, so a viewer uses it only
+    for a file the run wrote. None when the event names no auxiliary bucket, output asset or execution (a run
+    without a manifest, a run whose outputs go to no asset, an event from an older Lambda): the definition
+    then carries no block, as before the block existed, and the container writes no camera file."""
+    block = {
+        "bucketName": event.get("auxBucket") or "",
+        "databaseId": event.get("outputTargetDatabaseId") or "",
+        "assetId": event.get("outputTargetAssetId") or "",
+        "assetRootS3Key": event.get("outputTargetAssetRootS3Key") or "",
+        "fileBaseExecutionPathExtension": event.get("outputFileBaseExecutionPathExtension") or "/",
+        "pipelineSuffix": event.get("auxPreviewPipelineSuffix") or "",
+        "executionId": event.get("workflowExecutionId") or "",
+    }
+    required = ("bucketName", "databaseId", "assetId", "assetRootS3Key", "executionId")
+    if not all(block[field] for field in required):
+        return None
+    return block
+
+
 def construct_splattoolbox_definition(event) -> dict:
     input_s3_asset_file_uri = event['inputS3AssetFilePath']
     output_s3_asset_files_uri = event.get('outputS3AssetFilesPath', '')
@@ -114,6 +138,9 @@ def construct_splattoolbox_definition(event) -> dict:
             "objectDir": f"{inputOutput_s3_assetAuxiliary_files_key}/",
         }
     }
+    viewer_data = output_viewer_data(event)
+    if viewer_data:
+        splat_stage["outputViewerData"] = viewer_data
 
     definition = {
         "jobName": event.get("jobName"),

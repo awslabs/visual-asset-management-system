@@ -16,3 +16,8 @@ export type Vec3 = [number, number, number];
 
 /** Euler angles (degrees) that display PLY-space data upright. */
 export const PLY_SPACE_EULER_DEGREES: Vec3 = [0, 0, 180];
+
+/** A stored PLY-space point in the world of an entity rotated by `PLY_SPACE_EULER_DEGREES`. */
+export function plySpaceToWorld(point: Vec3): Vec3 {
+    return [-point[0], -point[1], point[2]];
+}

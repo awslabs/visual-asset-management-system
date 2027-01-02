@@ -68,6 +68,28 @@ def missing_output_cause(bucket_name: str, key_prefix: str, s3_client):
     return f"Pipeline exited 0 but wrote no output under s3://{bucket_name}/{key_prefix}"
 
 
+def publish_camera_files(stage: dict, dataset_path: str, code_path: str, output_bucket: str,
+                         output_prefix: str, log=print) -> list:
+    """Write the run's camera file into the viewer data of each splat output; the auxiliary keys written.
+
+    Never raises. The camera file is an aid to viewing, written once the run's outputs are uploaded and
+    before the success callback, so nothing it needs may fail a finished run: the module is imported here,
+    because it needs numpy and scipy, which the image has and this entry module does not, and the S3
+    clients are built here too, all inside the one guard, which logs the failure and lets the run go on.
+    `camera_sidecar.publish` keeps its own guard for the steps after these.
+    """
+    try:
+        from vams_utils import camera_sidecar
+        target = camera_sidecar.viewer_data_target((stage or {}).get('outputViewerData'))
+        viewer_data_client = vams_s3.client_for_bucket(target.bucket) if target else None
+        return camera_sidecar.publish(dataset_path, code_path, output_bucket, output_prefix,
+                                      vams_s3.client_for_bucket(output_bucket), target,
+                                      viewer_data_client, log=log)
+    except Exception as error:  # noqa: BLE001 - best-effort aid; the run's outputs are already uploaded
+        log(f"Camera file skipped: {type(error).__name__}: {error}")
+        return []
+
+
 # Models baked into the image by `build_models_tar.py --bake`, and where the image holds them. The
 # image's own MODEL_PATH is where upstream expects a model channel to be mounted; this launch
 # sequence repoints MODEL_PATH at the volume it unpacks inputs on, so the baked files are linked
@@ -856,6 +878,11 @@ def main():
                 )
                 print("Failure callback sent")
             sys.exit(1)
+
+        # The training camera poses, in each splat output's viewer data, for the viewers to open at a
+        # capture camera. Never raises (publish_camera_files).
+        publish_camera_files(stage, os.environ['DATASET_PATH'], '/opt/ml/code', output_bucket,
+                             output_prefix)
 
         # Send success callback if task token exists
         if task_token:

@@ -4,15 +4,40 @@
  */
 
 import React, { useEffect, useRef, useState } from "react";
-import { downloadAsset } from "../../../services/APIService";
+import { downloadAsset, fetchFileInfo } from "../../../services/APIService";
+import { appCache } from "../../../services/appCache";
+import { getDualAuthorizationHeader } from "../../../utils/authTokenUtils";
 import { downloadFailureMessage } from "../../core/streamFailure";
+import { auxiliaryPreviewStreamUrl, SPLAT_CAMERA_FILE } from "../../core/viewerData";
 import { PlayCanvasGaussianSplatDependencyManager } from "./dependencies";
 import { PlayCanvasGaussianSplatViewerProps } from "./types/viewer.types";
 import LoadingSpinner from "../../components/LoadingSpinner";
 import PlayCanvasPanel from "./PlayCanvasPanel";
 import { VIEWER_LAYER } from "../../core/viewerLayers";
 import { useInfoBoxClearOfPanel } from "../../core/useOverlap";
-import { PLY_SPACE_EULER_DEGREES } from "./splatOrientation";
+import {
+    CAPTURE_VIEW_REQUEST_TIMEOUT_MS,
+    CaptureCameraView,
+    ORBIT_PITCH_LIMIT,
+    contentWriterExecution,
+    fileExtension,
+    initialViewFromSidecar,
+    orbitFor,
+} from "./captureCameraView";
+import { PLY_SPACE_EULER_DEGREES, plySpaceToWorld } from "./splatOrientation";
+
+interface OrbitAngles {
+    yaw: number;
+    pitch: number;
+}
+
+type CameraControls = {
+    destroy: () => void;
+    setTarget: (x: number, y: number, z: number, distance: number, angles?: OrbitAngles) => void;
+};
+
+// Field of view range accepted from a camera file, in degrees.
+const CAPTURE_FOV_RANGE = { min: 20, max: 90 };
 
 // Simplified camera controls using direct mouse/touch handling
 // Accepts an optional initial distance; if not provided, defaults to 10
@@ -71,8 +96,8 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
             const rotateSpeed = 0.005;
             cameraYaw -= deltaX * rotateSpeed; // Reversed rotation direction
             cameraPitch = Math.max(
-                -Math.PI / 2 + 0.1,
-                Math.min(Math.PI / 2 - 0.1, cameraPitch + deltaY * rotateSpeed)
+                -ORBIT_PITCH_LIMIT,
+                Math.min(ORBIT_PITCH_LIMIT, cameraPitch + deltaY * rotateSpeed)
             );
         }
 
@@ -124,8 +149,8 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
             const rotateSpeed = 0.005;
             cameraYaw -= deltaX * rotateSpeed; // Reversed rotation direction
             cameraPitch = Math.max(
-                -Math.PI / 2 + 0.1,
-                Math.min(Math.PI / 2 - 0.1, cameraPitch + deltaY * rotateSpeed)
+                -ORBIT_PITCH_LIMIT,
+                Math.min(ORBIT_PITCH_LIMIT, cameraPitch + deltaY * rotateSpeed)
             );
 
             updateCameraPosition();
@@ -173,12 +198,104 @@ const createCameraControls = (app: any, camera: any, pc: any, initialDistance = 
             canvas.removeEventListener("touchstart", onTouchStart);
             canvas.removeEventListener("touchmove", onTouchMove);
         },
-        setTarget: (x: number, y: number, z: number, distance: number) => {
+        setTarget: (x: number, y: number, z: number, distance: number, angles?: OrbitAngles) => {
             target.set(x, y, z);
             cameraDistance = distance;
+            if (angles) {
+                cameraYaw = angles.yaw;
+                cameraPitch = Math.max(
+                    -ORBIT_PITCH_LIMIT,
+                    Math.min(ORBIT_PITCH_LIMIT, angles.pitch)
+                );
+            }
             updateCameraPosition();
         },
     };
+};
+
+/**
+ * `request(signal)`, rejected and its signal aborted when it has not settled within `timeoutMs`: a slow
+ * response must not hold back the first frame.
+ */
+const withinTime = <T,>(
+    request: (signal: AbortSignal) => Promise<T>,
+    timeoutMs: number = CAPTURE_VIEW_REQUEST_TIMEOUT_MS
+): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => {
+            controller.abort();
+            reject(new Error(`No answer within ${timeoutMs} ms`));
+        }, timeoutMs);
+        request(controller.signal).then(
+            (value) => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            (error) => {
+                clearTimeout(timer);
+                reject(error);
+            }
+        );
+    });
+
+/**
+ * The starting view in the camera file the Gaussian Splatting pipeline wrote into the viewed splat's viewer
+ * data, read through the auxiliary preview stream for the file's key, as the Potree viewer reads its octree;
+ * `null` when there is no such file, it cannot be read, it has another schema or no map for this file's
+ * format, or it was not written for the viewed version of the file, so the viewer frames the bounding box.
+ * The pipeline writes the file before the workflow's output step decides whether to land the splat, so the
+ * file's info names the execution that wrote the viewed version, which the camera file's `output` must
+ * name (`contentWriterExecution`). Each request is aborted after `CAPTURE_VIEW_REQUEST_TIMEOUT_MS`, which
+ * frames the bounding box too. Never rejects.
+ */
+const loadCaptureCameraView = async (
+    databaseId: string,
+    assetId: string,
+    assetKey: string,
+    versionId: string | undefined,
+    assetVersionId: string | undefined
+): Promise<CaptureCameraView | null> => {
+    try {
+        const config = appCache.getItem("config");
+        if (!config?.api) return null;
+        const url = auxiliaryPreviewStreamUrl(
+            config.api,
+            databaseId,
+            assetId,
+            assetKey,
+            SPLAT_CAMERA_FILE
+        );
+        const document = await withinTime(async (signal) => {
+            const authorization = await getDualAuthorizationHeader();
+            const response = await fetch(url, {
+                headers: { Authorization: authorization },
+                signal,
+            });
+            return response.ok ? response.json() : null;
+        });
+        if (!document) return null;
+        const [found, fileInfo] = await withinTime((signal) =>
+            fetchFileInfo({
+                databaseId,
+                assetId,
+                fileKey: assetKey,
+                includeVersions: true,
+                signal,
+            })
+        );
+        const executionId = found
+            ? contentWriterExecution(fileInfo, versionId, assetVersionId)
+            : undefined;
+        return initialViewFromSidecar(document, fileExtension(assetKey), {
+            databaseId,
+            assetId,
+            executionId,
+        });
+    } catch (error) {
+        console.log("PlayCanvas Gaussian Splat Viewer: No capture camera view", error);
+        return null;
+    }
 };
 
 const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatViewerProps> = ({
@@ -190,10 +307,7 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
 }) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const initializationRef = useRef(false);
-    const cameraControlsRef = useRef<{
-        destroy: () => void;
-        setTarget: (x: number, y: number, z: number, distance: number) => void;
-    } | null>(null);
+    const cameraControlsRef = useRef<CameraControls | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [loadingMessage, setLoadingMessage] = useState("Initializing viewer...");
     const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -207,12 +321,14 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
         splatEntity: any;
     } | null>(null);
 
-    // Initial camera framing captured right after auto-fit, used by the
-    // panel's "Reset View" / "Reset Scene" actions to restore the view
-    // the user first saw.
+    // Initial camera framing captured right after the capture view or auto-fit is
+    // applied, used by the panel's "Reset View" / "Reset Scene" actions to restore
+    // the view the user first saw.
     const initialCameraStateRef = useRef<{
         target: { x: number; y: number; z: number };
         distance: number;
+        angles?: OrbitAngles;
+        fov?: number;
     } | null>(null);
 
     // sceneReady flips true once the splat entity has rendered and the
@@ -377,6 +493,15 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                     splatEntity: null,
                 };
 
+                // Read the camera file in the splat's viewer data while the splat downloads.
+                const captureViewPromise = loadCaptureCameraView(
+                    databaseId,
+                    assetId,
+                    assetKey,
+                    versionId,
+                    assetVersionId as any
+                );
+
                 // Download and load asset
                 console.log("PlayCanvas Gaussian Splat Viewer: Downloading asset");
                 setLoadingMessage("Downloading asset...");
@@ -451,54 +576,106 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
                                     viewerInstanceRef.current.splatEntity = entity;
                                 }
 
-                                // Auto-fit camera to the actual splat bounding box.
-                                // We wait one frame so the gsplat AABB is populated.
+                                // Frame the scene once the gsplat AABB is populated (one frame
+                                // in): from the capture camera when the camera file names one,
+                                // otherwise around the splat's bounding box.
                                 app.once("update", () => {
-                                    // The AABB lives on the GSplatInstance's meshInstance, not
-                                    // on the gsplat component itself (the component has no
-                                    // meshInstance getter in any PlayCanvas version).
-                                    const aabb = entity.gsplat?.instance?.meshInstance?.aabb;
-                                    if (aabb) {
-                                        const center = aabb.center;
-                                        const radius = aabb.halfExtents.length();
-                                        const fitDistance = Math.max(radius * 1.5, 0.5);
-                                        console.log(
-                                            "PlayCanvas Gaussian Splat Viewer: Auto-fit camera",
-                                            { center, radius, fitDistance }
-                                        );
-                                        if (cameraControlsRef.current) {
-                                            cameraControlsRef.current.setTarget(
-                                                center.x,
-                                                center.y,
-                                                center.z,
-                                                fitDistance
-                                            );
+                                    captureViewPromise.then((captureView) => {
+                                        if (cancelled) return;
+                                        // The AABB lives on the GSplatInstance's meshInstance, not
+                                        // on the gsplat component itself (the component has no
+                                        // meshInstance getter in any PlayCanvas version).
+                                        const aabb = entity.gsplat?.instance?.meshInstance?.aabb;
+                                        if (aabb) {
+                                            // Adjust clip planes to scene scale
+                                            const radius = aabb.halfExtents.length();
+                                            camera.camera.farClip = Math.max(radius * 20, 1000);
+                                            camera.camera.nearClip = Math.min(radius * 0.001, 0.01);
                                         }
-                                        // Adjust far clip to scene scale
-                                        camera.camera.farClip = Math.max(radius * 20, 1000);
-                                        camera.camera.nearClip = Math.min(radius * 0.001, 0.01);
+                                        const orbit = captureView
+                                            ? orbitFor(
+                                                  plySpaceToWorld(captureView.position),
+                                                  plySpaceToWorld(captureView.target)
+                                              )
+                                            : null;
+                                        if (orbit && cameraControlsRef.current) {
+                                            const fov =
+                                                captureView?.fovY !== undefined
+                                                    ? Math.max(
+                                                          CAPTURE_FOV_RANGE.min,
+                                                          Math.min(
+                                                              CAPTURE_FOV_RANGE.max,
+                                                              captureView.fovY
+                                                          )
+                                                      )
+                                                    : undefined;
+                                            if (fov !== undefined) {
+                                                camera.camera.fov = fov;
+                                            }
+                                            if (captureView?.nearPlane !== undefined) {
+                                                camera.camera.nearClip = captureView.nearPlane;
+                                            }
+                                            const angles = { yaw: orbit.yaw, pitch: orbit.pitch };
+                                            cameraControlsRef.current.setTarget(
+                                                orbit.target[0],
+                                                orbit.target[1],
+                                                orbit.target[2],
+                                                orbit.distance,
+                                                angles
+                                            );
+                                            console.log(
+                                                "PlayCanvas Gaussian Splat Viewer: Opened at the capture camera",
+                                                { orbit, fov }
+                                            );
+                                            initialCameraStateRef.current = {
+                                                target: {
+                                                    x: orbit.target[0],
+                                                    y: orbit.target[1],
+                                                    z: orbit.target[2],
+                                                },
+                                                distance: orbit.distance,
+                                                angles,
+                                                fov,
+                                            };
+                                        } else if (aabb) {
+                                            const center = aabb.center;
+                                            const radius = aabb.halfExtents.length();
+                                            const fitDistance = Math.max(radius * 1.5, 0.5);
+                                            console.log(
+                                                "PlayCanvas Gaussian Splat Viewer: Auto-fit camera",
+                                                { center, radius, fitDistance }
+                                            );
+                                            if (cameraControlsRef.current) {
+                                                cameraControlsRef.current.setTarget(
+                                                    center.x,
+                                                    center.y,
+                                                    center.z,
+                                                    fitDistance
+                                                );
+                                            }
 
-                                        // Capture the resolved framing for the panel's
-                                        // "Reset View" action.
-                                        initialCameraStateRef.current = {
-                                            target: {
-                                                x: center.x,
-                                                y: center.y,
-                                                z: center.z,
-                                            },
-                                            distance: fitDistance,
-                                        };
-                                    } else {
-                                        // Fallback: position at a reasonable default
-                                        camera.setPosition(0, 0, 5);
-                                        camera.lookAt(0, 0, 0);
-                                        initialCameraStateRef.current = {
-                                            target: { x: 0, y: 0, z: 0 },
-                                            distance: 5,
-                                        };
-                                    }
-                                    setSceneReady(true);
-                                    setIsLoading(false);
+                                            // Capture the resolved framing for the panel's
+                                            // "Reset View" action.
+                                            initialCameraStateRef.current = {
+                                                target: {
+                                                    x: center.x,
+                                                    y: center.y,
+                                                    z: center.z,
+                                                },
+                                                distance: fitDistance,
+                                            };
+                                        } else {
+                                            // Fallback: position at a reasonable default
+                                            camera.setPosition(0, 0, 5);
+                                            camera.lookAt(0, 0, 0);
+                                            initialCameraStateRef.current = {
+                                                target: { x: 0, y: 0, z: 0 },
+                                                distance: 5,
+                                            };
+                                        }
+                                        setSceneReady(true);
+                                        setIsLoading(false);
+                                    });
                                 });
                             } catch (error) {
                                 console.error(
@@ -576,11 +753,16 @@ const PlayCanvasGaussianSplatViewerComponent: React.FC<PlayCanvasGaussianSplatVi
     const resetView = () => {
         const initial = initialCameraStateRef.current;
         if (!initial || !cameraControlsRef.current) return;
+        const camera = viewerInstanceRef.current?.camera;
+        if (initial.fov !== undefined && camera?.camera) {
+            camera.camera.fov = initial.fov;
+        }
         cameraControlsRef.current.setTarget(
             initial.target.x,
             initial.target.y,
             initial.target.z,
-            initial.distance
+            initial.distance,
+            initial.angles
         );
         console.log("PlayCanvas Splat: View reset to initial framing");
     };
