@@ -10,7 +10,7 @@
  * documentation/docusaurus-site/src/components/ConfigBuilder/addon/assetDataCatalog.ts.
  *
  * `healthStats` runs inside the existing extraction and adds no compute, so it defaults on. The other four
- * (camera extraction, point-cloud extraction, conversion; range reads are held) are compute-heavy: each defaults off, has
+ * (camera extraction, point-cloud extraction, conversion and range reads) are compute-heavy: each defaults off, has
  * numeric caps with a validated range, and runs on the add-on's isolated batch compute (AWS Batch on Fargate in the
  * isolated subnets). Any compute sub-switch that is on turns that compute on: `getConfig()` sets
  * `catalog.useFargateExtractor` to true for it (`deriveFargateExtractor`), and refuses a hand-set true while every
@@ -45,7 +45,7 @@ export const ASSET_DATA_CATALOG_ROS2_DEFAULTS: ConfigAssetDataCatalogRos2 = {
         maxSecondsPerRun: 3600,
     },
     conversion: { enabled: false, maxBytesPerRun: 64 * GIB, maxSecondsPerRun: 7200 },
-    rangeReads: { enabled: false, maxBagBytes: 1024 * GIB, maxSecondsPerRun: 7200 },
+    rangeReads: { enabled: false, maxBagBytes: 256 * GIB, maxSecondsPerRun: 6000 },
 };
 
 /**
@@ -66,24 +66,25 @@ export const ROS2_FEATURE_SWITCHES: Record<keyof ConfigAssetDataCatalogRos2, ADD
 // Nothing here reaches synthesized infrastructure: the sub-switch names and the range each numeric cap may take.
 // ============================================================================================
 
-/** The sub-switches that run compute. Each one needs a VPC and the isolated batch compute. */
-export const ROS2_COMPUTE_SWITCHES = [
+/** The sub-switches that run a job of the ROS 2 batch job definition (`ros2Job.py`), one job kind each. */
+export const ROS2_JOB_SWITCHES = [
     "cameraExtraction",
     "pointCloudExtraction",
     "conversion",
 ] as const;
 
 /**
- * Sub-switches that exist in the block (their caps are validated and kept) but have no feature behind them yet:
- * `getConfig()` refuses `enabled: true` with a message. They run no compute, publish no feature switch and are not
- * in `ROS2_COMPUTE_SWITCHES`. `rangeReads` (ranged reads of bags above the whole-file bound) is held for a later
- * release.
+ * The sub-switches that run compute. Each one needs a VPC and the isolated batch compute. `rangeReads` is one of
+ * them but runs no job of the ROS 2 job definition: it lets the catalog's own Fargate extractor read a bag above the
+ * whole-file bound by S3 range (`catalogExtract.py`, `fargate_limits`), so it turns the batch compute on and
+ * publishes its feature switch, and its two values reach the functions and the extractor through
+ * `assetDataCatalogRangeReadsEnvironment`.
  */
-export const ROS2_UNAVAILABLE_SWITCHES = ["rangeReads"] as const;
+export const ROS2_COMPUTE_SWITCHES = [...ROS2_JOB_SWITCHES, "rangeReads"] as const;
 
 /** The numeric cap keys of each sub-switch with their inclusive range, shared by validation and the docs. */
 export const ROS2_CAP_RANGES: Record<
-    Ros2ComputeSwitch | Ros2UnavailableSwitch,
+    Ros2ComputeSwitch,
     Record<string, { min: number; max: number }>
 > = {
     cameraExtraction: {
@@ -102,9 +103,14 @@ export const ROS2_CAP_RANGES: Record<
         maxBytesPerRun: { min: 1_048_576, max: 1024 * GIB },
         maxSecondsPerRun: { min: 60, max: 21_600 },
     },
+    // Largest bag: above the 64 GiB whole-file bound and at most 512 GiB, which the extractor's 6,000 s item
+    // deadline reads only at about 90 MiB/s and which its 200 GiB ephemeral storage (holding only the Parquet parts
+    // of a ranged item, at most 150 GiB) can follow. The time is the extractor item deadline
+    // (`FARGATE_ITEM_SECONDS` in `catalogExtract.py`), inside the 6,300 s job attempt the state machine's 20,700 s
+    // timeout is built on: a longer time would need that timeout changed.
     rangeReads: {
-        maxBagBytes: { min: 64 * GIB, max: 16 * 1024 * GIB },
-        maxSecondsPerRun: { min: 60, max: 21_600 },
+        maxBagBytes: { min: 64 * GIB, max: 512 * GIB },
+        maxSecondsPerRun: { min: 60, max: 6000 },
     },
 };
 
@@ -113,7 +119,7 @@ const ROS2_KEYS = Object.keys(ASSET_DATA_CATALOG_ROS2_DEFAULTS) as Array<
 >;
 
 export type Ros2ComputeSwitch = (typeof ROS2_COMPUTE_SWITCHES)[number];
-export type Ros2UnavailableSwitch = (typeof ROS2_UNAVAILABLE_SWITCHES)[number];
+export type Ros2JobSwitch = (typeof ROS2_JOB_SWITCHES)[number];
 
 /** `ros2.healthStats`. */
 export interface ConfigRos2HealthStats {
@@ -230,7 +236,7 @@ export function assetDataCatalogRos2VpcRequiringFeatures(config: Config): string
  * (`backendPipelines/system/assetDataCatalog/lambda/ros2Job.py`, `CAP_ENVIRONMENT`). The job refuses a request
  * that asks for more than these deployment caps and treats an absent variable as "this kind is off".
  */
-export const ROS2_JOB_ENVIRONMENT: Record<Ros2ComputeSwitch, Record<string, string>> = {
+export const ROS2_JOB_ENVIRONMENT: Record<Ros2JobSwitch, Record<string, string>> = {
     cameraExtraction: {
         maxFramesPerRun: "CATALOG_ROS2_CAMERA_MAX_FRAMES",
         maxPixelsPerFrame: "CATALOG_ROS2_CAMERA_MAX_PIXELS",
@@ -250,7 +256,7 @@ export const ROS2_JOB_ENVIRONMENT: Record<Ros2ComputeSwitch, Record<string, stri
 };
 
 /** The job `kind` each compute sub-switch runs, as `ros2Job.py` names it. */
-export const ROS2_JOB_KINDS: Record<Ros2ComputeSwitch, string> = {
+export const ROS2_JOB_KINDS: Record<Ros2JobSwitch, string> = {
     cameraExtraction: "camera",
     pointCloudExtraction: "pointCloud",
     conversion: "conversion",
@@ -263,7 +269,7 @@ export const ROS2_JOB_KINDS: Record<Ros2ComputeSwitch, string> = {
 export function assetDataCatalogRos2JobEnvironment(config: Config): Record<string, string> {
     const block = config.app.addons.useAssetDataCatalog;
     const ros2 = block.ros2 as unknown as Record<string, Record<string, unknown>>;
-    const kinds = ROS2_COMPUTE_SWITCHES.filter((name) => ros2[name]?.enabled === true);
+    const kinds = ROS2_JOB_SWITCHES.filter((name) => ros2[name]?.enabled === true);
     if (!block.enabled || kinds.length === 0) return {};
     const environment: Record<string, string> = {
         CATALOG_ROS2_ENABLED_KINDS: kinds.map((name) => ROS2_JOB_KINDS[name]).join(","),
@@ -276,13 +282,29 @@ export function assetDataCatalogRos2JobEnvironment(config: Config): Record<strin
     return environment;
 }
 
+/**
+ * The two values the catalog functions and the Fargate extractor read while `ros2.rangeReads` is on
+ * (`DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES` and `..._MAX_SECONDS`): the failed-file markers see the bound (a
+ * marker made under another bound is stale) and the extractor reads a bag above 64 GiB by range up to it. Empty
+ * while the sub-switch or the add-on is off, so a deployment that never sets them keeps its environment.
+ */
+export function assetDataCatalogRangeReadsEnvironment(config: Config): Record<string, string> {
+    const block = config.app.addons.useAssetDataCatalog;
+    const range = block.ros2?.rangeReads;
+    if (!block.enabled || range?.enabled !== true) return {};
+    return {
+        DATA_CATALOG_ROS2_RANGE_READS_MAX_BAG_BYTES: String(range.maxBagBytes),
+        DATA_CATALOG_ROS2_RANGE_READS_MAX_SECONDS: String(range.maxSecondsPerRun),
+    };
+}
+
 /** The wall-clock limit, in seconds, of one ROS 2 batch job attempt: the largest cap of the kinds that are on. */
 export function assetDataCatalogRos2AttemptSeconds(config: Config): number {
     const block = config.app.addons.useAssetDataCatalog;
     const ros2 = block.ros2 as unknown as Record<string, Record<string, unknown>>;
     return Math.max(
         0,
-        ...ROS2_COMPUTE_SWITCHES.filter((name) => ros2[name]?.enabled === true).map((name) =>
+        ...ROS2_JOB_SWITCHES.filter((name) => ros2[name]?.enabled === true).map((name) =>
             Number(ros2[name].maxSecondsPerRun)
         )
     );
@@ -329,7 +351,7 @@ export function validateAssetDataCatalogRos2Config(config: Config): void {
             );
         }
     }
-    for (const name of [...ROS2_COMPUTE_SWITCHES, ...ROS2_UNAVAILABLE_SWITCHES]) {
+    for (const name of ROS2_COMPUTE_SWITCHES) {
         const entry = ros2[name];
         for (const [key, range] of Object.entries(ROS2_CAP_RANGES[name])) {
             const value = entry[key];
@@ -344,15 +366,6 @@ export function validateAssetDataCatalogRos2Config(config: Config): void {
                         `${range.max}. Received: ${JSON.stringify(value)}`
                 );
             }
-        }
-    }
-
-    for (const name of ROS2_UNAVAILABLE_SWITCHES) {
-        if (ros2[name].enabled === true) {
-            fail(
-                `${prefix}.${name}.enabled is true, but ${name} has no feature in this release (ranged reads of bags ` +
-                    `above the whole-file download bound are not built yet). Set it to false.`
-            );
         }
     }
 

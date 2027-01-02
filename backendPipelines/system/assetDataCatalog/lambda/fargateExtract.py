@@ -36,7 +36,7 @@ def main() -> int:
         item_bucket, item_key = _aux_location(os.environ["CATALOG_ITEM_S3_URI"])
         result_bucket, result_key = _aux_location(os.environ["CATALOG_RESULT_S3_URI"])
         event = json.loads(client.get_object(Bucket=item_bucket, Key=item_key)["Body"].read())
-        result = extractFile.run_item(client, event, catalogExtract.FARGATE_LIMITS)
+        result = extractFile.run_item(client, event, catalogExtract.fargate_limits())
         result["freshInvocation"] = True  # every job is its own process
         client.put_object(Bucket=result_bucket, Key=result_key,
                           Body=json.dumps(result, default=str, separators=(",", ":")).encode("utf-8"),
