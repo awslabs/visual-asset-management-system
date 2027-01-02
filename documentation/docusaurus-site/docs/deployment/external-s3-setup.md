@@ -897,6 +897,8 @@ Run-time registration is for buckets of the deployment account: a bucket whose c
 
 A pipeline writes only its run area in the VAMS default bucket, which is never a run-time bucket, so pipeline roles carry the read tag only. No access tag is on the Amazon ECS execution roles (the ECS agent pulls images and writes logs with them), the deploy-time roles (the table populator, the AWS CDK notification handler), the roles that use only the default bucket's run area (such as the GenAI asset summary and an add-on pipeline's last step), the validation canary role and the rules reconcile function's role (its one Amazon S3 read, the bucket's notification setting, is allowed by the `VamsRulesInspect` statement, which names the role). Without the setting no role carries an access tag. Check a role with:
 
+**Add-ons.** An add-on that needs more than read or write on the registered prefix, for example write access to one folder of each prefix, adds statements to the generated bucket policy (and the key policy, with a customer-managed key) whose Sids start with `Vams` and the add-on's name, and tags its roles with an `vams:assetBuckets<Name>` key of its own. The statements appear only while the add-on is enabled, name the registered prefix and the add-on's folder in every resource, and never grant `s3:DeleteObject`. After you enable such an add-on, apply the regenerated policies again: until you do, the bucket's validation reports the bucket policy as missing statements (a warning). A deployment with no such add-on generates the same policy as before. The service control policy advice below covers every `vams:` tag key, the add-on's included.
+
 ```bash
 aws iam list-role-tags --role-name <role name>
 ```
