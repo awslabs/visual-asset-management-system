@@ -462,6 +462,105 @@ def require_dataset_outside_nested(s3_asset_path: str, dataset_path, nested_loca
             "the dataset may be incomplete.")
 
 
+# The trailing magic of a Parquet file: `PAR1`, or `PARE` when its footer is encrypted. pyarrow knows a
+# Parquet file by these four bytes, not by its name.
+PARQUET_FOOTER_MAGICS = (b"PAR1", b"PARE")
+REFUSED_PARQUET_CODEC = "BROTLI"
+
+
+class ParquetCompressionError(ValueError):
+    """A Parquet file the run may read uses Brotli compression, or its footer cannot be read."""
+
+
+def _may_be_parquet(path: str) -> bool:
+    """Whether pandas or pyarrow could read the file at ``path`` as Parquet: its name ends in ``.parquet``,
+    or its last four bytes are a Parquet footer magic. A file that cannot be opened counts, so its footer
+    read fails and the run is refused."""
+    if path.lower().endswith(".parquet"):
+        return True
+    try:
+        with open(path, "rb") as handle:
+            size = handle.seek(0, os.SEEK_END)
+            if size < len(PARQUET_FOOTER_MAGICS[0]):
+                return False
+            handle.seek(-len(PARQUET_FOOTER_MAGICS[0]), os.SEEK_END)
+            return handle.read() in PARQUET_FOOTER_MAGICS
+    except OSError:
+        return True
+
+
+def parquet_column_codecs(parquet, path: str) -> set:
+    """The compression codec of every column chunk of the Parquet file at ``path``, from its footer only.
+
+    ``read_metadata`` reads the footer, Thrift-encoded ``FileMetaData`` that is never compressed, and no
+    page, dictionary, page index or bloom filter. pyarrow creates a decompressor only when it opens a
+    column chunk's pages, from the codec this footer names for that chunk, so reading the footer runs no
+    decoder. Raises when the footer cannot be read (no magic, a bad length, an encrypted footer, Thrift
+    that does not parse) or a column chunk's codec cannot be read."""
+    metadata = parquet.read_metadata(path)
+    codecs = set()
+    for row_group_index in range(metadata.num_row_groups):
+        row_group = metadata.row_group(row_group_index)
+        for column_index in range(row_group.num_columns):
+            codecs.add(str(row_group.column(column_index).compression).upper())
+    return codecs
+
+
+def refuse_brotli_parquet(root: Path, place: str) -> int:
+    """Refuse the run, before anything reads the data, when a Parquet file under ``root`` has a
+    Brotli-compressed column chunk or a footer that cannot be read. Returns how many files were checked.
+
+    The image's pyarrow (23.0.1) bundles a Brotli decoder with an out-of-bounds write
+    (GHSA-9v8h-qqgm-4m35). The fixed pyarrow needs Python 3.11 and NumPy 2, which this image and upstream
+    N1.5 do not support, so the run never hands that decoder a file: pyarrow picks each column chunk's
+    decompressor from the codec in the file's footer, and a run whose files name no Brotli codec does not
+    reach it. Training and evaluation both read the dataset through upstream's ``LeRobotSingleDataset``
+    (``pd.read_parquet``), which takes each episode's file name from the dataset's ``meta/info.json``
+    (``data_path``), and that name may lead to any downloaded file, with any name. So every file under
+    ``root`` that may be Parquet is checked, not only the ``.parquet`` files of the dataset folder.
+    ``place`` names ``root`` in the error (``the asset``, ``the checkpoint folder``)."""
+    candidates = []
+    for current, dirs, files in os.walk(root):
+        dirs.sort()
+        for name in sorted(files):
+            path = os.path.join(current, name)
+            if _may_be_parquet(path):
+                candidates.append(path)
+    if not candidates:
+        return 0
+
+    # Imported here: only the image installs pyarrow, and a run with Parquet files cannot go on without it.
+    import pyarrow.parquet as parquet
+
+    brotli, unreadable = [], []
+    for path in candidates:
+        try:
+            codecs = parquet_column_codecs(parquet, path)
+        except Exception:  # every failure to read the footer refuses the file
+            unreadable.append(path)
+            continue
+        if REFUSED_PARQUET_CODEC in codecs:
+            brotli.append(path)
+
+    problems = []
+    if brotli:
+        problems.append(
+            f"{len(brotli)} Parquet file(s) in {place} use Brotli compression, which this pipeline does not "
+            f"read (the first: {os.path.relpath(brotli[0], root)!r}). Write the files again with another "
+            "codec, such as Snappy (the pandas, pyarrow and LeRobot default) or Zstandard, for example with "
+            "pyarrow 26.0.1 or later: pyarrow.parquet.write_table(pyarrow.parquet.read_table(src), dst, "
+            "compression='snappy'), then upload them again.")
+    if unreadable:
+        problems.append(
+            f"The footer of {len(unreadable)} file(s) in {place} that may be Parquet cannot be read, so "
+            f"their compression cannot be checked (the first: {os.path.relpath(unreadable[0], root)!r}). "
+            "Replace or remove them.")
+    if problems:
+        raise ParquetCompressionError("The run cannot start: " + " ".join(problems))
+    logger.info(f"Checked the compression of {len(candidates)} Parquet file(s) in {place}: none uses Brotli")
+    return len(candidates)
+
+
 def upload_output_to_s3(local_dir: Path, s3_output_path: str, output_folder_name: str) -> str:
     """Upload training output folder to S3."""
     s3_dest = f"{s3_output_path.rstrip('/')}/{output_folder_name}/"
@@ -917,6 +1016,8 @@ def main():
                            "Expected a LeRobot dataset at that folder within the asset.")
 
         logger.info(f"Dataset path resolved: {dataset_path}")
+        # Before anything reads Parquet: training and evaluation load the dataset with pandas and pyarrow.
+        refuse_brotli_parquet(INPUT_DIR, "the asset")
 
         # Extract short model name from path (e.g., "nvidia/GR00T-N1.5-3B" -> "N1.5-3B")
         model_path = config.get("baseModelPath", "nvidia/GR00T-N1.5-3B")
@@ -939,6 +1040,8 @@ def main():
             logger.info(f"Evaluating checkpoint folder: {checkpoint_folder}")
             checkpoint_path = download_checkpoint_from_s3(
                 input_s3_asset_path, checkpoint_folder, CHECKPOINT_DIR, nested_locations)
+            # The dataset's data_path may also lead into the downloaded checkpoint folder.
+            refuse_brotli_parquet(CHECKPOINT_DIR, "the checkpoint folder")
 
             metrics = run_evaluation(
                 config=config,
