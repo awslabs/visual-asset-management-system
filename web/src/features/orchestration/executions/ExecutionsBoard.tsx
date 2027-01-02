@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useMemo } from "react";
+import { executionDuration } from "./executionDuration";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { type ColumnDef } from "@tanstack/react-table";
 import DataTable from "../components/DataTable";
@@ -29,6 +30,7 @@ import {
     type ExecutionScope,
 } from "../api/queries";
 import { useAllowedRoutes } from "../permissions/useAllowedRoutes";
+import ExecutionQueuePanel from "./ExecutionQueuePanel";
 import { useToast, toastErrorMessage } from "../components/ToastProvider";
 import { appCache } from "../../../services/appCache";
 import { isZipDownloadsEnabled } from "../../../components/zipDownloads/zipDownloads";
@@ -400,7 +402,7 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
     // Sort: non-terminal first, then by start date descending
     const sortedExecutions = useMemo(() => {
         const terminal = ["SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "COMPLETE"];
-        const nonTerminal = ["NEW", "RUNNING"];
+        const nonTerminal = ["NEW", "QUEUED", "RUNNING"];
 
         return [...executions].sort((a, b) => {
             const aIsNonTerminal = nonTerminal.includes(a.executionStatus);
@@ -462,10 +464,17 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
                 ...(Array.isArray(result?.warnings) ? result.warnings : []),
             ];
             setActionWarnings(warnings);
+            // A large group is aborted in bounded passes: the API answers `moreRemaining` when active
+            // members are left, and says so here instead of claiming the whole group was stopped.
+            const moreRemaining = Boolean(groupId && result?.message?.moreRemaining === true);
             const what = groupId
-                ? `Every active execution in group ${groupId} was signalled to stop.`
+                ? moreRemaining
+                    ? `Part of group ${groupId} was signalled to stop. More active executions remain: abort the group again to continue.`
+                    : `Every active execution in group ${groupId} was signalled to stop.`
                 : `Execution ${executionId.slice(0, 12)}… was signalled to stop.`;
-            if (warnings.length) {
+            if (moreRemaining && !warnings.length) {
+                toast.warning("Aborting execution group (more remain)", { description: what });
+            } else if (warnings.length) {
                 toast.warning(
                     groupId ? "Aborting execution group with warnings" : "Aborting with warnings",
                     { description: `${what} ${warnings.join(" ")}` }
@@ -547,24 +556,6 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
             return new Date(dateStr).toLocaleString();
         } catch {
             return dateStr;
-        }
-    };
-
-    const calculateDuration = (start?: string, stop?: string) => {
-        if (!start) return "—";
-        if (!stop) return "In progress";
-        try {
-            const startTime = new Date(start).getTime();
-            const stopTime = new Date(stop).getTime();
-            const durationMs = stopTime - startTime;
-            const seconds = Math.floor(durationMs / 1000);
-            const minutes = Math.floor(seconds / 60);
-            const hours = Math.floor(minutes / 60);
-            if (hours > 0) return `${hours}h ${minutes % 60}m`;
-            if (minutes > 0) return `${minutes}m ${seconds % 60}s`;
-            return `${seconds}s`;
-        } catch {
-            return "—";
         }
     };
 
@@ -706,12 +697,7 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
             {
                 header: "Duration",
                 cell: ({ row }) => (
-                    <span className="text-sm">
-                        {calculateDuration(
-                            row.original.executionStartDate,
-                            row.original.executionStopDate
-                        )}
-                    </span>
+                    <span className="text-sm">{executionDuration(row.original)}</span>
                 ),
             },
             {
@@ -799,6 +785,9 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
                     wherever the board is shown (global page + asset tab). */}
                 {allowExecute && <ExecuteWorkflowButton scope={scope} />}
             </div>
+            {/* The workflow execution queue's figures: the global board only, and only when the API
+                grants the queue status route. */}
+            {scope.kind === "global" && <ExecutionQueuePanel />}
 
             {/* One aligned filter row (matching Pipelines/Workflows): search + refresh on the left,
                 all filter dropdowns + clear on the right. */}
@@ -820,6 +809,7 @@ const ExecutionsBoard: React.FC<ExecutionsBoardProps> = ({ scope, allowExecute =
                     >
                         <option value="">All statuses</option>
                         <option value={EXCLUDE_SKIPPED_FILTER}>All except skipped</option>
+                        <option value="QUEUED">Queued</option>
                         <option value="RUNNING">Running</option>
                         <option value="SUCCEEDED">Succeeded</option>
                         <option value="FAILED">Failed</option>

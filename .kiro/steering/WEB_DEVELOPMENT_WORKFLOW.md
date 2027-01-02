@@ -65,7 +65,12 @@ web/
       executions/           # ExecutionsBoard, ExecutionDetailPage, ExecutionLogViewer,
                             #   ExecutionQuickView, ExecuteWorkflowModal, SubProcessesSection, StageTimeline,
                             #   logSearch, resourceTypeLabels (sub-process type labels; unknown types render
-                            #   raw with a not-abortable note when abortable === false)
+                            #   raw with a not-abortable note when abortable === false),
+                            #   ExecutionQueuePanel (workflow execution queue, global board only: shown
+                            #   from the API's decision on GET /workflows/executions/queue and enabled
+                            #   true; 15 s refresh). A QUEUED run gets the "Queued" StatusBadge with the
+                            #   pulsing dot, is polled like RUNNING (computeRefetchInterval) and is offered
+                            #   Abort from the abort route's decision; its first pipeline row shows NEW
       wizard/               # ExecuteWizard (+ExecuteWizardBody), WizardRail, RequirementsStrip, WorkflowPicker,
                             #   pipeline/input/review stages, InputFileSelector, MetadataSourceSelector,
                             #   SelectedInputFilesList, BulkFilePicker, selectedInputFiles (multi-file

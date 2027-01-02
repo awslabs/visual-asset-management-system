@@ -12,6 +12,9 @@ export type ConfigFormat = "json" | "yaml" | "openjd" | "xml" | "raw";
 export type TagType = "string" | "integer" | "number" | "boolean" | "string-list" | "enum";
 export type ExecutionStatus =
     | "NEW"
+    // Waiting for a slot of the workflow execution queue (app.workflows.executionQueue). Not terminal:
+    // it starts on its own when a slot frees, and Abort removes it from the queue.
+    | "QUEUED"
     | "RUNNING"
     | "SUCCEEDED"
     | "FAILED"
@@ -492,6 +495,9 @@ export interface ExecutionDetail extends Execution {
     truncatedCollections?: string[];
     // outputLocationType / outputAssetId / outputDatabaseId are inherited from Execution.
     outputFileBaseExecutionPathExtension?: string;
+    /** When a run that waited in the workflow execution queue was queued and when it ran. */
+    queuedAt?: string;
+    runStartDate?: string;
     /** Why, how often and for which files a SKIPPED record's launches were refused. */
     skip?: ExecutionSkip;
 }
@@ -500,4 +506,22 @@ export interface ExecuteResponse {
     executionId?: string;
     executionGroupId?: string;
     warnings?: string[];
+}
+
+/** One lane of the workflow execution queue status (GET /workflows/executions/queue). */
+export interface ExecutionQueueLane {
+    lane: "user" | "system";
+    inFlight: number;
+    queued: number;
+    oldestQueuedAgeSeconds: number;
+    /** 0 is unlimited. */
+    maxInFlight: number;
+    maxQueued: number;
+}
+
+export interface ExecutionQueueStatus {
+    enabled: boolean;
+    fairness?: string;
+    maxQueueWaitHours?: number;
+    lanes: ExecutionQueueLane[];
 }
