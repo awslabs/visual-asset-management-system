@@ -190,6 +190,16 @@ export const DEFAULT_ISAAC_LAB_INSTANCE_TYPES: readonly string[] = [
     "g5.16xlarge",
 ];
 
+// The Gaussian splat toolbox's GPU instance types. The pipeline has no instanceTypes key: its compute
+// environment takes this list, without the types the deployment Region does not offer
+// (splatToolboxInstanceTypes).
+export const DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES: readonly string[] = [
+    "g5.4xlarge",
+    "g5.8xlarge",
+    "g6.4xlarge",
+    "g6.8xlarge",
+];
+
 // Amazon Bedrock embedding model the vector index is built from when config.json names none, and the
 // vector width that model emits by default. Both reach infrastructure: the model id is handed to the
 // embedding Lambdas, and the width is an immutable property of the DynamoDB vector index.
@@ -561,6 +571,182 @@ const PARTITION_ACCOUNT_LABELS: Record<string, string> = {
     aws: "commercial",
     "aws-us-gov": "GovCloud",
     "aws-eusc": "European Sovereign Cloud",
+};
+
+// The GPU instance families (a type name's part before the dot) AWS offers in each Region, for
+// splatToolboxInstanceTypes(). Sources:
+// - Commercial Regions: `aws ec2 describe-instance-type-offerings --location-type region --filters
+//   Name=instance-type,Values=g*,p*` in each Region enabled in one account, read 2026-12-24. Opt-in Regions
+//   that account has not enabled were not read and are not listed.
+// - GovCloud: the same read in each Region, 2026-12-24 (neither Region offers G5, G6e, P5e or P4de).
+// - European Sovereign Cloud: the Amazon EC2 instance types by Region page, which lists G6 as its only
+//   accelerated family.
+// A Region missing here is not checked, and the Gaussian splat toolbox keeps every type of its list there.
+// Every Region that offers a family offered each size the toolbox's list uses.
+export const GPU_FAMILIES_OFFERED_BY_REGION: Readonly<Record<string, readonly string[]>> = {
+    "ap-northeast-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5en",
+        "p6-b300",
+    ],
+    "ap-northeast-3": ["g4dn", "g6e"],
+    "ap-south-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "ap-southeast-1": ["g4dn", "g5g", "p4de"],
+    "ap-southeast-2": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5e"],
+    "ca-central-1": ["g4dn", "g5", "g6", "g6f", "g7", "g7e", "gr6", "gr6f", "p4d", "p5", "p5en"],
+    "eu-central-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p4de",
+        "p5",
+    ],
+    "eu-north-1": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "eu-west-1": ["g4dn", "g5", "p3dn", "p4d"],
+    "eu-west-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p6-b300",
+    ],
+    "eu-west-3": ["g4dn", "g5", "g6", "gr6", "p5", "p6-b200"],
+    "sa-east-1": ["g4dn", "g5", "g6", "g6f", "g7", "gr6", "gr6f", "p4d", "p5", "p5e", "p6-b300"],
+    "us-east-1": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+    ],
+    "us-east-2": [
+        "g4dn",
+        "g5",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p4d",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+    ],
+    "us-west-1": ["g4dn", "p5", "p5en"],
+    "us-west-2": [
+        "g4dn",
+        "g5",
+        "g5g",
+        "g6",
+        "g6e",
+        "g6f",
+        "g7",
+        "g7e",
+        "gr6",
+        "gr6f",
+        "p3dn",
+        "p4d",
+        "p4de",
+        "p5",
+        "p5e",
+        "p5en",
+        "p6-b200",
+        "p6-b300",
+        "p7-rubin",
+    ],
+    "us-gov-west-1": ["g4dn", "g6", "g7", "gr6", "p3dn", "p4d", "p5", "p5en", "p6-b200"],
+    "us-gov-east-1": ["g4dn", "g6", "gr6", "p3dn", "p6-b200", "p6-b300"],
+    "eusc-de-east-1": ["g6"],
 };
 
 // External OAuth: the token claims the authorizer may compare with lambdaAuthorizorJWTAudience
@@ -1214,6 +1400,52 @@ export function intersectInstanceTypes(lists: (string[] | undefined)[]): string[
         return [];
     }
     return present.reduce((common, list) => common.filter((type) => list.includes(type)));
+}
+
+/**
+ * The Gaussian splat toolbox's instance types for the deployment's `env`: DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES
+ * without the types whose family GPU_FAMILIES_OFFERED_BY_REGION does not list for the Region, because AWS
+ * Batch can set a compute environment that lists a type its Region does not offer to INVALID, and then it
+ * starts no job on any of its types. A Region missing from the table keeps the whole list. A Region that
+ * offers none of the types keeps it too: the toolbox cannot run there, and a patch release warns instead of
+ * refusing the deployment. With `warn` (getConfig(), while the pipeline is enabled), one warning names each
+ * type left out, or the Region that offers none.
+ */
+export function splatToolboxInstanceTypes(
+    env: { partition?: string; region?: string } | undefined,
+    warn = false
+): string[] {
+    const offered = GPU_FAMILIES_OFFERED_BY_REGION[env?.region ?? ""];
+    if (!offered) return [...DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES];
+    const kept = DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES.filter((type) =>
+        offered.includes(type.split(".")[0])
+    );
+    const partition = env?.partition ?? "";
+    const where = `${env?.region} (${PARTITION_LABELS[partition] ?? `'${partition}' partition`})`;
+    if (kept.length === 0) {
+        if (warn) {
+            console.warn(
+                `Configuration Warning: app.pipelines.useSplatToolbox is enabled while deploying to ${where}, ` +
+                    `which offers none of the Gaussian splat toolbox's GPU instance types (` +
+                    `${DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES.join(
+                        ", "
+                    )}), so AWS Batch cannot start its ` +
+                    `jobs there. Set app.pipelines.useSplatToolbox.enabled to false, or deploy to a Region ` +
+                    `that offers G5 or G6 instances.`
+            );
+        }
+        return [...DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES];
+    }
+    if (warn) {
+        for (const type of DEFAULT_SPLAT_TOOLBOX_INSTANCE_TYPES.filter((t) => !kept.includes(t))) {
+            console.warn(
+                `Configuration Warning: the Gaussian splat toolbox compute environment ` +
+                    `(app.pipelines.useSplatToolbox) leaves ${type} out of its GPU instance types, ` +
+                    `because ${where} does not offer it.`
+            );
+        }
+    }
+    return kept;
 }
 
 /**
@@ -3859,6 +4091,12 @@ export function getConfig(app: cdk.App): Config {
                     `g6e.4xlarge), unless you have checked that your fine-tune settings fit.`
             );
         }
+    }
+
+    // Gaussian splat toolbox: its compute environment takes only the GPU types the Region offers
+    // (splatToolboxInstanceTypes), with a warning for each type left out or for a Region that offers none.
+    if (config.app.pipelines.useSplatToolbox.enabled) {
+        splatToolboxInstanceTypes(config.env, true);
     }
 
     // Image to 3D validation

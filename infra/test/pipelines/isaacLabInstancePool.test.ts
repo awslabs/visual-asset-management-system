@@ -68,10 +68,12 @@ describe("Isaac Lab instance types: configuration validation", () => {
         );
     };
 
-    // Isaac Lab needs the global VPC, and govcloud is the shipped template that already has it on.
+    // Isaac Lab needs the global VPC, so it is turned on in the commercial template, which ships the
+    // default list.
     const loadConfig = (mutate?: (c: any) => void) => {
-        const config = JSON.parse(JSON.stringify(govcloudTemplate));
-        config.env.region = "us-gov-west-1";
+        const config = JSON.parse(JSON.stringify(commercialTemplate));
+        config.env.region = REGION;
+        config.app.useGlobalVpc.enabled = true;
         config.env.account = ACCOUNT;
         config.app.baseStackName = "vamstest";
         if (config.app.useAlb?.enabled) {
@@ -113,8 +115,6 @@ describe("Isaac Lab instance types: configuration validation", () => {
 
     test.each([
         ["commercial", commercialTemplate],
-        ["govcloud", govcloudTemplate],
-        ["eusovereign", eusovereignTemplate],
         ["config.json", configJson],
     ])("the %s file ships the default instance types", (_name, template) => {
         expect((template as any).app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
@@ -122,12 +122,44 @@ describe("Isaac Lab instance types: configuration validation", () => {
         );
     });
 
+    // AWS GovCloud (US) offers no G5 or G6e, and G6 is the AWS European Sovereign Cloud's only
+    // accelerated family, so the restricted templates list the default list's G6 and Gr6 types alone.
+    const RESTRICTED_TEMPLATE_INSTANCE_TYPES: Array<[string, unknown, string[]]> = [
+        [
+            "govcloud",
+            govcloudTemplate,
+            ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge", "gr6.4xlarge", "gr6.8xlarge"],
+        ],
+        ["eusovereign", eusovereignTemplate, ["g6.4xlarge", "g6.8xlarge", "g6.16xlarge"]],
+    ];
+
+    test.each(RESTRICTED_TEMPLATE_INSTANCE_TYPES)(
+        "the %s file ships only its partition's offered instance types",
+        (_name, template, expected) => {
+            expect((template as any).app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
+                expected
+            );
+            for (const instanceType of expected) {
+                expect(Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES).toContain(instanceType);
+            }
+        }
+    );
+
     test("the default list is accepted and survives getConfig() unchanged", () => {
         const run = loadConfig();
         expect(run).not.toThrow();
         expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(
             Config.DEFAULT_ISAAC_LAB_INSTANCE_TYPES
         );
+        expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Isaac"));
+    });
+
+    test("the restricted templates' lists are accepted and survive getConfig() unchanged", () => {
+        for (const [, , list] of RESTRICTED_TEMPLATE_INSTANCE_TYPES) {
+            const run = withInstanceTypes([...list]);
+            expect(run).not.toThrow();
+            expect(run().app.pipelines.useIsaacLabTraining.instanceTypes).toEqual(list);
+        }
         expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining("Isaac"));
     });
 
