@@ -113,3 +113,25 @@ def test_the_command_prints_the_apis_400_message_and_keeps_the_generic_error_typ
     assert result.exit_code != 0
     assert ROLE_MISSING in result.output
     assert '"error_type"' in result.output or 'Invalid Template Data' in result.output
+
+
+# --- every shipped template imports through the command, with the usage metrics grants ----------------
+
+import pathlib as _pathlib
+
+_TEMPLATES = _pathlib.Path(__file__).resolve().parents[3] / "documentation" / "permissionsTemplates"
+_WITH_FAVORITES = {"database-admin.json": 1, "database-user.json": 2, "database-readonly.json": 2,
+                   "global-readonly.json": 2}
+
+
+@pytest.mark.parametrize("template_name", sorted(p.name for p in _TEMPLATES.glob("*.json")))
+def test_every_shipped_template_is_sent_whole(cli_runner, constraint_command_mocks, template_name):  # noqa: F811
+    path = _TEMPLATES / template_name
+    document = json.loads(path.read_text(encoding="utf-8"))
+    with constraint_command_mocks as mocks:
+        result, sent = _run(cli_runner, mocks, document, '--role-name', 'R', '--var', 'DATABASE_ID=db',
+                            '--var', 'TAG_VALUE=t')
+    assert result.exit_code == 0, result.output
+    assert sent['constraints'] == document['constraints']
+    favorites = [c['name'] for c in sent['constraints'] if c['name'].split('-api-routes-')[-1].startswith('favorite')]
+    assert len(favorites) == _WITH_FAVORITES.get(template_name, 0)

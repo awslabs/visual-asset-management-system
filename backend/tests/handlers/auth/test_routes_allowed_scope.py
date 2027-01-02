@@ -739,6 +739,14 @@ class TestUnscopedListingUnchangedForCustomRoles:
         assert response["body"] == _reference_unscoped_body(constraints)
 
 
+# Usage metrics and favorites routes declared ahead of their handlers (the permission slice). Each has
+# its Tier 2 table entry; the handler slice adds the handler case and removes the route here.
+PENDING_HANDLER_ROUTES = {
+    ("/database/{databaseId}/assets/{assetId}/favorite", "PUT"),
+    ("/database/{databaseId}/assets/{assetId}/favorite", "DELETE"),
+}
+
+
 @pytest.mark.unit
 class TestScopedCheckTable:
 
@@ -756,7 +764,13 @@ class TestScopedCheckTable:
         module."""
         routes = [(case.template, case.method) for case in HANDLER_CASES]
         assert len(routes) == len(set(routes))
-        assert set(routes) == set(sc.SCOPED_TIER_TWO_CHECKS) | BODY_DATABASE_ROUTES
+        assert set(routes) == (set(sc.SCOPED_TIER_TWO_CHECKS) | BODY_DATABASE_ROUTES) - PENDING_HANDLER_ROUTES
+
+    def test_the_pending_routes_are_table_entries_and_are_removed_when_wired(self):
+        """A route in the table ahead of its handler has no handler case yet; the slice that adds the
+        handler adds the case and removes the route from PENDING_HANDLER_ROUTES."""
+        assert PENDING_HANDLER_ROUTES <= set(sc.SCOPED_TIER_TWO_CHECKS)
+        assert not PENDING_HANDLER_ROUTES & {(case.template, case.method) for case in HANDLER_CASES}
 
     def test_every_body_database_entry_is_a_route_whose_path_names_no_database(self):
         from common.apiRoutes import ALL_API_ROUTES

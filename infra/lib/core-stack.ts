@@ -12,6 +12,7 @@ import * as logs from "aws-cdk-lib/aws-logs";
 import { ApiBuilderNestedStack } from "./nestedStacks/apiLambda/apiBuilder-nestedStack";
 import { ApiBuilder2NestedStack } from "./nestedStacks/apiLambda/apiBuilder2-nestedStack";
 import { ApiBuilder3NestedStack } from "./nestedStacks/apiLambda/apiBuilder3-nestedStack";
+import { StorageResourcesBuilder2NestedStack } from "./nestedStacks/storage/storageBuilder2-nestedStack";
 import { StorageResourcesBuilderNestedStack } from "./nestedStacks/storage/storageBuilder-nestedStack";
 import { AuthBuilderNestedStack } from "./nestedStacks/auth/authBuilder-nestedStack";
 import { RouteRegistry } from "./nestedStacks/apiLambda/apiRouteRegistry";
@@ -182,6 +183,24 @@ export class CoreVAMSStack extends cdk.Stack {
             props.crossRegionBucketTopics || {}
         );
 
+        // Second storage stack: the home of every new storage resource (#3122). It depends on the
+        // storage stack and is built before ResourceNames so the names it registers are materialised.
+        // Its members are merged into the same `storageResources` object every consumer receives.
+        const storageResources2NestedStack = new StorageResourcesBuilder2NestedStack(
+            this,
+            "StorageResourcesBuilder2",
+            {
+                config: props.config,
+                kmsKey: storageResourcesNestedStack.storageResources.encryption.kmsKey,
+                resourceNameRegistry: resourceNameRegistry,
+            }
+        );
+        storageResources2NestedStack.addStackDependency(storageResourcesNestedStack);
+        Object.assign(
+            storageResourcesNestedStack.storageResources.dynamo,
+            storageResources2NestedStack.storage2Resources.dynamo
+        );
+
         // Asset bucket registrations whose configured assetLayout differs from the stored layout, which
         // the deployment keeps (#1979). A root-stack output, so cdk deploy prints it.
         new cdk.CfnOutput(this, "AssetBucketLayoutWarnings", {
@@ -206,6 +225,7 @@ export class CoreVAMSStack extends cdk.Stack {
             }
         );
         resourceNamesNestedStack.addStackDependency(storageResourcesNestedStack);
+        resourceNamesNestedStack.addStackDependency(storageResources2NestedStack);
 
         //Setup cloud trail and log groups (if enabled)
         if (props.config.app.addStackCloudTrailLogs) {
@@ -262,6 +282,7 @@ export class CoreVAMSStack extends cdk.Stack {
             subnets: this.subnetsIsolated,
         });
         authBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+        authBuilderNestedStack.addStackDependency(storageResources2NestedStack);
         authBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
 
         //Ignore stacks if we are only loading context (mostly for Imported VPC)
@@ -284,6 +305,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 this.subnetsIsolated
             );
             apiBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             apiBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
 
             //Deploy Backend API framework - secondary stack (nested stack).
@@ -304,35 +326,36 @@ export class CoreVAMSStack extends cdk.Stack {
                 sendEmailFunction: apiBuilderNestedStack.sendEmailFunction,
             });
             apiBuilder2NestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilder2NestedStack.addStackDependency(storageResources2NestedStack);
             apiBuilder2NestedStack.addStackDependency(resourceNamesNestedStack);
             apiBuilder2NestedStack.addStackDependency(apiBuilderNestedStack);
 
-            //Deploy Backend API framework - third stack (nested stack), only when audit log search is on
-            //(app.auditLogging.search.enabled, default true; false in the EU Sovereign template) or
-            //buckets can be registered at run time (app.assetBuckets.runtimeRegistration.enabled,
-            //default false). Holds the audit log search Lambda and its /audit routes and the bucket
-            //registration Lambda and its /buckets/register and /buckets/{bucketId} routes (kept out of
-            //ApiBuilder2 to leave that template headroom under the 1,000,000 byte limit). It needs only
-            //the storage tables and the resource-name parameters, not the other API stacks. With both
-            //switches off the stack is not built; with one off, that service's Lambda, routes and IAM
-            //are not built (nor, for audit search, the handle table in the storage stack).
+            //Deploy Backend API framework - third stack (nested stack), always built.
+            //Holds the usage metrics read service and its two /metrics routes (kept out of ApiBuilder2,
+            //whose worst-case template is the one nearest the 1,000,000 byte limit once the pending
+            //stacks land) and, each only when its switch is on, the audit log search Lambda and its
+            // /audit routes (app.auditLogging.search.enabled, default true; false in the EU Sovereign
+            //template) and the bucket registration Lambda and its /buckets/register and
+            // /buckets/{bucketId} routes (app.assetBuckets.runtimeRegistration.enabled, default false).
+            //It needs only the storage tables, the paging token secret and the resource-name
+            //parameters, not the other API stacks. With a switch off, that service's Lambda, routes
+            //and IAM are not built (nor, for audit search, the handle table in the storage stack); the
+            //metrics service stays, as its routes and table deploy whatever app.usageMetrics.enabled says.
             const auditSearchEnabled = Config.isAuditSearchEnabled(props.config);
             const runtimeBucketsEnabled = Config.isRuntimeBucketsEnabled(props.config);
-            let apiBuilder3NestedStack: ApiBuilder3NestedStack | undefined;
-            if (auditSearchEnabled || runtimeBucketsEnabled) {
-                apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
-                    config: props.config,
-                    registry: apiRouteRegistry,
-                    storageResources: storageResourcesNestedStack.storageResources,
-                    lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
-                    vpc: this.vpc,
-                    subnets: this.subnetsIsolated,
-                    auditSearchEnabled: auditSearchEnabled,
-                    runtimeBucketsEnabled: runtimeBucketsEnabled,
-                });
-                apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
-                apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
-            }
+            const apiBuilder3NestedStack = new ApiBuilder3NestedStack(this, "ApiBuilder3", {
+                config: props.config,
+                registry: apiRouteRegistry,
+                storageResources: storageResourcesNestedStack.storageResources,
+                lambdaCommonBaseLayer: lambdaLayers.lambdaCommonBaseLayer,
+                vpc: this.vpc,
+                subnets: this.subnetsIsolated,
+                auditSearchEnabled: auditSearchEnabled,
+                runtimeBucketsEnabled: runtimeBucketsEnabled,
+            });
+            apiBuilder3NestedStack.addStackDependency(storageResourcesNestedStack);
+            apiBuilder3NestedStack.addStackDependency(storageResources2NestedStack);
+            apiBuilder3NestedStack.addStackDependency(resourceNamesNestedStack);
             if (auditSearchEnabled) {
                 this.enabledFeatures.push(VAMS_APP_FEATURES.AUDITLOGSEARCH);
             }
@@ -353,6 +376,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 apiBuilder2NestedStack.executeWorkflowV2FunctionName
             );
             searchBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            searchBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             searchBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             // The system-workflow launcher invokes the execute-workflow lambda built in ApiBuilder2.
             searchBuilderNestedStack.addStackDependency(apiBuilder2NestedStack);
@@ -389,6 +413,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 }
             );
             pipelineBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            pipelineBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             // The V2 vamsSchema registration CRs invoke the import lambda built in ApiBuilder2.
             pipelineBuilderNestedStack.addStackDependency(apiBuilder2NestedStack);
             // The vector reindexer enqueues launches of the system GenAI metadata workflow, which the
@@ -419,6 +444,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     apiBuilder2NestedStack.importGlobalPipelineWorkflowV2FunctionName,
             });
             addonBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            addonBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             addonBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             // An add-on stack that invokes the API key service Lambda built in ApiBuilder deploys after
             // it. RestApi already depends on both, so the order stays ApiBuilder -> AddonBuilder ->
@@ -433,6 +459,13 @@ export class CoreVAMSStack extends cdk.Stack {
             }
 
             this.enabledFeatures.push(...addonBuilderNestedStack.enabledFeatures);
+
+            // Usage metrics and favorites (#3103): the tables and the queue deploy either way; the
+            // switch gates the producers, the aggregator's event source mapping and the features
+            // that show the counts.
+            if (props.config.app.usageMetrics.enabled) {
+                this.enabledFeatures.push(VAMS_APP_FEATURES.USAGEMETRICS);
+            }
 
             // The Lambdas that list API routes and permission object types (the constraint editor's
             // lists and the allowed-route checks) leave out the entries of an add-on this deployment
@@ -467,6 +500,7 @@ export class CoreVAMSStack extends cdk.Stack {
                 registry: apiRouteRegistry,
             });
             customBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+            customBuilderNestedStack.addStackDependency(storageResources2NestedStack);
             customBuilderNestedStack.addStackDependency(resourceNamesNestedStack);
             this.enabledFeatures.push(...customBuilderNestedStack.enabledFeatures);
 
@@ -517,12 +551,11 @@ export class CoreVAMSStack extends cdk.Stack {
                 );
             }
             apiNestedStack.addStackDependency(storageResourcesNestedStack);
+            apiNestedStack.addStackDependency(storageResources2NestedStack);
             apiNestedStack.addStackDependency(authBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilderNestedStack);
             apiNestedStack.addStackDependency(apiBuilder2NestedStack);
-            if (apiBuilder3NestedStack) {
-                apiNestedStack.addStackDependency(apiBuilder3NestedStack);
-            }
+            apiNestedStack.addStackDependency(apiBuilder3NestedStack);
             apiNestedStack.addStackDependency(searchBuilderNestedStack);
             apiNestedStack.addStackDependency(addonBuilderNestedStack);
             apiNestedStack.addStackDependency(customBuilderNestedStack);
@@ -544,6 +577,7 @@ export class CoreVAMSStack extends cdk.Stack {
                     apiOriginVerifySecret: props.apiOriginVerifySecret,
                 });
                 staticWebBuilderNestedStack.addStackDependency(storageResourcesNestedStack);
+                staticWebBuilderNestedStack.addStackDependency(storageResources2NestedStack);
                 staticWebBuilderNestedStack.addStackDependency(apiNestedStack);
                 staticWebBuilderNestedStack.addStackDependency(authBuilderNestedStack);
 
