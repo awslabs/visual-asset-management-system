@@ -6153,6 +6153,16 @@ const CORE_RULES: Rule[] = [
         message: `app.workflows.executionQueue.${key} must be a whole number of ${min} or more.`,
     })),
     {
+        id: "execution-queue-maxQueueWaitHours-max",
+        severity: "error",
+        fieldPaths: ["app.workflows.executionQueue.maxQueueWaitHours"],
+        appliesWhen: (c) => {
+            const value = g(c, "app.workflows.executionQueue.maxQueueWaitHours");
+            return typeof value === "number" && Number.isSafeInteger(value) && value > 168;
+        },
+        message: "app.workflows.executionQueue.maxQueueWaitHours must be 168 or less.",
+    },
+    {
         id: "execution-queue-fairness",
         severity: "error",
         fieldPaths: ["app.workflows.executionQueue.fairness"],

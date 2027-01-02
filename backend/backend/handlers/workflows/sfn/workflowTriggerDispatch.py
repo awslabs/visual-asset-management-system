@@ -44,6 +44,7 @@ from common.workflows import executionLocks as el
 from common.workflows import executeWorkflowInvoke as ewi
 from common.workflows import dispatchMetrics as dm
 from common.workflows import launchThrottle as lt
+from common.workflows import executionQueue as eq
 from common.s3 import region_routing_s3_client
 from customLogging.logger import safeLogger
 from customLogging.auditLogging import audited_handler
@@ -366,7 +367,7 @@ def _invoke_execute(workflow_database_id, workflow_id, body, defer_count=0):
             logger.info(f"fileUpload trigger launched workflow {workflow_database_id}:{workflow_id}")
             _counters.add(dm.LAUNCHES_STARTED)
             return True
-        if status_code == 429 and _is_queue_full(inner):
+        if status_code in (429, 503) and _is_queue_full(inner):
             # The workflow execution queue is full: the launch is sent back to the dispatch queue with a
             # delay, as a launch over its rate limit is, so an upload burst is not lost.
             _defer_launch(workflow_database_id, workflow_id, body, defer_count, QUEUE_FULL_DEFER_REASON,
@@ -434,11 +435,13 @@ QUEUE_FULL_DEFER_REASON = "The workflow execution queue stayed full through ever
 
 
 def _is_queue_full(inner):
-    """Whether an execute answer is the execution queue's 429 (a system-slot wait is a 429 too)."""
+    """Whether an execute answer is the execution queue's 429 full or 503 busy answer (both are waits, not
+    failures). Matches on the answer's `code` field; a system-slot 429 carries neither code."""
     try:
-        return json.loads(inner.get("body") or "{}").get("message") == QUEUE_FULL_MESSAGE
+        code = json.loads(inner.get("body") or "{}").get("code")
     except (TypeError, ValueError, AttributeError):
         return False
+    return code in (eq.QUEUE_FULL_ERROR_CODE, eq.QUEUE_BUSY_ERROR_CODE)
 
 
 def _defer_launch(workflow_database_id, workflow_id, body, defer_count, dead_letter_reason, counter):
@@ -570,7 +573,7 @@ def _replay_deferred_launch(descriptor, trigger_rows):
     # back here with the count it had; it starts again with a full budget, so one redrive launches the
     # backlog subject only to the caps (a backlog larger than the caps allow over the whole budget, about
     # an hour, goes to the dead-letter queue again and a further redrive continues it).
-    if descriptor.get("reason") == lt.RATE_DEFER_LIMIT_REASON:
+    if descriptor.get("reason"):
         defer_count = 0
     if not _admit_launch(workflow_database_id, workflow_id, body, defer_count):
         return 0
