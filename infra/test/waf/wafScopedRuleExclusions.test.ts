@@ -1098,8 +1098,16 @@ describe("buildWafStacks", () => {
     });
 
     test("the add-on hook supplies no exclusion on its own", () => {
-        expect(addonWafExclusions.addonWafRuleExclusions(withCloudFront())).toEqual([]);
-        expect(addonWafExclusions.addonWafRuleExclusions(apiOnly())).toEqual([]);
+        // The Asset Data Catalog add-on ships on in the commercial template and contributes its own
+        // exclusion (pinned in test/addon/assetDataCatalog), so the control turns it off.
+        const withoutCatalog = (config: Config.Config) => {
+            config.app.addons.useAssetDataCatalog.enabled = false;
+            return config;
+        };
+        expect(addonWafExclusions.addonWafRuleExclusions(withoutCatalog(withCloudFront()))).toEqual(
+            []
+        );
+        expect(addonWafExclusions.addonWafRuleExclusions(withoutCatalog(apiOnly()))).toEqual([]);
     });
 
     test("with no add-on exclusion, both web ACLs are the ones the policy alone builds", () => {

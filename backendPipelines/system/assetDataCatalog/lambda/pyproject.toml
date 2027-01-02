@@ -1,0 +1,28 @@
+[project]
+name = "system-asset-data-catalog-image"
+version = "0.1.0"
+description = "SYSTEM Asset Data Catalog pipeline Lambda image"
+requires-python = ">=3.12,<3.13"
+# Direct dependencies of the catalog pipeline Lambda image. boto3/botocore match the backend layer pin
+# (backend/lambdaLayers/base/requirements.txt); pip installs into the directory that carries the base image's
+# boto3, so these pins replace it in place. jsonschema is the videoSopBom pin (backendPipelines/ci/suite-settings.json).
+dependencies = [
+    "aws-lambda-powertools==3.2.0",
+    "boto3==1.43.126",
+    "botocore==1.43.126",
+    "jsonschema==4.26.0",
+    "pyarrow==26.0.1",
+    "mcap==1.7.0",
+    "protobuf==7.36.2",
+    "zstandard==0.26.0",
+    "lz4==4.4.5",
+]
+
+# The image installs the committed, hashed requirements.txt with pip, which is exported from uv.lock;
+# uv is a development and CI tool only and is not part of the image.
+[tool.uv]
+package = false
+required-version = "==0.13.8"
+exclude-newer = "7 days"
+# Linux for the image; macOS so a developer machine can install the set to run the tests.
+environments = ["sys_platform == 'linux'", "sys_platform == 'darwin'"]

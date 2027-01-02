@@ -30,7 +30,7 @@ from models.compliance import PipelineRule
 REPO_ROOT = Path(__file__).resolve().parents[4]
 SYSTEM_IDS = {"genAiMetadata": "system-genai-metadata", "assetSummary": "system-genai-asset-summary",
               "3dThumbnail": "preview-3d-thumbnail", "vamsSchemaMedia": "preview-media-thumbnail",
-              "zipArchive": "utility-zip-archive"}
+              "zipArchive": "utility-zip-archive", "assetDataCatalog": "system-asset-data-catalog"}
 
 
 def _bundle_name(bundle):

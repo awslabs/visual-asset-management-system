@@ -149,8 +149,8 @@ def test_the_id_constant_names_the_lane_entry():
     ({"location": "", "isStored": False}, "locationNotStored"),
     ({"location": "assets/a1"}, "locationNotFolder"),
     ({"pendingMove": True}, "locationPendingMove"),
-    ({"location": "team1/_scratch/a9/"}, "locationHiddenSegment"),
-    ({"location": "team1/.x/a9/"}, "locationHiddenSegment"),
+    ({"location": "team1/_scratch/a9/"}, None),
+    ({"location": "team1/.x/a9/"}, None),
     ({"location": "team1/a_b/a9/"}, None),
     ({"coOwners": ["a2"]}, "locationShared"),
     ({"coOwners": ["a2"], "location": "assets/a1"}, "locationNotFolder"),
@@ -170,11 +170,16 @@ def test_unsupported_characters_are_refused_once_listed(monkeypatch):
     assert lane.data_catalog_location_refusal(facts) == "locationUnsupportedCharacter"
 
 
-def test_hidden_segments_are_accepted_when_supported(monkeypatch):
+def test_hidden_root_segments_are_accepted_as_the_s0a_record_says():
     facts = {**FOLDER_FACTS, "location": "team1/_scratch/a9/"}
-    assert lane.data_catalog_location_refusal(facts) == "locationHiddenSegment"
-    monkeypatch.setattr(lane, "HIDDEN_ROOT_SEGMENTS_SUPPORTED", True)
+    assert lane.HIDDEN_ROOT_SEGMENTS_SUPPORTED is True
     assert lane.data_catalog_location_refusal(facts) is None
+
+
+def test_hidden_segments_are_refused_when_the_support_is_switched_off(monkeypatch):
+    facts = {**FOLDER_FACTS, "location": "team1/_scratch/a9/"}
+    monkeypatch.setattr(lane, "HIDDEN_ROOT_SEGMENTS_SUPPORTED", False)
+    assert lane.data_catalog_location_refusal(facts) == "locationHiddenSegment"
 
 
 def test_the_check_is_registered_and_refuses_through_core():

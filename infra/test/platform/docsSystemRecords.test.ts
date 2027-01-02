@@ -156,9 +156,12 @@ describe("every shipped system bundle carries a SYSTEM category, and the pages s
     );
     const concepts = section(readDoc("concepts/pipelines-and-workflows.md"), SYSTEM_HEADING);
 
-    test("control: the walk finds the five shipped system bundles, Zip Archive and Media Preview included", () => {
-        expect(bundles).toHaveLength(5);
+    test("control: the walk finds the six shipped system bundles, Zip Archive, Media Preview and the Asset Data Catalog included", () => {
+        expect(bundles).toHaveLength(6);
         expect(bundles.some((dir) => dir.includes(path.join("utility", "zipArchive")))).toBe(true);
+        expect(bundles.some((dir) => dir.includes(path.join("system", "assetDataCatalog")))).toBe(
+            true
+        );
         expect(
             bundles.some((dir) => dir.endsWith(path.join("3dThumbnail", "vamsSchemaMedia")))
         ).toBe(true);

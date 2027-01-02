@@ -1,0 +1,38 @@
+{
+    "templateId": "system-asset-data-catalog-default",
+    "templateName": "Default Asset Data Catalog catalog",
+    "description": "The launch context of a catalog run: why the run started and its run id. The Asset Data Catalog add-on's launcher fills both; a run started by hand takes the defaults.",
+    "configFormat": "json",
+    "configBody": "{\"schemaVersion\":1,\"reason\":\"{{reason}}\",\"runId\":\"{{runId}}\"}",
+    "allowCustomEdit": false,
+    "inputInstructions": "reason names why the run started (upload, coalesced, schemaChange, catalogEdit, capabilityEnabled, reprocess, reconcile or direct for a run started by hand). runId is the run id the add-on's launcher assigned; empty for a direct run. This template is system-managed: a deploy restores it.",
+    "isDefault": true,
+    "tagSchema": [
+        {
+            "tagKey": "reason",
+            "type": "enum",
+            "required": false,
+            "default": "direct",
+            "enumValues": [
+                "upload",
+                "coalesced",
+                "schemaChange",
+                "catalogEdit",
+                "capabilityEnabled",
+                "reprocess",
+                "reconcile",
+                "direct"
+            ],
+            "label": "Run reason",
+            "description": "Why the run started. A run the launcher starts carries its launch context and ignores this tag; a run started by hand reads it."
+        },
+        {
+            "tagKey": "runId",
+            "type": "string",
+            "required": false,
+            "default": "",
+            "label": "Run id",
+            "description": "The run id of the launcher's run, 1 to 64 letters, digits, hyphens or underscores. Empty for a run started by hand."
+        }
+    ]
+}

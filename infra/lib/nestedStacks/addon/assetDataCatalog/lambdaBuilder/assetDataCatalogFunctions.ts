@@ -284,6 +284,26 @@ export function dataCatalogConfigEnvironment(config: Config.Config): Record<stri
     return environment;
 }
 
+/**
+ * The compliance quarantine setting of the query function, which builds and filters query scopes (the service function counts assets and reads no quarantine state). The scope
+ * module fails closed on an unset or invalid value (503), so the variable is always set, to exactly "true" or
+ * "false", unlike the core download handlers, which read an unset variable as off. While it is "true" the
+ * compliance asset-state table name is passed too, so the guard does not resolve it through the parameter store.
+ */
+export function quarantineEnvironment(
+    config: Config.Config,
+    storageResources: storageResources
+): Record<string, string> {
+    const on = config.app.compliance.quarantineBlocksDownload;
+    return {
+        COMPLIANCE_QUARANTINE_BLOCKS_DOWNLOAD: on ? "true" : "false",
+        ...(on && {
+            COMPLIANCE_ASSET_STATE_STORAGE_TABLE_NAME:
+                storageResources.dynamo.complianceAssetStateStorageTable.tableName,
+        }),
+    };
+}
+
 type FunctionKind = "api" | "worker";
 
 interface BackendFunctionSpec {
@@ -314,7 +334,13 @@ function buildBackendFunction(
         vpc: inVpc ? props.vpc : undefined,
         vpcSubnets: inVpc && props.subnets ? { subnets: props.subnets } : undefined,
         recursiveLoop,
-        environment: { ...dataCatalogConfigEnvironment(config), ...props.environment },
+        environment: {
+            ...dataCatalogConfigEnvironment(config),
+            ...(name === "dataCatalogQueryService"
+                ? quarantineEnvironment(config, props.storageResources)
+                : {}),
+            ...props.environment,
+        },
     });
     kmsKeyLambdaPermissionAddToResourcePolicy(fn, props.storageResources.encryption.kmsKey);
     setupSecurityAndLoggingEnvironmentAndPermissions(fn, props.storageResources);
@@ -457,6 +483,15 @@ export function grantAssetDataCatalogGlue(
 
 const dynamoStatement = (actions: string[], resources: string[]) =>
     new iam.PolicyStatement({ effect: iam.Effect.ALLOW, actions, resources });
+
+/** What `dataCatalogQueryService` calls on the query-state table. */
+const QUERY_FUNCTION_QUERY_TABLE_CALLS = [
+    "dynamodb:GetItem",
+    "dynamodb:PutItem",
+    "dynamodb:UpdateItem",
+    "dynamodb:DeleteItem",
+    "dynamodb:BatchGetItem",
+];
 
 const DYNAMO_STATE_WRITE_CALLS = [
     "dynamodb:GetItem",
@@ -637,6 +672,7 @@ export function grantAssetDataCatalogFunctions(
                 "athena:StartQueryExecution",
                 "athena:GetQueryExecution",
                 "athena:GetQueryResults",
+                "athena:GetQueryRuntimeStatistics",
                 "athena:StopQueryExecution",
             ],
             resources: [
@@ -657,9 +693,27 @@ export function grantAssetDataCatalogFunctions(
     );
 
     // DynamoDB.
-    dynamo.assetDataCatalogQueryStorageTable.grantReadWriteData(fns.dataCatalogQueryService);
+    // The query-state table holds the records, slots and counters: point reads, writes and deletes of known keys,
+    // the reaper's BatchGetItem and the terminal transaction's UpdateItem. No Query, no Scan, no BatchWriteItem,
+    // and the table has no index. Exact statements, so no wildcard needs a justification.
+    fns.dataCatalogQueryService.addToRolePolicy(
+        dynamoStatement(QUERY_FUNCTION_QUERY_TABLE_CALLS, [
+            dynamo.assetDataCatalogQueryStorageTable.tableArn,
+        ])
+    );
     dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.dataCatalogQueryService);
     dynamo.assetStorageTable.grantReadData(fns.dataCatalogQueryService);
+    // The asset query start route reads the asset's bucket registration (`asset_bucket_details`, before a slot is taken) and the database query start route and the
+    // stored-scope re-check of the query status route read the database record (`DatabaseAccessManager.get_accessible_database`).
+    // Reads only: `grantReadData` covers the tables' indexes.
+    // Exact calls on the table ARNs, no index: `asset_bucket_details` queries the buckets table by its key, and
+    // `get_accessible_database` gets one database row.
+    fns.dataCatalogQueryService.addToRolePolicy(
+        dynamoStatement(["dynamodb:Query"], [dynamo.s3AssetBucketsStorageTable.tableArn])
+    );
+    fns.dataCatalogQueryService.addToRolePolicy(
+        dynamoStatement(["dynamodb:GetItem"], [dynamo.databaseStorageTable.tableArn])
+    );
 
     dynamo.assetDataCatalogStateStorageTable.grantReadData(fns.assetDataCatalogService);
     fns.assetDataCatalogService.addToRolePolicy(
@@ -669,6 +723,25 @@ export function grantAssetDataCatalogFunctions(
         )
     );
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogService);
+    // The asset schema route and the reprocess route read the asset's bucket registration (`asset_bucket_details`, and the registrations the nested
+    // location lookup of a single-file reprocess reads); `grantReadData` covers the table's indexes.
+    dynamo.s3AssetBucketsStorageTable.grantReadData(fns.assetDataCatalogService);
+    // The database schema route reads the database record for its Tier 2 check (`DatabaseAccessManager.get_accessible_database`).
+    dynamo.databaseStorageTable.grantReadData(fns.assetDataCatalogService);
+
+    // The quarantine state the query scope reads (`dataCatalogAuthzScope.quarantined_among`): one
+    // `BatchGetItem` on the page's keys, with no query and no index. The statement is skipped while the block
+    // is off, as the environment variable then reads "false" and the scope reads nothing.
+    if (config.app.compliance.quarantineBlocksDownload) {
+        for (const fn of [fns.dataCatalogQueryService]) {
+            fn.addToRolePolicy(
+                dynamoStatement(
+                    ["dynamodb:BatchGetItem"],
+                    [dynamo.complianceAssetStateStorageTable.tableArn]
+                )
+            );
+        }
+    }
 
     dynamo.assetDataCatalogStateStorageTable.grantReadWriteData(fns.assetDataCatalogFileSync);
     dynamo.assetStorageTable.grantReadData(fns.assetDataCatalogFileSync);

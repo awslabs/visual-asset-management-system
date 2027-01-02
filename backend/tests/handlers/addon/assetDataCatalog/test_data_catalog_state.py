@@ -85,6 +85,19 @@ def test_partition_and_record_keys():
     assert st.WHOLE_ASSET_PENDING_REASONS == ("schemaChange", "capabilityEnabled", "reconcile", "coalesced")
 
 
+def test_the_claim_ttl_equals_the_pipelines():
+    """The backend holds a literal and the pipeline computes the value (state machine timeout plus 900 s): the two
+    lanes read the same ``openRuns`` entries, so they must agree."""
+    import importlib.util
+    from pathlib import Path
+    path = (Path(__file__).resolve().parents[5]
+            / "backendPipelines/system/assetDataCatalog/lambda/catalogConstants.py")
+    spec = importlib.util.spec_from_file_location("catalogConstantsForTtlCheck", path)
+    constants = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(constants)
+    assert constants.CLAIM_TTL_SECONDS == st.CLAIM_TTL_SECONDS
+
+
 def test_catalog_state_key_is_the_table_key(table):
     assert st.catalog_state_key("db1", "a1", "ASSET") == {"databaseId:assetId": "db1:a1", "recordKey": "ASSET"}
     seeded = _seed_asset(table)

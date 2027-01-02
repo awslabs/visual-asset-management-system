@@ -5,6 +5,7 @@
 
 import * as Config from "../../../config/config";
 import { WafScopedRuleExclusion } from "../../constructs/wafv2-basic-construct";
+import { buildAssetDataCatalogWafRuleExclusions } from "./assetDataCatalog/assetDataCatalogWafExclusions";
 import { buildEdhWafRuleExclusions } from "./edhWorkstations/edhWafExclusions";
 
 /**
@@ -14,5 +15,8 @@ import { buildEdhWafRuleExclusions } from "./edhWorkstations/edhWafExclusions";
  * no enabled add-on needs one.
  */
 export function addonWafRuleExclusions(config: Config.Config): WafScopedRuleExclusion[] {
-    return [...buildEdhWafRuleExclusions(config)];
+    return [
+        ...buildEdhWafRuleExclusions(config),
+        ...buildAssetDataCatalogWafRuleExclusions(config),
+    ];
 }

@@ -20,7 +20,7 @@
         },
         "inputFileFilters": {
             "allow": ["*"],
-            "exclude": ["*.previewFile.*"]
+            "exclude": ["*.previewFile.*", "/.vams-catalog/schema.json", "/.vams-catalog/tables/*"]
         },
         "concurrencyRestriction": "perInputFileVersion",
         "outputTarget": {
@@ -34,7 +34,11 @@
             "triggerType": "fileUpload",
             "inputFileFilters": {
                 "allow": ["*"],
-                "exclude": ["*.previewFile.*"]
+                "exclude": [
+                    "*.previewFile.*",
+                    "/.vams-catalog/schema.json",
+                    "/.vams-catalog/tables/*"
+                ]
             },
             "defaultTemplateIds": {
                 "GLOBAL:system-genai-metadata": "system-genai-metadata-default"

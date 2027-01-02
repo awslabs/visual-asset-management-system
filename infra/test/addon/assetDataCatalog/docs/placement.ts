@@ -29,8 +29,11 @@ export const identifiers: RegExp[] = [
     // Tables and Glue databases.
     /\bAssetDataCatalog(State|Query)StorageTable\b/,
     /\bvams_data_catalog_/,
-    // The catalog system pipeline.
+    // The catalog system pipeline and its trigger value.
     /\bsystem-asset-data-catalog\b/,
+    /\bSystem-AssetDataCatalog\b/,
+    // CLI command group.
+    /\bvamscli data-catalog\b/,
     // Permission templates: asset-data-catalog-readonly.json, asset-data-catalog-user.json.
     /\basset-data-catalog-[a-z-]+\.json\b/,
     // Links into the add-on's pages (/\basset-data-catalog\//) join with the registry row, which holds the
@@ -61,8 +64,18 @@ export const allowed: AddonDocsAllowance[] = [
         reason: "Rule-mandated: the add-on's configuration section, and the subnet and VPC rows its validation drives.",
     },
     {
+        page: "api/addon.md",
+        sections: ["## Asset Data Catalog add-on"],
+        reason: "Rule-mandated: every add-on route is documented on the add-on API reference page.",
+    },
+    {
         page: "concepts/permissions-model.md",
         sections: ["#### Asset Data Catalog routes"],
         reason: "Registry: the permission model's route tables give every registered route's Tier 2 check, add-on routes included.",
+    },
+    {
+        page: "pipelines/system-pipelines.md",
+        sections: ["## Shipped system pipelines"],
+        reason: "Registry: the catalog pipeline's row in the table of shipped system pipelines.",
     },
 ];
