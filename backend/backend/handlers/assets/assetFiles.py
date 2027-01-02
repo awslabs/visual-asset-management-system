@@ -72,6 +72,11 @@ from common.apiRoutes import (
 from common.validators import validate, exceeds_s3_object_key_limit, parse_show_archived, SHOW_ARCHIVED_INVALID_MESSAGE
 from common.s3 import validateUnallowedFileExtensionAndContentType
 from common.dynamodb import validate_pagination_info, query_all_items, get_asset_record, asset_authorization_object
+from common.usageMetrics import file_key, is_redirect_row
+from common.usageMetricsLifecycle import delete_file_rows, rekey_file_rows, set_archived, sweep_prefix
+from models.usageMetrics import FILE_OP_ARCHIVE, FILE_OP_DELETE
+from common.usageMetricsRead import batch_get_rows, serialize_entity_metrics
+from common.usageMetricsRegistry import ENTITY_FILE
 from handlers.authz import CasbinEnforcer
 from handlers.auth import request_to_claims
 from common.auth.apiEvent import normalize_event
@@ -3052,6 +3057,10 @@ def delete_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool, 
     # Clean up version snapshot records in DynamoDB for deleted files, by their listed paths: the request
     # may name a file by its full key, and '//x' is not '/x'
     delete_file_version_records(databaseId, assetId, deleted_paths)
+    if is_prefix and incomplete is None:
+        sweep_prefix(FILE_OP_DELETE, databaseId, assetId, folder or _relative_to_location(base_key, full_key))
+    else:
+        delete_file_rows(databaseId, assetId, deleted_paths)
 
     if incomplete is not None:
         raise VAMSGeneralErrorResponse(PREFIX_DELETE_INCOMPLETE_MESSAGE)
@@ -3211,6 +3220,7 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
                     write_archive_history(
                         databaseId, assetId, listed_path, marker_version_id, acting_user
                     )
+        sweep_prefix(FILE_OP_ARCHIVE, databaseId, assetId, folder or _relative_to_location(base_key, full_key))
     else:
         # Check if this is a preview file - allow direct archive operations on preview files
         if not is_preview_file(file_path):
@@ -3246,6 +3256,7 @@ def archive_file(databaseId: str, assetId: str, file_path: str, is_prefix: bool,
         write_archive_history(
             databaseId, assetId, _relative_to_location(base_key, full_key), delete_marker_version_id, acting_user
         )
+        set_archived(databaseId, assetId, [_relative_to_location(base_key, full_key)], True)
 
     # Send email for asset file change
     send_subscription_email(databaseId, assetId)
@@ -3365,6 +3376,9 @@ def unarchive_file(databaseId: str, assetId: str, file_path: str, claims_and_rol
         
         new_version_id = copy_response.get('VersionId', 'null')
         affected_files = [file_path]
+
+        # The file's usage counters show again, unchanged
+        set_archived(databaseId, assetId, [_relative_to_location(base_key, full_key)], False)
         
         # If this is a base file, also unarchive any associated preview files
         if not is_preview_file(file_path):
@@ -3803,6 +3817,9 @@ def move_file(databaseId: str, assetId: str, source_path: str, dest_path: str, c
     )
     if metadata_moved > 0:
         delete_file_metadata(databaseId, assetId, source_rel)
+
+    # The file's usage counters follow it to the new path
+    rekey_file_rows(databaseId, assetId, [(source_rel, dest_rel)])
 
     # Send email for asset file change
     send_subscription_email(databaseId, assetId)
@@ -5956,6 +5973,28 @@ def handle_set_primary_file(event, context) -> APIGatewayProxyResponseV2:
 LIST_FILES_TOO_LARGE_MESSAGE = "File list too large; request a smaller pageSize"
 
 
+def attach_file_metrics(response, database_id, asset_id, claims_and_roles, show_archived=False):
+    """Set `metrics` (the download counters) on each file of a listing page. Missing rows read zero.
+    The last actor is included only for a caller who may also edit the asset (PUT), decided here.
+    Best effort: a failed read leaves the files without metrics and never fails the listing."""
+    try:
+        files = [item for item in response.items if not item.isFolder]
+        if not files:
+            return
+        asset = get_asset_record(asset_table, database_id, asset_id, include_archived=show_archived)
+        actors = bool(CasbinEnforcer(claims_and_roles).enforce(
+            asset_authorization_object(asset, database_id, asset_id), "PUT"))
+        keys = {item.relativePath: file_key(database_id, asset_id, item.relativePath) for item in files}
+        rows = batch_get_rows(keys.values())
+        for item in files:
+            row = rows.get(keys[item.relativePath])
+            # A redirect marker (a file moved away from this path) is not this file's row: reads zero.
+            item.metrics = serialize_entity_metrics(None if is_redirect_row(row) else row, ENTITY_FILE,
+                                                    include_actors=actors)
+    except Exception as error:
+        logger.warning(f"Usage metrics not attached to the file list ({type(error).__name__})")
+
+
 def list_files_response_bytes(response) -> int:
     """The size of a file list response as the Lambda proxy sends it: the JSON body, escaped once more
     inside the proxy envelope (non-ASCII characters of a key cost six bytes each as \\uXXXX escapes)."""
@@ -6043,6 +6082,11 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
             show_archived=show_archived
         )
         
+        # Usage metrics (includeMetrics=true): one batched read of the page's file rows, only when asked.
+        if str(query_params.get('includeMetrics', 'false')).lower() == 'true':
+            attach_file_metrics(response, path_params['databaseId'], path_params['assetId'],
+                                claims_and_roles, show_archived)
+
         # Long non-ASCII keys can push a full page over the Lambda response limit, which API Gateway
         # reports as an opaque 502. Refuse with a 400 the caller can act on, as bulk download does.
         if list_files_response_bytes(response) > MAX_DOWNLOAD_RESPONSE_BYTES:
@@ -6053,7 +6097,10 @@ def handle_list_files(event, context) -> APIGatewayProxyResponseV2:
         log_action(event, "fileList", database_id=path_params['databaseId'], asset_id=path_params['assetId'],
                    item_count=len(response.items),
                    request_parameters={**query_params, "showArchived": show_archived})
-        return success(body=response.dict())
+        if str(query_params.get('includeMetrics', 'false')).lower() == 'true':
+            return success(body=response.dict())
+        # No `metrics` key on file items unless the listing asked for them (null means unreadable).
+        return success(body=response.dict(exclude={'items': {'__all__': {'metrics'}}}))
     
     except ValidationError as v:
         logger.exception(f"Validation error: {v}")

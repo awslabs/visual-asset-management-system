@@ -52,6 +52,9 @@ import {
 } from "../../lambdaBuilder/indexingFunctions";
 import { RESOURCE_PARAM_KEYS } from "../../../common/resourceParamKeys";
 import { ResourceNameRegistry } from "../resourceNames/resourceNameRegistry";
+import { dynamodbTableDefaultProps } from "./storageTableDefaults";
+import type { Storage2DynamoTables } from "./storageBuilder2-nestedStack";
+import { buildUsageMetricsQueue } from "../../lambdaBuilder/usageMetricsFunctions";
 import { topicDestinationFor } from "../../helper/bucketNotificationTopicDestination";
 
 /** Attribute that holds the embedding vector (a list of numbers) on a vector embeddings item. */
@@ -110,6 +113,12 @@ export const WORKFLOW_EXECUTION_LOCKS_HOLDER_INDEX = "WorkflowExecutionLocksByHo
 export const ASSET_LOCATION_INDEX = "AssetLocationGSI";
 // Asset rows by bucket registration (bucketId, assetId).
 export const ASSET_BUCKET_ID_INDEX = "BucketIdGSI";
+/**
+ * Index of UserFavoritesStorageTable on scopeKey (`<databaseId>#<assetId>`, sort key entityUser): every
+ * favorite of one asset and of its files, for any user. Keys only; read by the asset-delete cleanup, the
+ * favorite-count recount and the reconcile tool, never on a request path. Created with the table.
+ */
+export const USER_FAVORITES_BY_ENTITY_INDEX = "FavoritesByEntityIndex";
 // Construct id of the custom resource that writes the S3 asset buckets table (bucket registrations).
 const ASSET_BUCKETS_TABLE_POPULATOR_ID = "PopulateS3AssetBucketsTable";
 
@@ -187,6 +196,10 @@ export interface storageResources {
         // in the background) run from it in the compliance job Lambda.
         complianceJobQueue: sqs.Queue;
         complianceJobDLQ: sqs.Queue;
+        // The usage metrics queue and its dead-letter queue (buildUsageMetricsQueue, #3103): the
+        // producers send one message per counted action, the usage metrics aggregator sums them.
+        usageMetricsQueue: sqs.Queue;
+        usageMetricsDLQ: sqs.Queue;
     };
     cloudWatchAuditLogGroups: {
         authentication: logs.LogGroup;
@@ -269,6 +282,9 @@ export interface storageResources {
         complianceEvaluationStorageTable: dynamodb.Table;
         complianceCascadeStorageTable: dynamodb.Table;
         complianceAuditStorageTable: dynamodb.Table;
+        // Usage metrics and favorites (#3103)
+        usageMetricsStorageTable: dynamodb.Table; // PK pk, SK sk; counters per asset, file and database; no stream
+        userFavoritesStorageTable: dynamodb.Table; // PK userId, SK fav; GSI FavoritesByEntityIndex (keys only); no stream
     };
 }
 
@@ -405,29 +421,11 @@ export function storageResourcesBuilder(
         }
     }
 
-    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = {
-        // Regarding DynamoDB contributorInsightsEnabled setting:
-        // - there is a low quota on the number of tables that can use this setting:
-        //      https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Limits.html
-        // Note: contributor insights is disabled (by default) to avoid reaching rule limits
-        // on tables (LimitExceededException) during regular deployments.
-        //
-        contributorInsightsSpecification: {
-            enabled: false,
-        },
-        pointInTimeRecoverySpecification: {
-            pointInTimeRecoveryEnabled: true,
-        },
-        // RETAIN so DynamoDB tables survive a stack teardown and protect their data. All VAMS
-        // tables are auto-named (no explicit tableName), so retained orphans never collide with
-        // the freshly-named tables a redeploy creates.
-        removalPolicy: RemovalPolicy.RETAIN,
-        billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
-        encryption: config.app.useKmsCmkEncryption.enabled
-            ? dynamodb.TableEncryption.CUSTOMER_MANAGED
-            : dynamodb.TableEncryption.AWS_MANAGED,
-        encryptionKey: config.app.useKmsCmkEncryption.enabled ? kmsEncryptionKey : undefined,
-    };
+    // Shared with StorageResourcesBuilder2 (storageTableDefaults.ts).
+    const dynamodbDefaultProps: Partial<dynamodb.TableProps> = dynamodbTableDefaultProps(
+        config,
+        kmsEncryptionKey
+    );
 
     const s3DefaultProps: Partial<s3.BucketProps> = {
         // Uncomment the next two lines to enable auto deletion of objects for easier cleanup of test environments.
@@ -874,6 +872,11 @@ export function storageResourcesBuilder(
     // The compliance job queue lives here too, so the database service (ApiBuilder) and the binding
     // service, trigger and job Lambda (ApiBuilder2) reference it from the stack they already depend on.
     const ComplianceJobQueues = buildComplianceJobQueue(scope, kmsEncryptionKey);
+    // The usage metrics queue (#3103) lives here: the producers (ApiBuilder and ApiBuilder2 handlers, and the
+    // file-created indexing handler built in this stack, which cannot reference StorageResourcesBuilder2) and the
+    // aggregator (ApiBuilder2) reference it from the stack they already depend on. The aggregator's event source
+    // mapping is the only reader, and exists only with app.usageMetrics.enabled.
+    const UsageMetricsQueues = buildUsageMetricsQueue(scope, config, kmsEncryptionKey);
 
     /**
      * Create CloudWatch Log Groups for Audit Logging
@@ -3158,6 +3161,8 @@ export function storageResourcesBuilder(
             complianceTriggerQueue: ComplianceTriggerQueue,
             complianceJobQueue: ComplianceJobQueues.queue,
             complianceJobDLQ: ComplianceJobQueues.deadLetterQueue,
+            usageMetricsQueue: UsageMetricsQueues.queue,
+            usageMetricsDLQ: UsageMetricsQueues.deadLetterQueue,
         },
         cloudWatchAuditLogGroups: auditLogGroups,
         eventBridge: {
@@ -3165,6 +3170,9 @@ export function storageResourcesBuilder(
             orchestrationBusAuditLogGroup: orchestrationBusAuditLogGroup,
             eventSourcePrefix: eventSourcePrefix,
         },
+        // The members StorageResourcesBuilder2 builds (Storage2DynamoTables) are left out here and merged in by
+        // core-stack.ts once that stack exists. Nothing in this builder may read them: Storage never
+        // references Storage2 (CloudFormation would see a cycle).
         dynamo: {
             appFeatureEnabledStorageTable: appFeatureEnabledStorageTable,
             assetLinksStorageTableV2: assetLinksStorageTableV2,
@@ -3229,7 +3237,10 @@ export function storageResourcesBuilder(
             complianceEvaluationStorageTable: complianceEvaluationStorageTable,
             complianceCascadeStorageTable: complianceCascadeStorageTable,
             complianceAuditStorageTable: complianceAuditStorageTable,
-        },
+        } satisfies Omit<
+            storageResources["dynamo"],
+            keyof Storage2DynamoTables
+        > as storageResources["dynamo"],
     };
 
     /////////////////////////////////////////////////////////////////////////////
@@ -4004,6 +4015,10 @@ export function storageResourcesBuilder(
             storageResources.dynamo.complianceCascadeStorageTable.tableName,
         [RESOURCE_PARAM_KEYS.dynamoTables.complianceAuditStorage]:
             storageResources.dynamo.complianceAuditStorageTable.tableName,
+        // The usage metrics queue URL, which the producers send to (resolved by
+        // common/usageMetrics.py when USAGE_METRICS_QUEUE_URL is not set).
+        [RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue]:
+            storageResources.sqs.usageMetricsQueue.queueUrl,
         [RESOURCE_PARAM_KEYS.s3Buckets.assetAuxiliary]:
             storageResources.s3.assetAuxiliaryBucket.bucketName,
         [RESOURCE_PARAM_KEYS.s3Buckets.artefacts]: storageResources.s3.artefactsBucket.bucketName,

@@ -34,6 +34,7 @@ import {
     EVENT_BUS_ARN_MAX_LENGTH,
     HTTPS_HOST_URL_MAX_LENGTH,
     LOCATION_API_KEY_ARN_MAX_LENGTH,
+    SQS_QUEUE_URL_MAX_LENGTH,
     TOKEN_MAX_LENGTH_BY_CATEGORY,
     TOKEN_MAX_LENGTH_BY_KEY,
     UNKNOWN_TOKEN_MAX_LENGTH,
@@ -68,6 +69,19 @@ jest.setTimeout(1_200_000);
 
 const tokenValue = (stack: cdk.Stack, id: string): string =>
     new cdk.CfnResource(stack, id, { type: "AWS::DynamoDB::Table" }).ref;
+
+/**
+ * Adds StorageResourcesBuilder2 to an expected list of stacks the chunks read from once that stack holds a table
+ * (#3122): its table names are registered names, so the chunks then read from it and wait for it.
+ */
+const withStorage2 = (s: SynthResult, stacks: string[]): string[] =>
+    Object.entries(s.templates).some(
+        ([key, t]) =>
+            /StorageResourcesBuilder2[0-9A-F]{8}\.nested$/.test(key) &&
+            Object.keys((t as { Outputs?: object }).Outputs ?? {}).length > 0
+    )
+        ? [...stacks, "StorageResourcesBuilder2"]
+        : stacks;
 
 describe("planResourceNameChunks", () => {
     const stack = () => new cdk.Stack(newTestApp(), "PlanStack");
@@ -136,6 +150,7 @@ describe("planResourceNameChunks", () => {
             [RESOURCE_PARAM_KEYS.openSearch.endpoint]: HTTPS_HOST_URL_MAX_LENGTH,
             [RESOURCE_PARAM_KEYS.web.deployedUrl]: HTTPS_HOST_URL_MAX_LENGTH,
             [RESOURCE_PARAM_KEYS.location.apiKeyArn]: LOCATION_API_KEY_ARN_MAX_LENGTH,
+            [RESOURCE_PARAM_KEYS.sqsQueues.usageMetricsQueue]: SQS_QUEUE_URL_MAX_LENGTH,
         });
         expect(worstCaseValueChars({ key: busKey, value: t })).toBe(EVENT_BUS_ARN_MAX_LENGTH + 2);
         // arn: + partition (16) + : + events + : + Region (25) + : + account (12) + : + event-bus/ +
@@ -636,24 +651,26 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         const s = synthFor("commercial", false);
         expect(layout(s)).toEqual({
             chunks: 7,
-            names: 84,
+            names: 87,
             perSource: { core: 7 },
             stacks: ["root"],
         });
         // The six late core names fill the last core chunk's spare room: no chunk is added.
-        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 10, 9, 13]);
+        expect(namesPerChunk(s)).toEqual([13, 13, 13, 13, 11, 9, 15]);
         expectLateCoreNamesLast(s, LATE_CORE_ORDER);
         // Every chunk waits for storage and for each stack a late core name is read from. With
         // CloudFront's own domain the web URL is a deploy-time value, so StaticWeb is one of them.
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                [
+                withStorage2(s, [
                     "ApiBuilder2",
                     "LocationService",
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ].map(nestedStack)
+                ])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
@@ -662,7 +679,7 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         const s = synthFor("commercial", true);
         expect(layout(s)).toEqual({
             chunks: 8,
-            names: 86,
+            names: 89,
             perSource: { core: 7, addon: 1 },
             stacks: ["root"],
         });
@@ -675,21 +692,23 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         // Every chunk, the core ones included, waits for the add-on stack as well.
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                [
+                withStorage2(s, [
                     "AddonBuilder",
                     "ApiBuilder2",
                     "LocationService",
                     "SearchBuilder",
                     "StaticWeb",
                     "StorageResourcesBuilder",
-                ].map(nestedStack)
+                ])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });
 
     test.each([
-        ["govcloud", [13, 13, 13, 13, 10, 9, 12]],
-        ["eusovereign", [13, 13, 13, 13, 10, 10, 10]],
+        ["govcloud", [13, 13, 13, 13, 11, 9, 14]],
+        ["eusovereign", [13, 13, 13, 13, 10, 9, 14]],
     ] as [TemplateName, number[]][])("%s template", (name, perChunk) => {
         const s = synthFor(name, false);
         expect(namesPerChunk(s)).toEqual(perChunk);
@@ -701,7 +720,9 @@ describe("chunk layout per configuration (recorded: a change that adds names sho
         );
         for (const chunk of chunksOf(s)) {
             expect(unhashed(dependsOnOf(chunk))).toEqual(
-                ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"].map(nestedStack)
+                withStorage2(s, ["ApiBuilder2", "SearchBuilder", "StorageResourcesBuilder"])
+                    .map(nestedStack)
+                    .sort()
             );
         }
     });

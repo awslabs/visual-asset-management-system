@@ -17,6 +17,7 @@ ACCOUNT = "111111111111"
 # What CloudFormation documents `Ref` to return for every type the table has a `Ref` rule for.
 REF_RETURNS = {
     "AWS::S3::Bucket": "name",
+    "AWS::DynamoDB::Table": "name",
     "AWS::Lambda::Function": "name",
     "AWS::SNS::Topic": "arn",
     "AWS::StepFunctions::StateMachine": "arn",
