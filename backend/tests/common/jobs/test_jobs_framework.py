@@ -10,6 +10,7 @@ import time
 
 import boto3
 import pytest
+from botocore.exceptions import ConnectTimeoutError, ConnectionClosedError, ReadTimeoutError, ResponseStreamingError
 from moto import mock_aws
 from typing import List
 
@@ -453,6 +454,30 @@ class TestCreate:
         [row] = JobStore(table).list_by_owner("alice", 10)[0]
         assert row["state"] == states.FAILED and row["stateReason"] == "launchFailed"
         assert "ownerOpenKey" not in row
+
+
+class TestLaunchOutcomeUnknown:
+    @pytest.mark.parametrize("error", [
+        ReadTimeoutError(endpoint_url="http://x"), ConnectTimeoutError(endpoint_url="http://x"),
+        ResponseStreamingError(error="cut"), ConnectionClosedError(endpoint_url="http://x")])
+    def test_a_client_side_timeout_leaves_the_row_queued_for_the_reconcile_to_decide(self, table, error):
+        def launch(job, caller):
+            raise error
+        service = make_service(table, [make_kind(launch=launch)])
+        job = create(service)
+        assert job["state"] == states.QUEUED
+        [row] = JobStore(table).list_by_owner("alice", 10)[0]
+        assert row["state"] == states.QUEUED and "stateReason" not in row and "backendRef" not in row
+        assert row.get("ownerOpenKey")
+
+    def test_a_definite_failure_still_ends_the_row_failed(self, table):
+        def launch(job, caller):
+            raise ValueError("bad")
+        service = make_service(table, [make_kind(launch=launch)])
+        with pytest.raises(JobError):
+            create(service)
+        [row] = JobStore(table).list_by_owner("alice", 10)[0]
+        assert row["state"] == states.FAILED and row["stateReason"] == "launchFailed"
 
 
 class TestRowFirstAndIdempotency:
@@ -1675,6 +1700,17 @@ class TestOwnerBindingAndReads:
         assert "paramsSchema" in kinds[0] and kinds[0]["cancellable"] is True
 
 
+class TestOwnerLosesAssetAccess:
+    def test_get_is_a_404_once_the_owner_can_no_longer_read_the_asset(self, table):
+        service = make_service(table, [make_kind()])
+        job = create(service)
+        assert service.get_job(ctx(), job["jobId"])["jobId"] == job["jobId"]
+        denied = FakeEnforcer(allow=lambda obj, act: False)
+        with pytest.raises(JobError) as error:
+            service.get_job(ctx("alice", denied), job["jobId"])
+        assert error.value.status_code == 404
+
+
 class TestCancel:
     def test_cancel_ends_the_job_and_sets_retention(self, table):
         service = make_service(table, [make_kind(retention_days=3)])
@@ -1723,6 +1759,15 @@ class TestCancel:
             service.cancel_job(ctx("bob"), job["jobId"])
         assert error.value.status_code == 404
         assert JobStore(table).get(job["jobId"])["state"] == states.QUEUED
+
+    def test_a_cancel_the_kinds_own_sync_already_recorded_is_a_success(self, table):
+        def cancel(job):
+            JobStore(table).update(job["jobId"], states.OPEN_STATES, {"state": states.CANCELLED})
+            return CANCEL_CANCELLED
+        service = make_service(table, [make_kind(cancel=cancel)])
+        job = create(service)
+        result = service.cancel_job(ctx(), job["jobId"])
+        assert result["state"] == states.CANCELLED
 
     def test_a_finish_during_the_stop_wins(self, table):
         def cancel(job):
@@ -1833,18 +1878,26 @@ class TestReconcile:
         assert len(seen) == RECONCILE_MAX_PER_LIST == 3
 
     def test_a_slow_kind_is_cut_off_at_its_timeout(self, table):
+        import threading
         clock = Clock()
+        release = threading.Event()
+        finished = []
 
         def slow(job):
-            time.sleep(2)
+            # Blocks until the test lets it go, so the call returning first proves the cut-off without a
+            # wall-clock bound that a loaded host could break.
+            release.wait(30)
+            finished.append(1)
             return {"state": states.SUCCEEDED}
         service = make_service(table, [make_kind(reconcile=slow, reconcile_timeout_seconds=0.2)], clock)
         job = create(service)
         clock.now += 100
-        started = time.monotonic()
-        view = service.get_job(ctx(), job["jobId"])
-        assert time.monotonic() - started < 1.5
-        assert view["state"] == states.QUEUED
+        try:
+            view = service.get_job(ctx(), job["jobId"])
+            assert finished == []  # the kind was still running when the call answered
+            assert view["state"] == states.QUEUED
+        finally:
+            release.set()
 
     def test_the_time_budget_stops_reconciling_the_rest_of_the_page(self, table):
         clock = Clock()
