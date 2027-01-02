@@ -33,6 +33,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from botocore.exceptions import ConnectTimeoutError, ConnectionClosedError, ReadTimeoutError, ResponseStreamingError
+
 from common.boundedCall import DeadlineExceeded, call_with_deadline
 from common.jobs import kinds as kinds_module
 from common.jobs import states
@@ -67,6 +69,8 @@ RECONCILE_TIME_BUDGET_SECONDS = 2.0
 # and then reconciled by the kind with the job id only: the kind finds its run by ``jobId`` (its
 # idempotency token) and may adopt its reference, or reports what became of it.
 LAUNCH_SETTLE_SECONDS = 60
+# Client-side failures after which the backend may or may not have started the run.
+LAUNCH_OUTCOME_UNKNOWN = (ReadTimeoutError, ConnectTimeoutError, ResponseStreamingError, ConnectionClosedError)
 MAX_BACKEND_REF_BYTES = 1024
 MAX_STATE_REASON_LENGTH = 64
 MAX_PROGRESS_BYTES = 1024
@@ -488,6 +492,12 @@ class JobService:
 
     def get_job(self, ctx: JobContext, job_id: str) -> Dict[str, Any]:
         job = self._own_job(ctx, job_id)
+        # An owner who has lost access to the job's asset or database no longer reads its params or progress:
+        # the scope read runs again, and a refusal is the same 404 as an unknown job.
+        try:
+            self._require_scope_read(ctx, job.get("databaseId"), job.get("assetId"))
+        except JobError:
+            raise JobError(404, MESSAGE_NOT_FOUND)
         return self.view(self.reconcile_page([job], RECONCILE_MAX_PER_GET)[0], ctx.user_id)
 
     @staticmethod
@@ -712,6 +722,15 @@ class JobService:
         except JobLaunchRejected as rejected:
             self.store.end_refused(job_id, REASON_LAUNCH_REJECTED, owner=ctx.user_id)
             raise _rejection(rejected, "Job could not be started", "a launch")
+        except LAUNCH_OUTCOME_UNKNOWN as error:
+            # The client gave up (a read or connect timeout, a dropped connection) and the backend may have started
+            # the run anyway. The row stays QUEUED with no backend reference, and the reconcile of the kind decides
+            # by job id once the launch has settled (adopt the run, or end the job FAILED launchLost). Ending it
+            # here would leave a run that holds the user's cap or backend capacity with no job to show it.
+            logger.warning("Job launch outcome unknown", extra={"jobId": job_id, "kind": kind.id,
+                                                                "errorType": type(error).__name__})
+            return self.view(record, ctx.user_id), kind, audit_detail_of(
+                kind, record, json.loads(json.dumps(redacted, default=str)))
         except Exception:
             logger.exception("Job launch failed")
             self.store.end_refused(job_id, REASON_LAUNCH_FAILED)
@@ -828,6 +847,10 @@ class JobService:
         except JobNotUpdated:
             # The job ended or moved while the stop ran.
             current = self.store.get(job_id, consistent=True)
+            if current and current.get("state") == states.CANCELLED and current.get("ownerUserId") == ctx.user_id:
+                # The backend accepted the stop and the kind's own sync wrote CANCELLED first: the job is
+                # cancelled, so the repeated or racing cancel is a success, not a conflict.
+                return self.view(current, ctx.user_id), audit_detail_of(kind, current)
             if current and current.get("state") in states.TERMINAL_STATES:
                 raise JobError(409, MESSAGE_NOT_CANCELLABLE)
             raise JobError(404, MESSAGE_NOT_FOUND)
