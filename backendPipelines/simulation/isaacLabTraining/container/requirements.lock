@@ -6,9 +6,9 @@ boto3==1.41.5 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
 botocore==1.41.5 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:0367622b811597d183bfcaab4a350f0d3ede712031ce792ef183cabdee80d3bf \
     --hash=sha256:3fef7fcda30c82c27202d232cfdbd6782cb27f20f8e7e21b20606483e66ee73a
-certifi==2026.7.22 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
-    --hash=sha256:62f22742b58a1a33014a2b6b706588a8d7e2a88ae7bd1a6ebe8c992928483775 \
-    --hash=sha256:741e2c3b351ddf169a738da9f2c048608ff7f2c5cc02f1ebc6b118bb090d5d55
+certifi==2026.11.20 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
+    --hash=sha256:7422df25243767b9877031a2248cb14d09ddac9beee846f4cef3d5c9191d488f \
+    --hash=sha256:af1cb240a8133f105aa52684a3a3258339d7f2fd0bd4e2812698ff5cf5588c4e
 charset-normalizer==3.3.2 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:3e4d1f6587322d2788836a99c69062fbb091331ec940e02d12d179c1d53e25fc \
     --hash=sha256:90d558489962fd4918143277a773316e56c72da56ec7aa3dc3dbbe20fdfed15b \

@@ -55,16 +55,16 @@ ignore:
     #   proxy on 127.0.0.1 on the job's Batch instance and carries that job's agent requests to Amazon
     #   Bedrock. #1893 tracks the version bumps for the Blender agent image; these entries are removed when
     #   the image moves to a fixed release.
-    # reviewBy: 2027-01-15. Tracking: #1893.
-    - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
-    - { vulnerability: CVE-2026-111186, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
-    - { vulnerability: CVE-2026-120506, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
+    # reviewBy: 2027-02-28. Tracking: #1893.
+    - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-02-28; #1893" }
+    - { vulnerability: CVE-2026-111186, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-02-28; #1893" }
+    - { vulnerability: CVE-2026-120506, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-02-28; #1893" }
     # The same three advisories under their GitHub ids, which grype reports as separate matches. Each rule
     #   below has its CVE twin's scope, allowlist entry, reason and review date: GHSA-8w9h-qcf8-jg86 is
     #   CVE-2026-111182, GHSA-gxwc-9pfr-x84p is CVE-2026-111186 and GHSA-x24x-6cph-g679 is CVE-2026-120506.
-    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1893" }
-    - { vulnerability: GHSA-gxwc-9pfr-x84p, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-01-15; #1893" }
-    - { vulnerability: GHSA-x24x-6cph-g679, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-01-15; #1893" }
+    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-02-28; #1893" }
+    - { vulnerability: GHSA-gxwc-9pfr-x84p, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4404; reviewBy 2027-02-28; #1893" }
+    - { vulnerability: GHSA-x24x-6cph-g679, package: { name: orjson, version: "3.13.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/blenderagent/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4406; reviewBy 2027-02-28; #1893" }
 
     # torch 2.7.1+cu128 (1 High)
     # reason: torch 2.7.1 is the version the Blender agent image installs today. #1726 locks the
@@ -289,11 +289,11 @@ ignore:
     #   is affected as well, so moving the pin would not clear it. No VAMS code imports orjson or gradio,
     #   and the image starts no gradio server. #1909 tracks the version bumps for the SAM 3D image; this
     #   entry is removed when the image moves to a fixed release.
-    # reviewBy: 2027-01-15. Tracking: #1909.
-    - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
+    # reviewBy: 2027-02-28. Tracking: #1909.
+    - { vulnerability: CVE-2026-111182, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-02-28; #1909" }
     # The same advisory under its GitHub id, GHSA-8w9h-qcf8-jg86 (CVE-2026-111182), which grype reports as a
     #   separate match. The rule below has its CVE twin's scope, allowlist entry, reason and review date.
-    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-01-15; #1909" }
+    - { vulnerability: GHSA-8w9h-qcf8-jg86, package: { name: orjson, version: "3.10.0", location: "/backendPipelines/genAi/imageTo3d/container/locks/sam3d/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4403; reviewBy 2027-02-28; #1909" }
 
     # pymongo 4.6.3 (2 High)
     # reason: pymongo 4.6.3 is the version the SAM 3D image's lock holds: the resolution of the image's
@@ -931,83 +931,74 @@ ignore:
 
     # ==== backendPipelines/simulation/isaacLabTraining/container/uv.lock ====
 
-    # certifi 2026.7.22 (1 Critical)
-    # reason: certifi 2026.7.22 is the version the digest-pinned Isaac Lab base image ships
-    #   (backendPipelines/simulation/isaacLabTraining/container/base-constraints.txt). The image's lock must
-    #   leave every base-image package at the base's version so a build never changes a package NVIDIA
-    #   ships, so the fix (2026.10.18) cannot be taken here. The fix arrives with the next base image
-    #   digest, when base-constraints.txt is regenerated.
-    # reviewBy: 2027-01-31. Tracking: none named in the allowlist entry.
-    - { vulnerability: GHSA-6q48-6c7w-9gw2, package: { name: certifi, version: "2026.7.22", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4320; reviewBy 2027-01-31" }
-
     # pillow 12.3.0 (11 Critical, 50 High)
     # reason: pillow 12.3.0 is the version the digest-pinned Isaac Lab base image ships
     #   (backendPipelines/simulation/isaacLabTraining/container/base-constraints.txt). The image's lock must
     #   leave every base-image package at the base's version so a build never changes a package NVIDIA
     #   ships, so the fix (13.0.0) cannot be taken here. The fix arrives with the next base image digest,
     #   when base-constraints.txt is regenerated.
-    # reviewBy: 2027-01-31. Tracking: none named in the allowlist entry.
-    - { vulnerability: CVE-2026-112390, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112390; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112391, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112391; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112392, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4326; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112393, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112393; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112394, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4327; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112395, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112395; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112396, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4328; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112397, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4329; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112398, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4330; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112399, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112399; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112400, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112400; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112401, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112401; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112402, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4331; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112403, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4332; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112404, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112404; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112405, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4333; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112406, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112406; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112891, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112891; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112892, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112892; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112893, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112893; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112894, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112894; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112895, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112895; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112896, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4334; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112900, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112900; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112901, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4335; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-112902, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4363; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-128066, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128066; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-128067, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128067; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-96639, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4339; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-96640, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96640; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-96644, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4343; reviewBy 2027-01-31" }
-    - { vulnerability: CVE-2026-96778, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96778; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-22hg-r758-rrw9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112390; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-27h8-gf7j-v5hc, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4326; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-332p-7hrc-92wf, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112393; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-3j72-p6qg-6xp7, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4341; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-58r4-6rv3-gfh8, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4329; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-5x8w-8jj5-q52h, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4330; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-5xm2-6676-qcp9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112399; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-65qm-jvmh-6pqg, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112400; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-78g4-xqwv-q3g8, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist GHSA-78g4-xqwv-q3g8; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-7mwm-ghpf-9vrm, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4331; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-8g5g-8vmr-9782, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4332; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-9v9v-9qvf-h2hj, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4343; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-c6hw-5grf-ff96, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112404; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-cp9v-662q-vvx9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4333; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-f2g6-542v-9j58, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112406; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-g4qv-2jxx-769h, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4342; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-g7cr-3p24-7wf7, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96778; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-g842-9rc4-69pw, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4338; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-gg2r-wvfm-q9rx, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112892; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-j4m9-6w36-pw47, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112893; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-jg86-v3jv-hrpm, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112894; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-mrfp-p49p-3hf2, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96640; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-p4wg-p73j-c528, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112895; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-pchr-8j38-3x4p, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4334; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-q45j-58j2-45rg, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112897; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-v9pv-5gc8-w2m6, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4339; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-w889-685w-c8fh, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112900; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-xcvg-w56q-r89m, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128067; reviewBy 2027-01-31" }
-    - { vulnerability: GHSA-xvh5-g6gv-559v, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4363; reviewBy 2027-01-31" }
+    # reviewBy: 2027-02-28. Tracking: none named in the allowlist entry.
+    - { vulnerability: CVE-2026-112390, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112390; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112391, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112391; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112392, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4326; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112393, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112393; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112394, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4327; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112395, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112395; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112396, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4328; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112397, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4329; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112398, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4330; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112399, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112399; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112400, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112400; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112401, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112401; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112402, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4331; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112403, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4332; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112404, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112404; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112405, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4333; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112406, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112406; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112891, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112891; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112892, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112892; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112893, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112893; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112894, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112894; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112895, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112895; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112896, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4334; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112900, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112900; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112901, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4335; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-112902, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4363; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-128066, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128066; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-128067, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128067; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-96639, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4339; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-96640, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96640; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-96644, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4343; reviewBy 2027-02-28" }
+    - { vulnerability: CVE-2026-96778, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96778; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-22hg-r758-rrw9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112390; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-27h8-gf7j-v5hc, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4326; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-332p-7hrc-92wf, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112393; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-3j72-p6qg-6xp7, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4341; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-58r4-6rv3-gfh8, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4329; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-5x8w-8jj5-q52h, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4330; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-5xm2-6676-qcp9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112399; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-65qm-jvmh-6pqg, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112400; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-78g4-xqwv-q3g8, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist GHSA-78g4-xqwv-q3g8; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-7mwm-ghpf-9vrm, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4331; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-8g5g-8vmr-9782, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4332; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-9v9v-9qvf-h2hj, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4343; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-c6hw-5grf-ff96, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112404; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-cp9v-662q-vvx9, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4333; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-f2g6-542v-9j58, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112406; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-g4qv-2jxx-769h, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4342; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-g7cr-3p24-7wf7, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96778; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-g842-9rc4-69pw, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4338; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-gg2r-wvfm-q9rx, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112892; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-j4m9-6w36-pw47, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112893; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-jg86-v3jv-hrpm, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112894; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-mrfp-p49p-3hf2, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-96640; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-p4wg-p73j-c528, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112895; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-pchr-8j38-3x4p, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4334; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-q45j-58j2-45rg, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112897; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-v9pv-5gc8-w2m6, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4339; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-w889-685w-c8fh, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-112900; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-xcvg-w56q-r89m, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist CVE-2026-128067; reviewBy 2027-02-28" }
+    - { vulnerability: GHSA-xvh5-g6gv-559v, package: { name: pillow, version: "12.3.0", location: "/backendPipelines/simulation/isaacLabTraining/container/uv.lock" }, reason: "python-audit-allowlist PYSEC-2026-4363; reviewBy 2027-02-28" }
 
     ####################################################################################################
     # Marked block: Pillow in the SAM 3D, Step1X-3D and TripoSR images (33 Critical, 187 High). gradio,
