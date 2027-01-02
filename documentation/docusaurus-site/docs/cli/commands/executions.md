@@ -110,6 +110,8 @@ marker says. A number with no marker means the workflow no longer records a curr
 example, the workflow was deleted), and a run started before versions were recorded shows
 `not recorded`.
 
+A `QUEUED` execution is waiting for a slot of the workflow execution queue (`app.workflows.executionQueue`). `execution list` shows it with its status, and `execution details` adds `Queued:` and the line "Waiting for a slot in the workflow execution queue."; once it runs, `Ran from:` gives when it started (the `Started:` time stays the time it was queued). `QUEUED` is not a final status, so a script that polls an execution keeps polling. `execution abort` removes a queued execution from the queue.
+
 A `SKIPPED` execution records file-upload trigger launches the workflow's concurrency restriction
 refused, or that were refused because the workflow could not be redeployed (scope `deployment`). `execution list` and `workflow list-executions` print its `Skipped launches` count and
 `Skip reason`, and `execution details` prints a `Skipped launches` section with the reason, the
@@ -367,7 +369,9 @@ server's message, `Log source not found for this pipeline execution`.
 
 Abort a running execution, or an entire execution group with `--group-id`. When aborting a group,
 pass any member execution ID (the route is keyed on an execution ID); the group abort is bounded per
-request and reports `moreRemaining` when more members remain.
+request and reports `moreRemaining` when more members remain. Run the same command again until it no
+longer does: each run lists only the members it aborted, so the output stays the same size however many
+runs it takes. In CLI mode `Already finished` counts the members that were done before this run, or had finished on their own by the time the run reached them; they are not listed as aborted. A member whose abort failed is listed as `error` with the reason.
 
 A group abort terminates every active execution the caller can reach in the group, so it is confirmed
 interactively unless `--yes` is passed. `--yes` is **required** with `--json-output`, where no prompt
@@ -417,8 +421,9 @@ summarised on one `Left running` line; `--json-output` carries every field the A
 }
 ```
 
-A group abort reports `groupId`, a per-member `results` list (`aborted`, `skipped-terminal`, or
-`error`), `skippedInaccessibleCount`, and `moreRemaining`, plus the same two arrays gathered from its
+A group abort reports `groupId`, a `results` list of the members this call acted on (`aborted` or
+`error`, with the member's `message`), `abortedThisCall` (members this call stopped), `alreadyTerminalCount` (members already finished or not running when reached, counted but not listed),
+`skippedInaccessibleCount`, and `moreRemaining` with `remainingCount`, plus the same two arrays gathered from its
 members: each warning is prefixed with its member's execution ID, and each `notAbortable` entry
 carries the member's `executionId`. In CLI mode the warnings follow a `Warnings:` heading and the
 `Left running` line names each sub-process after its member (`e1: Mock Slurm job (slurmJob, in
@@ -474,6 +479,23 @@ vamscli execution permanent-delete my-execution-id --yes --json-output
 Permanent delete removes the execution's traceability records (inputs, outputs, metadata, logs) from
 DynamoDB. Abort a running execution before attempting to permanently delete it.
 :::
+
+---
+
+## execution queue-status
+
+Show the workflow execution queue (`app.workflows.executionQueue`): for each lane (`user` and `system`), the runs in flight and the cap, the runs waiting and the most that may wait, and how long the oldest has waited. The figures name no execution. On a deployment without the queue the command says it is not enabled. It reads `GET /workflows/executions/queue`, which the database-scoped permission templates deny.
+
+The caps are per lane, not per user. A run waits behind every run queued before it in its lane, whoever launched it, so a run queued behind N others starts after about N divided by the lane's drain rate (at most the in-flight cap divided by the typical run duration). System runs have their own lane and do not wait behind user runs.
+
+| Option          | Description              |
+| --------------- | ------------------------ |
+| `--json-output` | Output raw JSON response |
+
+```bash
+vamscli execution queue-status
+vamscli execution queue-status --json-output
+```
 
 ---
 
