@@ -346,6 +346,18 @@ def test_abort_execution_docstring_tells_the_agent_what_not_abortable_means(gate
     assert "still running" in doc
 
 
+def test_a_group_abort_keeps_its_counts_and_the_description_says_what_is_listed(gated):
+    """A group abort lists only the members that call aborted and counts the rest; the tool passes the
+    counts through, and its description tells the agent the list is not the whole group."""
+    server, client = gated
+    client.api.abort_execution.return_value = {"message": {
+        "groupId": "g1", "results": [{"executionId": "e9", "status": "aborted"}], "abortedThisCall": 1,
+        "alreadyTerminalCount": 400, "moreRemaining": True, "remainingCount": 700}}
+    result = server.abort_execution("e1", group_id="g1")
+    assert result["alreadyTerminalCount"] == 400 and result["remainingCount"] == 700
+    assert "only what this call aborted" in (server.abort_execution.__doc__ or "")
+
+
 def test_abort_execution_forwards_the_group_id_by_keyword(gated):
     """The group form fans out across every active run in the group. `APIClient.abort_execution`
     takes `group_id` as a keyword; passing it positionally would land in the wrong parameter."""

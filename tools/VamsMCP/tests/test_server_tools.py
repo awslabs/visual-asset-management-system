@@ -884,7 +884,8 @@ def test_the_execution_tools_describe_skipped_records():
 
 # The statuses the execution lists can return: EXECUTION_LIST_STATUSES in
 # backend/backend/models/executions.py.
-_EXECUTION_LIST_STATUSES = ("NEW", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT", "SKIPPED")
+_EXECUTION_LIST_STATUSES = ("NEW", "QUEUED", "RUNNING", "SUCCEEDED", "FAILED", "ABORTED", "TIMED_OUT",
+                            "SKIPPED")
 
 
 def test_list_executions_names_every_filterable_status():
@@ -1259,7 +1260,7 @@ def test_create_workflow_docstring_names_every_concurrency_restriction(value):
 
 
 @pytest.mark.parametrize("fragment", ["perInputFileVersion", "WorkflowAlreadyRunningError",
-                                      "Nothing started"])
+                                      "WorkflowQueueFullError", "Nothing started"])
 def test_execute_workflow_docstring_explains_a_concurrency_refusal(fragment):
     # An agent reading the refusal must know nothing ran and that the remedy is to wait, not retry now.
     assert fragment in _docstring_of("execute_workflow")
@@ -1488,6 +1489,7 @@ def test_generate_download_url_docstring_positive_control():
         lambda: server.get_workflow_trigger("db1", "w1", "fileUpload"),
         lambda: server.get_execution_details("e1"),
         lambda: server.get_execution_logs("e1"),
+        lambda: server.get_workflow_queue_status(),
     ],
 )
 def test_orchestration_reads_unwrap_the_message_envelope(mock_client, call):
@@ -1504,6 +1506,7 @@ def test_orchestration_reads_unwrap_the_message_envelope(mock_client, call):
         "get_workflow_trigger",
         "get_execution_details",
         "get_execution_logs",
+        "get_execution_queue_status",
     ):
         setattr(mock_client.api, attr, MagicMock(return_value={"message": payload}))
     mock_client.unwrap_message.side_effect = lambda page: (
@@ -2109,3 +2112,9 @@ def test_get_execution_results_empty_shape(mock_client):
     result = server.get_execution_results("e1")
     assert result["resultContent"] == ""
     assert result["resultRowCount"] == 0
+
+
+def test_execution_tools_say_queued_is_not_final():
+    # #3000: a model polling a run must not stop on QUEUED.
+    for tool in (server.list_executions, server.get_execution_details):
+        assert "QUEUED" in (tool.__doc__ or "") and "not final" in (tool.__doc__ or "")
