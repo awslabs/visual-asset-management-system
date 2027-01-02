@@ -111,6 +111,7 @@ const DEFAULTS = {
         resultsRetentionDays: 7,
         maxAssetsPerDatabaseQuery: 5000,
         maxBytesScannedPerUserPerHour: 107374182400,
+        scopedCredentials: "enforce",
     },
 };
 

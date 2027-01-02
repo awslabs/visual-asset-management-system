@@ -6,8 +6,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { createHash } from "crypto";
 import * as path from "path";
-import { Duration, Names, Size, Stack } from "aws-cdk-lib";
+import { Duration, Lazy, Names, Size, Stack } from "aws-cdk-lib";
 import * as ec2 from "aws-cdk-lib/aws-ec2";
 import * as ecr_assets from "aws-cdk-lib/aws-ecr-assets";
 import * as iam from "aws-cdk-lib/aws-iam";
@@ -30,7 +31,9 @@ import {
     suppressCdkNagErrorsByGrantReadWrite,
     suppressCdkNagLambda,
 } from "../../../../helper/security";
-import { IAMArn } from "../../../../helper/service-helper";
+import { IAMArn, Service } from "../../../../helper/service-helper";
+import { vamsAwsCustomResource } from "../../../../helper/customResourceRole";
+import { PhysicalResourceId } from "aws-cdk-lib/custom-resources";
 import {
     ASSET_LOCATION_INDEX,
     storageResources,
@@ -672,6 +675,115 @@ export interface AssetDataCatalogGrantProps {
     };
 }
 
+/** Construct id of the deploy-time call that adds the query role's self-trust statement. */
+export const QUERY_ROLE_SELF_TRUST_ID = "QueryRoleSelfTrust";
+
+/**
+ * `query.scopedCredentials: enforce` (#3188). The query function starts each Athena query with a session of its OWN
+ * role, narrowed by an inline session policy to what that statement reads, so a defect in the query path cannot make
+ * Athena read another asset's objects. No new role: the same role assumes itself.
+ *
+ * - The role may call `sts:AssumeRole` on its own ARN (exact resource).
+ * - Its trust policy must name its own ARN, which IAM refuses while the role does not exist, so the role is created
+ *   with the Lambda service trust CDK writes, and one deploy-time call (`iam:UpdateAssumeRolePolicy` on this role
+ *   only, through the stack's shared custom resource role, so no role is added) sets the trust to the Lambda service
+ *   plus the role's own exact ARN. No wildcard, no other account, no account root. Turning the mode off (or the
+ *   add-on) deletes the call, which writes the Lambda-only trust back.
+ * - The role keeps its logical id and name: an upgrade updates it in place, never replaces it.
+ * - With pre-created VAMS stack roles CDK cannot change the trust policy: the mode defaults to `off`, and with an
+ *   explicit `enforce` the customer adds the statement (configuration warning); nothing is written to that role.
+ * - The environment carries the role ARN, the workgroup's results location and, with the customer managed key, its
+ *   ARN; the session policy names them.
+ */
+export function grantScopedQuerySessions(
+    scope: Construct,
+    fn: lambda.Function,
+    props: AssetDataCatalogGrantProps
+): void {
+    const role = fn.role;
+    if (!role) {
+        throw new Error("The query function has no role");
+    }
+    fn.addEnvironment("DATA_CATALOG_QUERY_ROLE_ARN", role.roleArn);
+    fn.addEnvironment(
+        "DATA_CATALOG_QUERY_RESULTS_LOCATION",
+        `s3://${props.resultsBucket.bucketName}/athena/`
+    );
+    const kmsKey = props.storageResources.encryption.kmsKey;
+    if (kmsKey) {
+        fn.addEnvironment("DATA_CATALOG_QUERY_KMS_KEY_ARN", kmsKey.keyArn);
+    }
+    fn.addToRolePolicy(
+        new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            actions: ["sts:AssumeRole"],
+            resources: [role.roleArn],
+        })
+    );
+    if (
+        props.config.app.iamRoleConfig?.useCustomVamsStackRoles === true ||
+        !(role instanceof iam.Role)
+    ) {
+        return;
+    }
+    const stack = Stack.of(scope);
+    const lambdaService = Service("LAMBDA").PrincipalString;
+    // The digest of the role's template trust rides in the self statement's Sid, not in the physical id. If a
+    // later change makes CloudFormation rewrite the role trust (which drops the self statement), the call's
+    // properties change with the digest, so the Update call runs again and writes the statement back. The
+    // physical id never changes: a changed id would make CloudFormation send a cleanup Delete for the old id,
+    // and the Delete call removes the statement again.
+    // Lazy, so the digest is taken from the rendered template trust at synth, not from construction-time tokens.
+    const cfnRole = role.node.defaultChild as iam.CfnRole;
+    const digest = Lazy.string({
+        produce: () =>
+            createHash("sha256")
+                .update(JSON.stringify(stack.resolve(cfnRole.assumeRolePolicyDocument)))
+                .digest("hex")
+                .slice(0, 16),
+    });
+    const trust = (self: boolean) =>
+        stack.toJsonString({
+            Version: "2012-10-17",
+            Statement: [
+                {
+                    Effect: "Allow",
+                    Principal: { Service: lambdaService },
+                    Action: "sts:AssumeRole",
+                },
+                ...(self
+                    ? [
+                          {
+                              Sid: `Self${digest}`,
+                              Effect: "Allow",
+                              Principal: { AWS: role.roleArn },
+                              Action: "sts:AssumeRole",
+                          },
+                      ]
+                    : []),
+            ],
+        });
+    const call = (self: boolean) => ({
+        service: "IAM",
+        action: "updateAssumeRolePolicy",
+        parameters: { RoleName: role.roleName, PolicyDocument: trust(self) },
+        physicalResourceId: PhysicalResourceId.of(QUERY_ROLE_SELF_TRUST_ID),
+    });
+    const selfTrust = vamsAwsCustomResource(scope, QUERY_ROLE_SELF_TRUST_ID, {
+        onCreate: call(true),
+        onUpdate: call(true),
+        onDelete: call(false),
+        statements: [
+            new iam.PolicyStatement({
+                effect: iam.Effect.ALLOW,
+                actions: ["iam:UpdateAssumeRolePolicy"],
+                resources: [role.roleArn],
+            }),
+        ],
+    });
+    selfTrust.node.addDependency(role);
+}
+
 /** Results-bucket actions the query role needs for Athena's result files. */
 const RESULTS_BUCKET_ACTIONS = [
     "s3:GetObject",
@@ -762,6 +874,9 @@ export function grantAssetDataCatalogFunctions(
             resources: [props.resultsBucket.bucketArn, props.resultsBucket.arnForObjects("*")],
         })
     );
+    if (config.app.addons.useAssetDataCatalog.query.scopedCredentials === "enforce") {
+        grantScopedQuerySessions(scope, fns.dataCatalogQueryService, props);
+    }
 
     // DynamoDB, without the tables' key (the key comes through `grantCatalogKms`, conditioned on kms:ViaService).
     // The query-state table holds the records, slots and counters: point reads, writes and deletes of known keys,

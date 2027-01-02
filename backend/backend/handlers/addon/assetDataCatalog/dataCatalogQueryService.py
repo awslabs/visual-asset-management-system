@@ -64,7 +64,7 @@ from common.addonApiRoutes import (
 )
 from common.auditSearchText import search_text_parameters
 from common.auth.apiEvent import normalize_event
-from common.catalogPaths import CatalogPathError, catalog_key
+from common.catalogPaths import CatalogPathError, asset_root_key, catalog_key
 from common.compliance.quarantineGuard import QuarantineBlockedResponse, quarantine_refusal
 from common.downloadEligibility import MSG_ASSET_NOT_DISTRIBUTABLE
 from common.dynamodb import batch_get_items, get_asset_record
@@ -127,6 +127,7 @@ from models.common import (
     validation_error_message,
 )
 
+from . import dataCatalogQueryCredentials as creds
 from . import dataCatalogQueryResults as results
 from . import dataCatalogQuerySlots as slots
 from .dataCatalogAuthzScope import (
@@ -383,6 +384,11 @@ dynamodb = gated(_dynamodb_resource)
 glue_client = gated(boto3.client("glue", config=_dependency_config))
 athena = gated(boto3.client("athena", config=_athena_read_config))
 athena_start = gated(boto3.client("athena", config=_athena_start_config))
+sts_client = gated(boto3.client("sts", config=_dependency_config))
+
+# Session-scoped credentials for the query start (``app.addons.useAssetDataCatalog.query.scopedCredentials``). Any
+# value but ``off`` enforces them, so a missing setting fails closed.
+SCOPED_CREDENTIALS_ON = creds.mode_enforces(os.environ.get("DATA_CATALOG_QUERY_SCOPED_CREDENTIALS"))
 
 _AWS_ERRORS = (ClientError, BotoCoreError)  # a timeout or a connection error is a BotoCoreError, not a ClientError
 _SDK_BACKOFF_SECONDS = 1.0
@@ -1112,7 +1118,8 @@ def _abandon(query_id: str, lease: slots.Lease, started_ids: List[str]) -> None:
         logger.warning("The cleanup budget ran out", extra={"skippedSteps": skipped})
 
 
-def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, started: List[str]) -> None:
+def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, started: List[str],
+                  client: Any = None) -> None:
     """Start one Athena query per chunk, appending each execution id to ``started`` (owned by the caller, so the
     chunks that did begin can be stopped when a later one fails). A start that failed in transport is repeated once
     with the same ``ClientRequestToken``: Athena answers a repeat of an accepted start with the execution it already
@@ -1129,7 +1136,7 @@ def _start_chunks(compiled: CompiledQuery, query_id: str, deadline: _Deadline, s
         maybe_accepted = False
         for attempt in range(ATHENA_CHUNK_START_ATTEMPTS):
             try:
-                started.append(athena_start.start_query_execution(**kwargs)["QueryExecutionId"])
+                started.append((client or athena_start).start_query_execution(**kwargs)["QueryExecutionId"])
                 break
             except BotoCoreError as error:
                 outcome = start_error_outcome(error)
@@ -1171,11 +1178,145 @@ def _keep_uncertain_start(query_id: str, started: List[str]) -> None:
         logger.warning("The known execution ids could not be stored", extra={"errorType": type(error).__name__})
 
 
+@dataclasses.dataclass(frozen=True)
+class _Grants:
+    """What one query's statements read: the session policy's S3 prefixes and Glue tables, exact and coarse."""
+
+    exact: Tuple[creds.S3Grant, ...]
+    coarse: Tuple[creds.S3Grant, ...]
+    exact_tables: Tuple[str, ...]
+    coarse_tables: Tuple[str, ...]
+
+
+def _asset_grants(row: Dict[str, Any], details: Dict[str, Any], table: ResolvedTable) -> Optional[_Grants]:
+    """One asset: its ``.vams-catalog/`` folder (extract and catalog tables, ``file_index``) and, for a table that reads a
+    folder in place, the folder the table's Glue Location names. ``None`` (fail closed) when the root is unknown."""
+    if not SCOPED_CREDENTIALS_ON:
+        return None
+    root = asset_root_key(row, details)
+    if not isinstance(root, str) or not root or any(c in root for c in creds.POLICY_SPECIAL_CHARACTERS):
+        return None  # a root that would act as an IAM wildcard or variable is never granted
+    root = root if root.endswith("/") else root + "/"
+    grants = [creds.S3Grant(details["bucketName"], root + ".vams-catalog/")]
+    if table.source not in (ABSENT_SOURCE, "catalog") and table.logical_name != FILE_INDEX_TABLE:
+        folder = creds.s3_location(table.location)
+        if folder is None or folder.bucket != details["bucketName"] or not folder.prefix.startswith(root):
+            return None  # a Location outside the asset's own folder is never granted
+        grants.append(folder)
+    exact = tuple(grants)
+    return _Grants(exact, exact, (table.glue_table,), (table.glue_table,))
+
+
+def _exact_database_grants(database_id: str, asset_ids: Sequence[str],
+                           table: Optional[str]) -> Tuple[creds.S3Grant, ...]:
+    """The exact rung of a database query: each asset's own prefix (``<root>.vams-catalog/``, or
+    ``<root>.vams-catalog/tables/<table>/`` for a union), read only for a scope of at most ``EXACT_DATABASE_ASSETS`` assets
+    (one batch read of the asset rows, one registration read per bucket). Empty (the caller then uses a fallback
+    rung) for a larger scope, or when an asset's row or root cannot give an exact prefix. A read that fails is a 503."""
+    ids = list(dict.fromkeys(asset_ids))
+    if not ids or len(ids) > creds.EXACT_DATABASE_ASSETS:
+        return ()
+    try:
+        rows, unresolved = batch_get_items(dynamodb, _ASSET_TABLE_NAME,
+                                           [{"databaseId": database_id, "assetId": asset_id} for asset_id in ids])
+    except _AWS_ERRORS as error:
+        logger.warning("The asset rows of the session scope could not be read", extra={"errorCode": _code(error)})
+        raise UpstreamUnavailable("asset") from error
+    if unresolved:
+        raise UpstreamUnavailable("asset")
+    by_id = {row.get("assetId"): row for row in rows if isinstance(row, dict)}
+    details_of: Dict[str, Dict[str, Any]] = {}
+    grants: List[creds.S3Grant] = []
+    for asset_id in ids:
+        row = by_id.get(asset_id)
+        bucket_id = (row or {}).get("bucketId")
+        if not isinstance(bucket_id, str) or not bucket_id:
+            return ()
+        if bucket_id not in details_of:
+            try:
+                details_of[bucket_id] = _bucket_details_of(row)
+            except (VAMSGeneralErrorResponse, BucketNotConnectedError) as error:
+                raise UpstreamUnavailable("bucket") from error  # as ``_bucket_names`` answers it
+        details = details_of[bucket_id]
+        try:
+            grants.append(creds.asset_catalog_grant(details["bucketName"], asset_root_key(row, details), table))
+        except (creds.ScopedCredentialsUnavailable, KeyError, TypeError):
+            return ()  # a root that cannot be granted exactly is left to the per-bucket rung
+    return tuple(grants)
+
+
+def _bucket_names(bucket_ids: Sequence[str]) -> List[str]:
+    """The bucket names of the scope's bucket registrations (one key query each; a handful per database). A read
+    that fails, or a registration without a name, is a 503 (never a policy without the bucket)."""
+    names = []
+    for bucket_id in bucket_ids:
+        try:
+            names.append(asset_bucket_details({"bucketId": bucket_id}, buckets_table=buckets_table)["bucketName"])
+        except _AWS_ERRORS as error:
+            logger.warning("The bucket registration could not be read", extra={"errorCode": _code(error)})
+            raise UpstreamUnavailable("bucket") from error
+        except (VAMSGeneralErrorResponse, BucketNotConnectedError) as error:
+            raise UpstreamUnavailable("bucket") from error
+    return names
+
+
+def _partition_region_account(role_arn: str) -> Tuple[str, str, str]:
+    parts = role_arn.split(":")
+    if len(parts) < 6 or parts[0] != "arn" or parts[2] != "iam":
+        raise creds.ScopedCredentialsUnavailable("bad role ARN")
+    return parts[1], os.environ.get("AWS_REGION", ""), parts[4]
+
+
+def _scoped_athena(grants: Optional[_Grants], query_id: str, deadline: _Deadline) -> Any:
+    """The Athena client the chunks start with: the function's own while ``scopedCredentials`` is ``off``, else a
+    client over a session of its own role narrowed to ``grants``. Fails closed: any error is logged by its cause
+    and answered as a 503, before a slot is taken or a record written; never the role's own credentials."""
+    if not SCOPED_CREDENTIALS_ON:
+        return athena_start
+    try:
+        if grants is None:
+            raise creds.ScopedCredentialsUnavailable("no grants")
+        role_arn = os.environ.get("DATA_CATALOG_QUERY_ROLE_ARN", "")
+        partition, region, account = _partition_region_account(role_arn)
+        results_location = creds.s3_location(os.environ.get("DATA_CATALOG_QUERY_RESULTS_LOCATION", ""))
+        if results_location is None or not region:
+            raise creds.ScopedCredentialsUnavailable("no results location")
+        policies = creds.ladder_policies(
+            exact=grants.exact, coarse=grants.coarse, exact_tables=grants.exact_tables,
+            coarse_tables=grants.coarse_tables, partition=partition, region=region, account=account,
+            workgroup=_env("ASSET_DATA_CATALOG_WORKGROUP"), glue_database=_env("ASSET_DATA_CATALOG_GLUE_DATABASE"),
+            results=results_location, kms_key_arn=os.environ.get("DATA_CATALOG_QUERY_KMS_KEY_ARN") or None)
+        started = time.perf_counter()
+        session = None
+        for index, (policy, rung) in enumerate(policies):
+            deadline.check()
+            try:
+                session = creds.assume_scoped(sts_client, role_arn=role_arn, policy=policy, query_id=query_id,
+                                              duration_seconds=creds.session_seconds(MAX_QUERY_RUNTIME_SECONDS))
+                break
+            except creds.SessionPolicyTooLarge:
+                # Over the packed-size limit, which the text length cannot predict: the next rung is smaller.
+                if index == len(policies) - 1:
+                    raise
+                logger.info("The session policy was over the packed size; trying the next rung",
+                            extra={"queryId": query_id, "rung": rung})
+        logger.info("A scoped query session was created", extra={
+            "queryId": query_id, "rung": rung, "policyChars": len(policy),
+            "assumeMs": round((time.perf_counter() - started) * 1000, 1)})
+        creds.emit_rung_metric(rung)
+        return gated(boto3.client("athena", config=_athena_start_config, **session))
+    except creds.ScopedCredentialsUnavailable as error:
+        logger.warning("The scoped query session could not be created", extra={"queryId": query_id,
+                                                                              "cause": str(error)[:64]})
+        raise UpstreamUnavailable("scopedCredentials") from error
+
+
 def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Optional[str],
             request: DataCatalogQueryRequestModel, compiled: CompiledQuery, scope_result: ScopeResult,
             warnings: List[str], generation: Optional[int], catalog_status: Optional[str], deadline: _Deadline,
             audit: Callable[[str], None], record_extra: Optional[Dict[str, Any]] = None,
-            response_extra: Optional[Dict[str, Any]] = None) -> APIGatewayProxyResponseV2:
+            response_extra: Optional[Dict[str, Any]] = None,
+            grants: Optional[_Grants] = None) -> APIGatewayProxyResponseV2:
     user_id = claims_and_roles["tokens"][0]
     now = _now_epoch()
     if MAX_BYTES_SCANNED_PER_USER_PER_HOUR > 0:
@@ -1189,6 +1330,8 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
         # The plan used up the request's time before any slot was taken: nothing is held or started, so the
         # caller is told to try again (429 with Retry-After) instead of a generic 503.
         return _concurrency_refusal()
+    # Before a slot is taken or a record written: a session that cannot be had leaves nothing behind.
+    start_client = _scoped_athena(grants, query_id, deadline)
 
     def acquire() -> slots.Lease:
         return slots.acquire_slots(
@@ -1224,7 +1367,7 @@ def _launch(claims_and_roles: Dict[str, Any], *, database_id: str, asset_id: Opt
             logger.warning("The query record could not be written", extra={"errorCode": _code(error)})
             raise slots.SlotsUnavailable("queryPut") from error
         try:
-            _start_chunks(compiled, query_id, deadline, started)
+            _start_chunks(compiled, query_id, deadline, started, start_client)
         except _StartUncertain:
             _keep_uncertain_start(query_id, started)
             raise UpstreamUnavailable("startUncertain")
@@ -1305,7 +1448,7 @@ def _start_asset_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     return _launch(
         claims_and_roles, database_id=database_id, asset_id=asset_id, request=request, compiled=compiled,
         scope_result=scope_result, warnings=warnings, generation=_generation(state_record),
-        catalog_status=catalog_status, deadline=deadline,
+        catalog_status=catalog_status, deadline=deadline, grants=_asset_grants(row, details, table),
         audit=lambda query_id: _audit_start(event, "assetDataCatalogQueryStart", request, query_id, database_id,
                                             asset_id))
 
@@ -1501,9 +1644,16 @@ def _start_union_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any], 
     scope_result = dataclasses.replace(scope_result, scope=narrowed, asset_count=plan.included,
                                        scope_digest=scope_digest(narrowed))
     warnings = _dedupe(warnings + list(scope_result.warnings) + list(plan.warnings) + list(compiled.warnings))
+    grants = None
+    if SCOPED_CREDENTIALS_ON:
+        branches = tuple(plan.table.union or ())
+        coarse = tuple(creds.coarse_catalog_grants(_bucket_names(scope_result.bucket_ids), request.table))
+        exact = _exact_database_grants(database_id, [branch.asset_id for branch in branches], request.table)
+        branch_tables = tuple(branch.glue_table for branch in branches)
+        grants = _Grants(exact, coarse, branch_tables, (f"a_*_{request.table}",))
     return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
                    scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
-                   deadline=deadline, audit=audit, record_extra=extra, response_extra=counts)
+                   deadline=deadline, audit=audit, record_extra=extra, response_extra=counts, grants=grants)
 
 
 def _early_concurrency_refusal(claims_and_roles: Dict[str, Any], deadline: _Deadline
@@ -1553,9 +1703,14 @@ def _start_database_query(event: Dict[str, Any], claims_and_roles: Dict[str, Any
         return _empty_query(claims_and_roles, database_id, request, compiled, scope_result, warnings, audit)
     compiled = compile_query(request, table, scope_result.scope, reuse_max_age_minutes=RESULT_REUSE_MAX_AGE_MINUTES)
     warnings = _dedupe(warnings + list(scope_result.warnings) + list(compiled.warnings))
+    grants = None
+    if SCOPED_CREDENTIALS_ON:
+        coarse = tuple(creds.coarse_catalog_grants(_bucket_names(scope_result.bucket_ids)))
+        exact = _exact_database_grants(database_id, scope_result.asset_ids, None)
+        grants = _Grants(exact, coarse, (FILE_INDEX_TABLE,), (FILE_INDEX_TABLE,))
     return _launch(claims_and_roles, database_id=database_id, asset_id=None, request=request, compiled=compiled,
                    scope_result=scope_result, warnings=warnings, generation=None, catalog_status=None,
-                   deadline=deadline, audit=audit)
+                   deadline=deadline, audit=audit, grants=grants)
 
 
 # --------------------------------------------------------------------------------------------------------------

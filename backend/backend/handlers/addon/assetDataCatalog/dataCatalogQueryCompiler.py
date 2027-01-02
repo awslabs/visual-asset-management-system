@@ -167,6 +167,9 @@ class ResolvedTable:
     union: Optional[Tuple[UnionBranch, ...]] = None
     union_columns: Tuple[str, ...] = ()
     union_database_id: str = ""
+    # The table's Glue ``StorageDescriptor.Location`` (the session policy of the query start reads an inPlace
+    # table's folder from it). Never part of the SQL.
+    location: str = ""
 
 
 @dataclass(frozen=True)
@@ -294,13 +297,15 @@ def resolve_table(glue_client, glue_database: str, logical_name: str, glue_table
         if entry is not None and version_id is not None and entry["versionId"] == version_id:
             entry = {**entry, "fetchedAt": current}
         else:
-            entry = {"fetchedAt": current, "versionId": version_id, "columns": allow_list_from_glue_table(table)}
+            entry = {"fetchedAt": current, "versionId": version_id, "columns": allow_list_from_glue_table(table),
+                     "location": str((table.get("StorageDescriptor") or {}).get("Location") or "")}
         store[key] = entry
         if len(store) > TABLE_CACHE_MAX_ENTRIES:
             _evict(store, current)
     columns = entry["columns"]
     return ResolvedTable(logical_name, glue_database, glue_table_name, source, columns, frozenset(time_columns),
-                         "relative_key" in columns and "version_id" in columns)
+                         "relative_key" in columns and "version_id" in columns,
+                         location=str(entry.get("location") or ""))
 
 
 # --------------------------------------------------------------------------------------------------------------
