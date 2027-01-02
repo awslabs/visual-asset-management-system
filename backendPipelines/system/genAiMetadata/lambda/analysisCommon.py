@@ -45,6 +45,9 @@ ERROR_BEDROCK_MODEL = "BedrockModelError"
 ERROR_BEDROCK_THROTTLED = "BedrockThrottled"
 ERROR_BEDROCK_EMBEDDING = "BedrockEmbeddingError"
 ERROR_BEDROCK_GUARDRAIL_INTERVENED = "BedrockGuardrailIntervened"
+# Every attempt of an analysis came back without an answer the step can read (no JSON object, invalid JSON, or no
+# description or keywords): the file is reported skipped, not failed.
+ERROR_BEDROCK_NO_USABLE_REPLY = "BedrockNoUsableReply"
 
 # Inference settings of the generative calls (the deployment's bedrockModels.inference block). The default
 # and the bounds are the ones the deployment configuration applies; an absent setting keeps today's request.
@@ -141,9 +144,16 @@ def write_execution_status(s3_client, results_prefix_uri, error, cause):
 
 
 SKIPPED_CONTENT_FILTER_REASON = "skipped: content filter"
+SKIPPED_NO_USABLE_REPLY_REASON = "skipped: no usable model reply"
 ANALYSIS_SKIPPED_RESULTS_FILENAME = "analysis-skipped.json"
 EMBEDDING_SKIPPED_RESULTS_FILENAME = "embedding-skipped.json"
 GUARDRAIL_INTERVENTION_LOG_EVENT = "guardrail_intervention"
+
+# The caught Bedrock failures that report the file skipped with a reason instead of failing the run.
+_SKIPPED_REASONS = {
+    ERROR_BEDROCK_GUARDRAIL_INTERVENED: SKIPPED_CONTENT_FILTER_REASON,
+    ERROR_BEDROCK_NO_USABLE_REPLY: SKIPPED_NO_USABLE_REPLY_REASON,
+}
 
 
 def is_content_filter_block(code):
@@ -151,19 +161,25 @@ def is_content_filter_block(code):
     return code == ERROR_BEDROCK_GUARDRAIL_INTERVENED
 
 
-def write_skipped_record(s3_client, results_prefix_uri, error, cause, filename=ANALYSIS_SKIPPED_RESULTS_FILENAME):
-    """The run's results row for a file the guardrail's content filter blocked: reported as skipped with the reason,
-    not as a failure. It is not execution.status.json, so the process-output step does not record the execution
-    FAILED.
+def skipped_reason(code):
+    """The reason a caught Bedrock failure reports the file skipped, or ``None`` for a failure that fails the run."""
+    return _SKIPPED_REASONS.get(code)
 
-    One structured warning is logged beside it, so an operator can key a CloudWatch metric filter and alarm on
-    it (``{ $.event = "guardrail_intervention" }``). ``event``, ``code`` and ``step`` are keys at the top level
-    of the JSON log line; they carry the fixed event value, the error code and the results file name, never the
-    file key or the matched text."""
-    body = {"status": STATUS_SKIPPED, "reason": SKIPPED_CONTENT_FILTER_REASON, "error": error,
-            "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
-    logger.warning("Guardrail intervention skipped the file",
-                   extra={"event": GUARDRAIL_INTERVENTION_LOG_EVENT, "code": error, "step": filename})
+
+def write_skipped_record(s3_client, results_prefix_uri, error, cause, filename=ANALYSIS_SKIPPED_RESULTS_FILENAME):
+    """The run's results row for a file reported as skipped with the reason (``skipped_reason``: the guardrail's
+    content filter blocked it, or the model gave no usable reply), not as a failure. It is not execution.status.json,
+    so the process-output step does not record the execution FAILED.
+
+    A content filter block logs one structured warning beside it, so an operator can key a CloudWatch metric filter
+    and alarm on it (``{ $.event = "guardrail_intervention" }``). ``event``, ``code`` and ``step`` are keys at the
+    top level of the JSON log line; they carry the fixed event value, the error code and the results file name,
+    never the file key or the matched text."""
+    body = {"status": STATUS_SKIPPED, "reason": skipped_reason(error) or SKIPPED_CONTENT_FILTER_REASON,
+            "error": error, "cause": str(cause)[:STATUS_CAUSE_MAX_CHARS]}
+    if is_content_filter_block(error):
+        logger.warning("Guardrail intervention skipped the file",
+                       extra={"event": GUARDRAIL_INTERVENTION_LOG_EVENT, "code": error, "step": filename})
     return write_json(s3_client, uri_join(results_prefix_uri, filename), body)
 
 
