@@ -617,6 +617,13 @@ const COMMERCIAL: ConfigShape = {
             autoLoadDefaultSchema: true,
             quarantineBlocksDownload: false,
         },
+        usageMetrics: {
+            enabled: true,
+            viewerDedupeWindowSeconds: 600,
+            maxViewerFileRowsPerWindow: 50,
+            maxFavoritesPerUser: 5000,
+            maxFileRowsPerAction: 1000,
+        },
     },
 };
 

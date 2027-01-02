@@ -34,7 +34,7 @@ import pytest
 
 import backend.backend.handlers.authz as authz_module  # noqa: E402
 from backend.backend.common.apiRoutes import (  # noqa: E402
-    ADDON_ROUTES, ALL_API_ROUTES, API_ADDON_PHYSNA_VIEWER, API_UNSUBSCRIBE)
+    ADDON_ROUTES, ALL_API_ROUTES, API_ADDON_PHYSNA_VIEWER, API_ASSET_FAVORITE, API_UNSUBSCRIBE)
 from backend.backend.handlers.auth import authConstraintsTemplateService as svc  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[4]
@@ -298,7 +298,7 @@ def _deletes_allowed(enforcer):
 @pytest.mark.parametrize("template_name", READ_ONLY_TEMPLATES)
 class TestReadOnlyTemplatesUnsubscribeOnly:
     """A read-only template role unsubscribes itself (DELETE /unsubscribe, which removes only the
-    caller's own entry) and reaches no other DELETE route but its own Download as Zip jobs."""
+    caller's own entry) and reaches no other DELETE route but its own Download as Zip jobs, its API keys and its own favorite mark."""
 
     def test_delete_is_allowed_on_unsubscribe(self, template_enforcer, template_name):
         enforcer = template_enforcer(_stored_constraints(template_name))
@@ -307,7 +307,8 @@ class TestReadOnlyTemplatesUnsubscribeOnly:
     def test_no_other_delete_route_is_reached(self, template_enforcer, template_name):
         enforcer = template_enforcer(_stored_constraints(template_name))
         others = [path for path in _deletes_allowed(enforcer)
-                  if path != API_UNSUBSCRIBE.path and "/download/zip" not in path
+                  if path not in (API_UNSUBSCRIBE.path, API_ASSET_FAVORITE.path)
+                  and "/download/zip" not in path
                   and not path.startswith("/auth/user/api-keys")]
         assert others == []
 
