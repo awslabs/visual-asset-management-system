@@ -59,6 +59,10 @@ A create writes the job record first and then starts the backend, passing the jo
 
 `GET /jobs/{jobId}` returns `404 Job not found` for an unknown id, a malformed id and another user's job. An open job idle for 30 seconds is checked against its backend when it is read. A get checks one job, a list at most 3 per request, all inside a 2-second budget, and a kind that fails or times out is not called again on every read.
 
+`GET /jobs/{jobId}` also reads the job's asset or database again for the owner. An owner who has lost read access to it gets the same `404 Job not found`, and no params or progress.
+
+`POST /jobs` answers `202` with the job. When the client of the backend call gives up before an answer (a timeout or a dropped connection), the job is returned still `QUEUED` with no backend reference: the backend may or may not have started the run. VAMS settles it by job id after about a minute, either adopting the run or ending the job `FAILED` with `launchLost`. Do not create the job again; read it.
+
 ## Shared view
 
 `GET /jobs/all-users?databaseId=...&assetId=...` lists the jobs of every user for one asset, and `GET /jobs/all-users?databaseId=...` those of one database (database-level jobs). `databaseId` is required; there is no deployment-wide list. A caller whose roles hold no `job` constraint, and a caller who may not read the asset (or the database), get `403`. Each job is listed only when the caller may `GET` it as a `job` and passes the read checks of its kind. A job the caller may not read is left out and never counted. Another user's job shows its state: its `params` and `progress` are never returned, and its `outputs` only when its kind shares them (a kind that offers downloads lists its output references to every reader it allows, who can then ask for a link). Some kinds keep their jobs to their creator; those jobs are never in this view.
