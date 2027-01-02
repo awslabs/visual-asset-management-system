@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">NVIDIA Cosmos Predict Pipeline | Visual Asset Management System (VAMS)</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.2/img/logo.png"><meta data-rh="true" name="twitter:image" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.2/img/logo.png"><meta data-rh="true" property="og:url" content="https://awslabs.github.io/visual-asset-management-system/release-2.7.2/pipelines/nvidia-cosmos-predict"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="NVIDIA Cosmos Predict Pipeline | Visual Asset Management System (VAMS)"><meta data-rh="true" name="description" content="The NVIDIA Cosmos Predict pipeline uses NVIDIA&#x27;s Cosmos world foundation models to generate videos from text prompts (Text2World) or from images and videos with optional text guidance (Video2World). The pipeline runs on GPU-accelerated AWS Batch instances and stores generated videos back to VAMS assets."><meta data-rh="true" property="og:description" content="The NVIDIA Cosmos Predict pipeline uses NVIDIA&#x27;s Cosmos world foundation models to generate videos from text prompts (Text2World) or from images and videos with optional text guidance (Video2World). The pipeline runs on GPU-accelerated AWS Batch instances and stores generated videos back to VAMS assets."><link data-rh="true" rel="icon" href="/visual-asset-management-system/release-2.7.2/img/favicon.ico"><link data-rh="true" rel="canonical" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.2/pipelines/nvidia-cosmos-predict"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.2/pipelines/nvidia-cosmos-predict" hreflang="en"><link data-rh="true" rel="alternate" href="https://awslabs.github.io/visual-asset-management-system/release-2.7.2/pipelines/nvidia-cosmos-predict" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"NVIDIA Cosmos Predict Pipeline","item":"https://awslabs.github.io/visual-asset-management-system/release-2.7.2/pipelines/nvidia-cosmos-predict"}]}</script><link rel="stylesheet" href="/visual-asset-management-system/release-2.7.2/assets/css/styles.e6a99d95.css">
-<script src="/visual-asset-management-system/release-2.7.2/assets/js/runtime~main.576f7e6e.js" defer="defer"></script>
+<script src="/visual-asset-management-system/release-2.7.2/assets/js/runtime~main.fc9e0a5e.js" defer="defer"></script>
 <script src="/visual-asset-management-system/release-2.7.2/assets/js/main.a066a8b6.js" defer="defer"></script>
 </head>
 <body>
@@ -52,7 +52,7 @@
 
 
 
-<table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td><strong>Model Family</strong></td><td>Cosmos-Predict2.5 (v2, flow-matching)</td></tr><tr><td><strong>Pipeline ID (v2.5)</strong></td><td><code>cosmos-predict2-text2world-2b</code>, <code>cosmos-predict2-text2world-14b</code>, <code>cosmos-predict2-video2world-2b</code>, <code>cosmos-predict2-video2world-14b</code></td></tr><tr><td><strong>Configuration flag</strong></td><td><code>app.pipelines.useNvidiaCosmos.enabled</code>, per-model flags under <code>app.pipelines.useNvidiaCosmos.modelsPredict.*</code></td></tr><tr><td><strong>Execution type</strong></td><td>Lambda (asynchronous with callback)</td></tr><tr><td><strong>Supported input formats</strong></td><td>Text2World: None (uses text prompt only), Video2World: <code>.mp4</code>, <code>.mov</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.png</code>, <code>.webp</code></td></tr><tr><td><strong>Output (v2.5)</strong></td><td>MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)</td></tr><tr><td><strong>Timeout</strong></td><td>8 hours (Batch job), 8 hours (VAMS workflow task token)</td></tr></tbody></table>
+<table><thead><tr><th>Property</th><th>Value</th></tr></thead><tbody><tr><td><strong>Model Family</strong></td><td>Cosmos-Predict2.5 (v2, flow-matching)</td></tr><tr><td><strong>Pipeline ID (v2.5)</strong></td><td><code>nvidia-cosmos-predict2-text2world-2b</code>, <code>nvidia-cosmos-predict2-text2world-14b</code>, <code>nvidia-cosmos-predict2-video2world-2b</code>, <code>nvidia-cosmos-predict2-video2world-14b</code></td></tr><tr><td><strong>Configuration flag</strong></td><td><code>app.pipelines.useNvidiaCosmos.enabled</code>, per-model flags under <code>app.pipelines.useNvidiaCosmos.modelsPredict.*</code></td></tr><tr><td><strong>Execution type</strong></td><td>Lambda (asynchronous with callback)</td></tr><tr><td><strong>Supported input formats</strong></td><td>Text2World: None (uses text prompt only), Video2World: <code>.mp4</code>, <code>.mov</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.png</code>, <code>.webp</code></td></tr><tr><td><strong>Output (v2.5)</strong></td><td>MP4 video (1280x720, 16fps, ~4 seconds / 61 frames)</td></tr><tr><td><strong>Timeout</strong></td><td>8 hours (Batch job), 8 hours (VAMS workflow task token)</td></tr></tbody></table>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="approximate-run-times">Approximate Run Times<a href="#approximate-run-times" class="hash-link" aria-label="Direct link to Approximate Run Times" title="Direct link to Approximate Run Times" translate="no">​</a></h3>
 
 
@@ -141,10 +141,10 @@
 <p><strong>Video Generation (AWS Batch on GPU Instances)</strong> -- The container loads the model from Amazon EFS, processes the text prompt and optional input image/video, and generates a 5-second video using NVIDIA&#x27;s Cosmos Predict diffusion model. The generated video is written to the auxiliary Amazon S3 bucket.</p>
 </li>
 <li class="">
-<p><strong>Thumbnail Generation</strong> -- The container extracts frames from the generated video and creates a <code>.previewFile.gif</code> thumbnail for web preview.</p>
+<p><strong>Thumbnail Generation (opt-in)</strong> -- When the template&#x27;s configuration body sets <code>GENERATE_PREVIEW_GIF</code> to <code>true</code>, the container extracts frames from the generated video and creates a <code>.previewFile.gif</code> thumbnail for web preview. <code>GENERATE_PREVIEW_GIF</code> defaults to <code>&quot;false&quot;</code> (see <a href="#template-configuration-parameters" class="">Template configuration parameters</a>), so a default run writes no thumbnail.</p>
 </li>
 <li class="">
-<p><strong>Output Processing</strong> -- The VAMS workflow process-output step moves the generated video and thumbnail to the asset bucket at the correct file path.</p>
+<p><strong>Output Processing</strong> -- The VAMS workflow process-output step moves the generated video, and the thumbnail when one was written, to the asset bucket at the correct file path.</p>
 </li>
 </ol>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="prerequisites">Prerequisites<a href="#prerequisites" class="hash-link" aria-label="Direct link to Prerequisites" title="Direct link to Prerequisites" translate="no">​</a></h2>
@@ -358,21 +358,21 @@ For a test deployment you can put the token value in <code>huggingFaceToken</cod
 <div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>note</div><div class="admonitionContent_BuS1"><p>The VAMS pipeline always uses the <strong>post-trained</strong> variant for best quality. To use the distilled variant (faster but lower quality, Text2World only), the container code supports it via the <code>2B-distilled</code> model size but this is not currently exposed as a separate VAMS pipeline registration.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="v25-text2world">v2.5 Text2World<a href="#v25-text2world" class="hash-link" aria-label="Direct link to v2.5 Text2World" title="Direct link to v2.5 Text2World" translate="no">​</a></h3>
 <p>The v2.5 Text2World models generate videos from text prompts only.</p>
-<p><strong>Model IDs:</strong></p>
+<p><strong>Pipeline IDs:</strong></p>
 <ul>
-<li class=""><code>cosmos-predict2-text2world-2b</code> (2B parameter model)</li>
-<li class=""><code>cosmos-predict2-text2world-14b</code> (14B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-text2world-2b</code> (2B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-text2world-14b</code> (14B parameter model)</li>
 </ul>
 <p><strong>Text Prompt:</strong> Set the prompt as the selected template&#x27;s <code>PROMPT</code> tag on the execute screen, or as the <code>COSMOS_PREDICT_PROMPT</code> asset metadata key.</p>
 <p><strong>Prompt Priority:</strong> template <code>PROMPT</code> tag &gt; <code>COSMOS_PREDICT_PROMPT</code> asset metadata. Text2World takes no input file, so the prompt is the whole input: a run fails when neither source supplies one.</p>
-<p><strong>Output:</strong> MP4 video (1280x720, 16fps, 61 frames / ~4s) + <code>.previewFile.gif</code> thumbnail stored in the asset bucket.</p>
+<p><strong>Output:</strong> MP4 video (1280x720, 16fps, 61 frames / ~4s) stored in the asset bucket, plus a <code>.previewFile.gif</code> thumbnail when the configuration body sets <code>GENERATE_PREVIEW_GIF</code> to <code>true</code>.</p>
 <p><strong>Example prompt:</strong> &quot;A futuristic city skyline at sunset with flying cars&quot;</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="v25-video2world">v2.5 Video2World<a href="#v25-video2world" class="hash-link" aria-label="Direct link to v2.5 Video2World" title="Direct link to v2.5 Video2World" translate="no">​</a></h3>
 <p>The v2.5 Video2World models generate videos from input images or videos with optional text guidance. The v2.5 architecture uses a unified model that handles both image and video conditioning.</p>
-<p><strong>Model IDs:</strong></p>
+<p><strong>Pipeline IDs:</strong></p>
 <ul>
-<li class=""><code>cosmos-predict2-video2world-2b</code> (2B parameter model)</li>
-<li class=""><code>cosmos-predict2-video2world-14b</code> (14B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-video2world-2b</code> (2B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-video2world-14b</code> (14B parameter model)</li>
 </ul>
 <p><strong>Input Formats:</strong> <code>.mp4</code>, <code>.mov</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.png</code>, <code>.webp</code></p>
 <p><strong>Input Frame Handling:</strong> The v2.5 model accepts either <strong>1 frame</strong> (image) or <strong>2 frames</strong> (video) as conditioning input.</p>
@@ -405,7 +405,7 @@ For a test deployment you can put the token value in <code>huggingFaceToken</cod
 <p><strong>Text Prompt (Optional):</strong> Set the prompt as the selected template&#x27;s <code>PROMPT</code> tag on the execute screen, or as the <code>COSMOS_PREDICT_PROMPT</code> metadata key on the file or the asset. If no prompt is provided, the pipeline uses a default prompt: <em>&quot;Continue the scene from the input video&quot;</em>.</p>
 <div class="theme-admonition theme-admonition-note admonition_xJq3 alert alert--secondary"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 14 16"><path fill-rule="evenodd" d="M6.3 5.69a.942.942 0 0 1-.28-.7c0-.28.09-.52.28-.7.19-.18.42-.28.7-.28.28 0 .52.09.7.28.18.19.28.42.28.7 0 .28-.09.52-.28.7a1 1 0 0 1-.7.3c-.28 0-.52-.11-.7-.3zM8 7.99c-.02-.25-.11-.48-.31-.69-.2-.19-.42-.3-.69-.31H6c-.27.02-.48.13-.69.31-.2.2-.3.44-.31.69h1v3c.02.27.11.5.31.69.2.2.42.31.69.31h1c.27 0 .48-.11.69-.31.2-.19.3-.42.31-.69H8V7.98v.01zM7 2.3c-3.14 0-5.7 2.54-5.7 5.68 0 3.14 2.56 5.7 5.7 5.7s5.7-2.55 5.7-5.7c0-3.15-2.56-5.69-5.7-5.69v.01zM7 .98c3.86 0 7 3.14 7 7s-3.14 7-7 7-7-3.12-7-7 3.14-7 7-7z"></path></svg></span>note</div><div class="admonitionContent_BuS1"><p>The Cosmos Video2World framework requires a text prompt internally. When no user prompt is provided, the pipeline supplies a generic default prompt. For best results, provide a descriptive prompt via the <code>COSMOS_PREDICT_PROMPT</code> file metadata key.</p></div></div>
 <p><strong>Prompt Priority:</strong> template <code>PROMPT</code> tag &gt; <code>COSMOS_PREDICT_PROMPT</code> file metadata &gt; <code>COSMOS_PREDICT_PROMPT</code> asset metadata &gt; default prompt (&quot;Continue the scene from the input video&quot;).</p>
-<p><strong>Output:</strong> MP4 video file named <code>{input_filename}_CosmosPredictVideo2World_{timestamp}.mp4</code>, stored in the asset bucket at the same relative path as the input file.</p>
+<p><strong>Output:</strong> MP4 video file named <code>{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4</code>, stored in the asset bucket at the same relative path as the input file.</p>
 <p><strong>Example prompt:</strong> &quot;Transform this image into a cinematic pan with dynamic lighting&quot;</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="v25-model-requirements">v2.5 Model Requirements<a href="#v25-model-requirements" class="hash-link" aria-label="Direct link to v2.5 Model Requirements" title="Direct link to v2.5 Model Requirements" translate="no">​</a></h3>
 <p><strong>HuggingFace Model Access:</strong> Users must request access to the v2.5 model repositories on HuggingFace. The v2.5 models are separate gated repositories with independent access controls.</p>
@@ -493,21 +493,21 @@ For a test deployment you can put the token value in <code>huggingFaceToken</cod
 <div class="theme-admonition theme-admonition-warning admonition_xJq3 alert alert--warning"><div class="admonitionHeading_Gvgb"><span class="admonitionIcon_Rf37"><svg viewBox="0 0 16 16"><path fill-rule="evenodd" d="M8.893 1.5c-.183-.31-.52-.5-.887-.5s-.703.19-.886.5L.138 13.499a.98.98 0 0 0 0 1.001c.193.31.53.501.886.501h13.964c.367 0 .704-.19.877-.5a1.03 1.03 0 0 0 .01-1.002L8.893 1.5zm.133 11.497H6.987v-2.003h2.039v2.003zm0-3.004H6.987V5.987h2.039v4.006z"></path></svg></span>v2.5 14B Model Requirements</div><div class="admonitionContent_BuS1"><p>The 14B model requires 8-GPU instances with context parallelism via torchrun. The default is <strong>g6e.48xlarge</strong> (8x L40S 48GB) with <strong>p5.48xlarge</strong> (8x H100 80GB) as fallback. <strong>p4d.24xlarge instances are not supported</strong> — the older NVIDIA driver (550.x, CUDA 12.4) is incompatible with the Cosmos Predict 2.5 CUDA 12.8 runtime when using 8-GPU context parallelism, causing NCCL communication failures.</p></div></div>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="v25-text2world-1">v2.5 Text2World<a href="#v25-text2world-1" class="hash-link" aria-label="Direct link to v2.5 Text2World" title="Direct link to v2.5 Text2World" translate="no">​</a></h3>
 <p>The v2.5 Text2World models generate videos from text prompts only.</p>
-<p><strong>Model IDs:</strong></p>
+<p><strong>Pipeline IDs:</strong></p>
 <ul>
-<li class=""><code>cosmos-predict2-text2world-2b</code> (2B parameter model)</li>
-<li class=""><code>cosmos-predict2-text2world-14b</code> (14B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-text2world-2b</code> (2B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-text2world-14b</code> (14B parameter model)</li>
 </ul>
 <p><strong>Text Prompt:</strong> Set as the selected template&#x27;s <code>PROMPT</code> tag on the execute screen, or as the <code>COSMOS_PREDICT_PROMPT</code> asset metadata key.</p>
 <p><strong>Prompt Priority:</strong> template <code>PROMPT</code> tag &gt; <code>COSMOS_PREDICT_PROMPT</code> asset metadata. A run fails when neither source supplies a prompt.</p>
-<p><strong>Output:</strong> MP4 video (1280x720, 16fps, 61 frames / ~4s) + <code>.previewFile.gif</code> thumbnail stored in the asset bucket.</p>
+<p><strong>Output:</strong> MP4 video (1280x720, 16fps, 61 frames / ~4s) stored in the asset bucket, plus a <code>.previewFile.gif</code> thumbnail when the configuration body sets <code>GENERATE_PREVIEW_GIF</code> to <code>true</code>.</p>
 <p><strong>Example prompt:</strong> &quot;A futuristic city skyline at sunset with flying cars&quot;</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="v25-video2world-1">v2.5 Video2World<a href="#v25-video2world-1" class="hash-link" aria-label="Direct link to v2.5 Video2World" title="Direct link to v2.5 Video2World" translate="no">​</a></h3>
 <p>The v2.5 Video2World models generate videos from input images or videos with optional text guidance. The v2.5 architecture uses a unified model that handles both image and video conditioning.</p>
-<p><strong>Model IDs:</strong></p>
+<p><strong>Pipeline IDs:</strong></p>
 <ul>
-<li class=""><code>cosmos-predict2-video2world-2b</code> (2B parameter model)</li>
-<li class=""><code>cosmos-predict2-video2world-14b</code> (14B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-video2world-2b</code> (2B parameter model)</li>
+<li class=""><code>nvidia-cosmos-predict2-video2world-14b</code> (14B parameter model)</li>
 </ul>
 <p><strong>Input Formats:</strong> <code>.mp4</code>, <code>.mov</code>, <code>.jpg</code>, <code>.jpeg</code>, <code>.png</code>, <code>.webp</code></p>
 <p><strong>Input Frame Handling:</strong> The v2.5 model accepts either <strong>1 frame</strong> (image) or <strong>2 frames</strong> (video) as conditioning input.</p>
@@ -539,7 +539,7 @@ For a test deployment you can put the token value in <code>huggingFaceToken</cod
 <p><strong>Resolution Requirements:</strong> The model expects input at <strong>1280x720</strong> resolution (16:9 aspect ratio). The model automatically handles resolution adjustment internally. For best quality, provide input at or near native resolution.</p>
 <p><strong>Text Prompt (Optional):</strong> Set as the selected template&#x27;s <code>PROMPT</code> tag on the execute screen, or as the <code>COSMOS_PREDICT_PROMPT</code> metadata key on the file or the asset. Default prompt when not provided: <em>&quot;Continue the scene from the input video&quot;</em>.</p>
 <p><strong>Prompt Priority:</strong> template <code>PROMPT</code> tag &gt; <code>COSMOS_PREDICT_PROMPT</code> file metadata &gt; <code>COSMOS_PREDICT_PROMPT</code> asset metadata &gt; default prompt.</p>
-<p><strong>Output:</strong> MP4 video file named <code>{input_filename}_CosmosPredictVideo2World_{timestamp}.mp4</code>, stored in the asset bucket at the same relative path as the input file.</p>
+<p><strong>Output:</strong> MP4 video file named <code>{input file stem}_CosmosPredictV2Video2World_{timestamp}.mp4</code>, stored in the asset bucket at the same relative path as the input file.</p>
 <p><strong>Example prompt:</strong> &quot;Transform this image into a cinematic pan with dynamic lighting&quot;</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="v25-model-requirements-1">v2.5 Model Requirements<a href="#v25-model-requirements-1" class="hash-link" aria-label="Direct link to v2.5 Model Requirements" title="Direct link to v2.5 Model Requirements" translate="no">​</a></h3>
 <p><strong>HuggingFace Model Access:</strong> Users must request access to the v2.5 model repositories on HuggingFace. Accept the license for each model you plan to use:</p>
